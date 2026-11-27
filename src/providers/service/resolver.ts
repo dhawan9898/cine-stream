@@ -156,6 +156,8 @@ function savedFor(params: StreamParams): { record: StreamRecord<ResolvedStream>;
 export function forgetStream(params: StreamParams, failedServerId?: string): void {
   lookups.delete(lookupKey(params));
   const key = storeKey(params);
+  // A lookup still running from before this failure must not save the failed link back.
+  takeTurn(key);
   const record = getStreamRecord<ResolvedStream>(key);
   if (!record) return;
   const serverId = failedServerId ?? params.preferredServerId ?? record.value.serverId;
@@ -210,8 +212,16 @@ async function lookUp(params: StreamParams, signal: AbortSignal): Promise<Resolv
   }
 }
 
+// The newest lookup (or forgetStream) for each saved record. A lookup that a newer one overtook, or
+// that started before the player reported its link dead, must not overwrite the record when it
+// finishes late: it would bring back a dead link or replace newer results. Values are unique.
+const storeTurn = new Map<string, number>();
+let turnSeq = 0;
+const takeTurn = (key: string): number => { const t = ++turnSeq; storeTurn.set(key, t); return t; };
+
 async function lookUpProviders(params: StreamParams, signal: AbortSignal): Promise<ResolvedStream> {
   const key = storeKey(params);
+  const turn = takeTurn(key);
   const startedAt = Date.now();
   const previous = getStreamRecord<ResolvedStream>(key);
   const foundEmbeds: ExtractedStream[] = [];
@@ -276,6 +286,14 @@ async function lookUpProviders(params: StreamParams, signal: AbortSignal): Promi
   // Saved permanently: replaced only by a newer lookup, or flagged dead when it stops working.
   const links = [picked, ...all.filter(s => s.url !== picked!.url && !s.isFallbackEmbed && s.url)];
   if (!links.some(l => l.url === stored.url)) links.push(stored);
+  const now = Date.now();
+  const asRecord: StreamRecord<ResolvedStream> = {
+    key, value: stored, embeds, savedAt: now, checkedAt: now, status: 'alive',
+    links: links.map(stream => ({ stream, status: 'alive' as const, checkedAt: now }))
+  };
+  // Overtaken: the result still goes to this lookup's callers, but the saved record is left alone.
+  if (storeTurn.get(key) !== turn) return present(asRecord, picked, params);
+  storeTurn.delete(key);
   putStream(key, stored, embeds, paramsForStore(params), links);
   if (early === null) {
     subtitlesPromise.then(late => {
@@ -283,7 +301,8 @@ async function lookUpProviders(params: StreamParams, signal: AbortSignal): Promi
       if (late.length && current && current.value.url === stored.url) updateStreamValue(key, withExternal(current.value, late));
     }).catch(() => {});
   }
-  return present(getStreamRecord<ResolvedStream>(key)!, picked, params);
+  // (The record can already be gone if the store's cap evicted it.)
+  return present(getStreamRecord<ResolvedStream>(key) ?? asRecord, picked, params);
 }
 
 // ---- saved-link validation ----------------------------------------------------------------

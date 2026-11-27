@@ -23,9 +23,12 @@ const { allStreamRecords, dropRecordsWithout, getStreamRecord, putStream, stream
 const ALL = [VidLinkExtractor, VidRockExtractor, RivestreamExtractor, MovyExtractor, MovierulzExtractor, FlixeoExtractor, HDHub4UExtractor, DesiCinemasExtractor, EinthusanExtractor, IsaiminiExtractor];
 const asked: string[] = [];
 const WORKS = ['vidlink', 'vidrock', 'rivestream'];
+// Titles whose providers wait until the test releases them.
+const gates = new Map<number, Promise<void>>();
 ALL.forEach(C => {
   (C.prototype as { extract: unknown }).extract = async function (this: { id: string; name: string }, p: { id: number }) {
     asked.push(this.id);
+    await gates.get(p.id);
     return WORKS.includes(this.id) ? { url: `https://cdn.test/${this.id}/${p.id}/index.m3u8`, format: 'hls' as const, serverId: this.id, serverName: this.name } : null;
   };
 });
@@ -69,4 +72,17 @@ test('records of an older format are dropped', () => {
   assert.ok(dropRecordsWithout('v16|') >= 1);
   assert.equal(getStreamRecord('v1|movie|5|0|0|sub||Old|'), undefined);
   assert.ok(recordsOf(901).length === 1, 'current ones kept');
+});
+
+test('a lookup still running when its link is reported dead does not save the link back', async () => {
+  let release!: () => void;
+  gates.set(902, new Promise<void>(r => { release = r; }));
+  const running = resolveStream({ id: 902, type: 'movie', title: 'Late' }, { fresh: true });
+  await new Promise(r => setTimeout(r, 20));
+  forgetStream({ id: 902, type: 'movie', title: 'Late' });
+  release();
+  const res = await running;
+  assert.ok(res.url, 'its caller still gets the stream');
+  assert.equal(recordsOf(902).length, 0, 'but the overtaken result is not saved');
+  gates.delete(902);
 });
