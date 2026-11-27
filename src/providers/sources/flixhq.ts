@@ -197,7 +197,7 @@ export class FlixHQSource extends BaseExtractor {
     const { signal } = params;
     if (signal?.aborted || !params.title) return [];
     const ref = { tmdbId: params.id, type: params.type, title: params.title, originalTitle: params.originalTitle, year: params.year };
-    const site = await idMapper.map(this.id, ref, q => this.search(q, signal)).catch(() => null);
+    const site = await idMapper.map(this.id, ref, q => this.search(q, signal), signal).catch(() => null);
     if (!site || signal?.aborted) return [];
 
     let servers: FlixServer[];

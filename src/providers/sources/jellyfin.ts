@@ -110,7 +110,7 @@ export class JellyfinSource extends BaseExtractor {
       // A TMDB-id match is certain; offer only that one when there is one.
       const exact = all.filter(t => t.exact);
       return exact.length ? exact : all;
-    });
+    }, params.signal);
   }
 
   async extractAll(params: ExtractParams): Promise<ExtractedStream[]> {

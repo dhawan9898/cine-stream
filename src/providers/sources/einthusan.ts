@@ -2,7 +2,7 @@
 // Dedicated Indian Regional catalog provider (Hindi, Tamil, Telugu, Malayalam, Kannada, Bengali, Marathi, Punjabi, Gujarati).
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, ExtractParams, SourceManifest } from '../core/types.ts';
-import { idMapper } from './idMapper.ts';
+import { idMapper, searchMirrors } from './idMapper.ts';
 import { formatOf } from './kunaiCommon.ts';
 
 const DEFAULT_MAIN_URL = 'https://einthusan.tv';
@@ -82,20 +82,13 @@ export class EinthusanExtractor extends BaseExtractor {
 
     const matched = await idMapper.map('einthusan', { tmdbId, type, title: query, originalTitle, year }, async (q: string) => {
       const cleanQ = q.replace(/[:\-]/g, ' ').replace(/\s+/g, ' ').trim();
-      for (const base of [this.mainUrl, ...this.mirrors]) {
-        try {
-          const searchUrl = `${base}/movie/results/?lang=${langSlug}&query=${encodeURIComponent(cleanQ)}`;
-          const html = await this.httpGet(searchUrl, { Referer: `${base}/` }, { signal, timeoutMs: 3500 });
-          const items = parseEinthusanSearch(html);
-          if (items.length > 0) {
-            return items.map(i => ({ siteId: `${base}${i.link}`, title: i.title, year: i.year, type }));
-          }
-        } catch {
-          // try next mirror
-        }
-      }
-      return [];
-    });
+      return searchMirrors([this.mainUrl, ...this.mirrors], async base => {
+        const searchUrl = `${base}/movie/results/?lang=${langSlug}&query=${encodeURIComponent(cleanQ)}`;
+        const html = await this.httpGet(searchUrl, { Referer: `${base}/` }, { signal, timeoutMs: 3500 });
+        const items = parseEinthusanSearch(html);
+        return items.map(i => ({ siteId: `${base}${i.link}`, title: i.title, year: i.year, type }));
+      }, signal);
+    }, signal);
 
     if (!matched?.siteId) return null;
 

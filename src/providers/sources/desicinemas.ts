@@ -3,7 +3,7 @@
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, ExtractParams, SourceManifest } from '../core/types.ts';
 import { languagesIn } from '../core/language.ts';
-import { idMapper } from './idMapper.ts';
+import { idMapper, searchMirrors } from './idMapper.ts';
 import { formatOf } from './kunaiCommon.ts';
 
 const DEFAULT_MAIN_URL = 'https://desicinemas.tv';
@@ -54,20 +54,13 @@ export class DesiCinemasExtractor extends BaseExtractor {
 
     const matched = await idMapper.map('desicinemas', { tmdbId, type, title: query, originalTitle, year }, async (q: string) => {
       const cleanQ = q.replace(/[:\-]/g, ' ').replace(/\s+/g, ' ').trim();
-      for (const base of [this.mainUrl, ...this.mirrors]) {
-        try {
-          const searchUrl = `${base}/?s=${encodeURIComponent(cleanQ)}`;
-          const html = await this.httpGet(searchUrl, { Referer: `${base}/` }, { signal, timeoutMs: 3000 });
-          const items = parseDesiSearch(html);
-          if (items.length > 0) {
-            return items.map(i => ({ siteId: i.link, title: i.title, year: i.year, type }));
-          }
-        } catch {
-          // next mirror
-        }
-      }
-      return [];
-    });
+      return searchMirrors([this.mainUrl, ...this.mirrors], async base => {
+        const searchUrl = `${base}/?s=${encodeURIComponent(cleanQ)}`;
+        const html = await this.httpGet(searchUrl, { Referer: `${base}/` }, { signal, timeoutMs: 3000 });
+        const items = parseDesiSearch(html);
+        return items.map(i => ({ siteId: i.link, title: i.title, year: i.year, type }));
+      }, signal);
+    }, signal);
 
     if (!matched?.siteId) return null;
 

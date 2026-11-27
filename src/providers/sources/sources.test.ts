@@ -11,7 +11,7 @@ const mem = new Map<string, string>();
 };
 
 const { HostRateLimiter, RateLimitedError, retryAfterMs } = await import('../core/hostLimiter.ts');
-const { IdMapper, matchConfidence, normalizeTitle, titleSimilarity } = await import('./idMapper.ts');
+const { IdMapper, matchConfidence, normalizeTitle, titleSimilarity, searchMirrors } = await import('./idMapper.ts');
 const { TtlStore } = await import('../core/ttlStore.ts');
 const flix = await import('./flixhq.ts');
 const { parseDecryptAnswer, resetDecryptEndpoints, decryptApiEnabled } = await import('./decryptApi.ts');
@@ -108,6 +108,27 @@ test('id mapper: no confident match is remembered as absent; the original title 
   const none = { tmdbId: 12, type: 'movie' as const, title: 'Nothing Here' };
   assert.equal(await mapper.map('s', none, async () => [{ siteId: 'x', title: 'Something Else', type: 'movie' as const }]), null);
   assert.equal(mapper.cached('s', none), null, 'remembered as absent');
+});
+
+test('id mapper: a search cut short by a cancelled lookup, or one query failing, caches no "absent"', async () => {
+  const mapper = new IdMapper('t_map_3', new TtlStore('t_map_3'));
+  const ref = { tmdbId: 13, type: 'movie' as const, title: 'Drishyam', originalTitle: 'Drishyam 2', year: 2015 };
+  const ctl = new AbortController();
+  const found = await mapper.map('s', ref, async () => { ctl.abort(); return []; }, ctl.signal);
+  assert.equal(found, null);
+  assert.equal(mapper.cached('s', ref), undefined, 'cancelled: nothing remembered');
+  let n = 0;
+  await mapper.map('s', ref, async () => { if (n++ === 0) return []; throw new Error('timeout'); });
+  assert.equal(mapper.cached('s', ref), undefined, 'second query failed: nothing remembered');
+});
+
+test('searchMirrors: [] only when a mirror answered; throws when none did or the lookup was cancelled', async () => {
+  const hit = [{ siteId: '1', title: 'A', type: 'movie' as const }];
+  assert.deepEqual(await searchMirrors(['a', 'b'], async b => (b === 'b' ? hit : [])), hit);
+  assert.deepEqual(await searchMirrors(['a', 'b'], async b => { if (b === 'a') throw new Error('down'); return []; }), []);
+  await assert.rejects(searchMirrors(['a', 'b'], async () => { throw new Error('down'); }));
+  const ctl = new AbortController();
+  await assert.rejects(searchMirrors(['a', 'b'], async () => { ctl.abort(); throw new Error('aborted'); }, ctl.signal));
 });
 
 // ---------------------------------------------------------------- FlixHQ parsing (recorded markup)

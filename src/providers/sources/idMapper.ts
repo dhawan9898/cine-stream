@@ -112,7 +112,7 @@ export class IdMapper {
    * The site's title for `ref`, searching with `search` only when nothing is cached. A search that
    * fails (network) caches nothing; one that finds no confident match caches "absent" for a day.
    */
-  map(sourceId: string, ref: TitleRef, search: (query: string) => Promise<SiteTitle[]>): Promise<SiteTitle | null> {
+  map(sourceId: string, ref: TitleRef, search: (query: string) => Promise<SiteTitle[]>, signal?: AbortSignal): Promise<SiteTitle | null> {
     const cached = this.cached(sourceId, ref);
     if (cached !== undefined) return Promise.resolve(cached);
     const key = this.key(sourceId, ref);
@@ -121,22 +121,25 @@ export class IdMapper {
     const work = (async () => {
       const queries = [...new Set([ref.title, ref.originalTitle].filter((q): q is string => Boolean(q && q.trim())))];
       if (queries.length === 0) return null;
-      let searched = false;
+      // "Absent" is only cached when every query really got an answer: a search cut short (the
+      // lookup was cancelled, a mirror timed out) says nothing about whether the site has the title.
+      let complete = true;
       for (const q of queries) {
         let candidates: SiteTitle[];
         try {
           candidates = await search(q);
-          searched = true;
         } catch {
+          complete = false;
           continue;
         }
+        if (signal?.aborted) return null;
         const best = bestMatch(candidates, ref);
         if (best) {
           this.store.set(key, best.match, MATCH_TTL_MS);
           return best.match;
         }
       }
-      if (searched) this.store.set(key, null, MISS_TTL_MS);
+      if (complete && !signal?.aborted) this.store.set(key, null, MISS_TTL_MS);
       return null;
     })().finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, work);
@@ -150,3 +153,29 @@ export class IdMapper {
 }
 
 export const idMapper = new IdMapper();
+
+/**
+ * Searches the first mirror that answers. Resolves [] only when a mirror answered and found nothing;
+ * throws when the search was cancelled or no mirror answered, so a miss is never cached for a
+ * search that did not really happen.
+ */
+export async function searchMirrors(
+  bases: string[],
+  searchOne: (base: string) => Promise<SiteTitle[]>,
+  signal?: AbortSignal
+): Promise<SiteTitle[]> {
+  let answered = false;
+  for (const base of bases) {
+    if (signal?.aborted) break;
+    try {
+      const found = await searchOne(base);
+      answered = true;
+      if (found.length > 0) return found;
+    } catch {
+      // try the next mirror
+    }
+  }
+  if (signal?.aborted) throw new Error('search cancelled');
+  if (!answered) throw new Error('no mirror answered');
+  return [];
+}

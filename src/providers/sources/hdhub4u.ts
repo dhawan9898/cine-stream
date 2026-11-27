@@ -5,7 +5,7 @@ import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, ExtractParams, SourceManifest } from '../core/types.ts';
 import { languagesIn } from '../core/language.ts';
 import { formatOf, qualityRank } from './kunaiCommon.ts';
-import { idMapper } from './idMapper.ts';
+import { idMapper, searchMirrors } from './idMapper.ts';
 
 const DEFAULT_MAIN_URL = 'https://hdhub4u.store';
 const MIRRORS = ['https://hdhub4u.tv', 'https://hdhub4u.org', 'https://hdhub4u.net'];
@@ -72,20 +72,13 @@ export class HDHub4UExtractor extends BaseExtractor {
 
     const siteTitle = await idMapper.map('hdhub4u', { tmdbId, type, title: query, originalTitle, year }, async (q: string) => {
       const cleanQ = q.replace(/[:\-]/g, ' ').replace(/\s+/g, ' ').trim();
-      for (const base of [this.mainUrl, ...this.mirrors]) {
-        try {
-          const searchUrl = `${base}/?s=${encodeURIComponent(cleanQ)}`;
-          const html = await this.httpGet(searchUrl, { Referer: `${base}/` }, { signal, timeoutMs: 3500 });
-          const parsed = parseSearchCards(html);
-          if (parsed.length > 0) {
-            return parsed.map(p => ({ siteId: p.link, title: p.title, year: p.year, type }));
-          }
-        } catch {
-          // try next mirror
-        }
-      }
-      return [];
-    });
+      return searchMirrors([this.mainUrl, ...this.mirrors], async base => {
+        const searchUrl = `${base}/?s=${encodeURIComponent(cleanQ)}`;
+        const html = await this.httpGet(searchUrl, { Referer: `${base}/` }, { signal, timeoutMs: 3500 });
+        const parsed = parseSearchCards(html);
+        return parsed.map(p => ({ siteId: p.link, title: p.title, year: p.year, type }));
+      }, signal);
+    }, signal);
 
     if (!siteTitle?.siteId) return null;
 
