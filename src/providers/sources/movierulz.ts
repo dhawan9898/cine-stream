@@ -35,6 +35,8 @@ const HOSTERS: Array<{ match: RegExp; plainHeaders?: boolean }> = [
   { match: /\bminochinos\./i }
 ];
 
+interface ScanState { incomplete: boolean }
+
 export class MovierulzExtractor extends BaseExtractor {
   id = 'movierulz';
   name = 'Movierulz Regional';
@@ -55,7 +57,7 @@ export class MovierulzExtractor extends BaseExtractor {
   manifest = { idKind: 'search', costHint: 'multi-hop', priorMs: 5000, strongFor: { languages: ['te', 'hi', 'ta', 'ml', 'kn', 'pa', 'bn'] }, trust: 'scraper', languagesOnly: true } satisfies SourceManifest;
 
   private origin: Promise<string | null> | null = null;
-  private listings = new Map<string, Promise<Release[]>>();
+  private listings = new Map<string, Promise<Release[] | null>>();
   private pages = new Map<string, Promise<string[]>>();
   private found = new TtlStore<Release[]>('cs_movierulz_titles', 300);
 
@@ -90,8 +92,12 @@ export class MovierulzExtractor extends BaseExtractor {
     return this.origin;
   }
 
-  /** One page of a language's releases of a year (kept for the session: titles are looked up in them again). */
-  private listing(origin: string, category: string, year: number, page: number, signal?: AbortSignal): Promise<Release[]> {
+  /**
+   * One page of a language's releases of a year (kept for the session: titles are looked up in them
+   * again). null when the page could not be loaded (network, or the lookup that started the shared
+   * request was cancelled): unlike an empty page, that says nothing about the title.
+   */
+  private listing(origin: string, category: string, year: number, page: number, signal?: AbortSignal): Promise<Release[] | null> {
     const key = `${category}-${year}/${page}`;
     let pending = this.listings.get(key);
     if (!pending) {
@@ -99,7 +105,7 @@ export class MovierulzExtractor extends BaseExtractor {
         const body = await this.get(`${origin}/category/${category}-movies-${year}/page/${page}`, `${origin}/`, signal);
         if (body === null) {
           this.listings.delete(key);
-          return [];
+          return null;
         }
         // Past its last page a category shows the site's latest releases instead: other years.
         return parseReleases(body, true, origin).filter(r => Math.abs(r.year - year) <= 1);
@@ -110,27 +116,30 @@ export class MovierulzExtractor extends BaseExtractor {
   }
 
   /** Walks a category from its newest page until the title turns up. */
-  private async scanCategory(origin: string, category: string, title: string, year: number, signal?: AbortSignal): Promise<Release[]> {
+  private async scanCategory(origin: string, category: string, title: string, year: number, scan: ScanState, signal?: AbortSignal): Promise<Release[]> {
     for (let first = 1; first <= MAX_LISTING_PAGES && !signal?.aborted; first += PAGES_PER_WAVE) {
       const wave = await Promise.all(
         Array.from({ length: PAGES_PER_WAVE }, (_, i) => this.listing(origin, category, year, first + i, signal))
       );
-      const hits = releasesOf(wave.flat(), title, year);
+      if (wave.some(page => page === null)) scan.incomplete = true;
+      const pages = wave.map(page => page ?? []);
+      const hits = releasesOf(pages.flat(), title, year);
       if (hits.length) return hits;
-      if (wave.some(page => page.length === 0)) break; // ran off the end of the category
+      if (pages.some(page => page.length === 0)) break; // ran off the end of the category (or a page failed)
     }
     return [];
   }
 
   /** The title in another language's category: its page is found from the post number of a known release. */
-  private async findSibling(origin: string, category: string, title: string, year: number, nearId: number, signal?: AbortSignal): Promise<Release[]> {
+  private async findSibling(origin: string, category: string, title: string, year: number, nearId: number, scan: ScanState, signal?: AbortSignal): Promise<Release[]> {
     let low = 1;
     let high = MAX_LISTING_PAGES;
     let at = 0;
     while (low <= high && !signal?.aborted) {
       const mid = (low + high) >> 1;
       const page = await this.listing(origin, category, year, mid, signal);
-      if (page.length === 0) { high = mid - 1; continue; }
+      if (page === null) scan.incomplete = true;
+      if (!page || page.length === 0) { high = mid - 1; continue; }
       const ids = page.map(r => r.id);
       if (nearId > Math.max(...ids)) high = mid - 1;
       else if (nearId < Math.min(...ids)) low = mid + 1;
@@ -142,7 +151,8 @@ export class MovierulzExtractor extends BaseExtractor {
         .filter(page => page >= 1)
         .map(page => this.listing(origin, category, year, page, signal))
     );
-    return releasesOf(around.flat(), title, year);
+    if (around.some(page => page === null)) scan.incomplete = true;
+    return releasesOf(around.map(page => page ?? []).flat(), title, year);
   }
 
   /** Every language release of a title. */
@@ -167,17 +177,22 @@ export class MovierulzExtractor extends BaseExtractor {
       releases = releasesOf(parseReleases(search, false, origin), cleanTitle, year);
     }
 
+    const scan: ScanState = { incomplete: false };
     if (releases.length === 0 && year && year >= 2015) {
       const own = CATEGORY_OF[(language ?? '').toLowerCase()];
       const first = own ? [own] : REGIONAL_CATEGORIES.slice(0, 2);
-      releases = (await Promise.all(first.map(c => this.scanCategory(origin, c, cleanTitle, year, signal)))).flat();
+      releases = (await Promise.all(first.map(c => this.scanCategory(origin, c, cleanTitle, year, scan, signal)))).flat();
       if (releases.length > 0) {
         const others = REGIONAL_CATEGORIES.filter(c => !first.includes(c));
-        const siblings = await Promise.all(others.map(c => this.findSibling(origin, c, cleanTitle, year, releases[0].id, signal)));
+        const siblings = await Promise.all(others.map(c => this.findSibling(origin, c, cleanTitle, year, releases[0].id, scan, signal)));
         releases = releasesOf([...releases, ...siblings.flat()], cleanTitle, year);
       }
     }
-    if (!signal?.aborted) this.found.set(key, releases, releases.length ? FOUND_TTL_MS : NOT_FOUND_TTL_MS);
+    // "Not found" is remembered only when every listing page really loaded: pages shared with another
+    // lookup that was cancelled (or that timed out) come back empty and prove nothing.
+    if (!signal?.aborted && (releases.length > 0 || !scan.incomplete)) {
+      this.found.set(key, releases, releases.length ? FOUND_TTL_MS : NOT_FOUND_TTL_MS);
+    }
     return releases;
   }
 
