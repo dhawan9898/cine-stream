@@ -264,7 +264,10 @@ export class Race {
           outcome: streams.length === 0 ? (elapsed >= limitMs - 50 ? 'timeout' : 'none') : directs.length > 0 ? 'direct' : 'embed'
         });
         if (this.done) return;
-        if (streams.length === 0) { this.deps.recordResult(provider.id, false); return; }
+        // An empty answer to a background lookup is often the host limiter refusing a prefetch
+        // ("busy") or a host resting after a 429: it must not open the provider's breaker and make
+        // the user's next Play skip a healthy provider.
+        if (streams.length === 0) { if (!params.sniffBackground) this.deps.recordResult(provider.id, false); return; }
         if (directs.length > 0) this.deps.recordResult(provider.id, true, elapsed);
         const ttl = manifestOf(provider).linkTtlMs;
         for (const stream of streams) {
