@@ -63,10 +63,14 @@ const isIdle = () =>
   (typeof document === 'undefined' || document.visibilityState === 'visible') &&
   Date.now() - lastActivity >= IDLE_AFTER_MS;
 
-/** The records due for a check, least recently checked first. */
+/**
+ * The records due for a check, least recently checked first. A dead record is not checked again:
+ * its fresh lookup was queued when it was flagged, and re-checking it used to re-queue that lookup
+ * (and fill every cycle with the same dead links) forever.
+ */
 export function dueRecords(now = Date.now()): StreamRecord[] {
   return allStreamRecords()
-    .filter(r => r.value.url && now - r.checkedAt >= RECHECK_AFTER_MS)
+    .filter(r => r.value.url && r.status !== 'dead' && now - r.checkedAt >= RECHECK_AFTER_MS)
     .sort((a, b) => a.checkedAt - b.checkedAt);
 }
 

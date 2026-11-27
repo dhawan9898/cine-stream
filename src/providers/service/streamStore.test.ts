@@ -41,6 +41,17 @@ test('unjudgeable checks keep the status; only due records are listed, oldest fi
   assert.ok(due.indexOf('old') >= 0 && allStreamRecords().length >= 2);
 });
 
+test('a dead record is not re-checked (no endless re-lookups), and a passing check does not revive it', () => {
+  putStream('dead1', { url: 'https://a/d.m3u8' });
+  const now = Date.now();
+  markStreamDead('dead1');
+  (getStreamRecord('dead1') as { checkedAt: number }).checkedAt = now - 3 * 3600 * 1000;
+  assert.ok(!dueRecords(now).some(r => r.key === 'dead1'), 'dead records are not due');
+  markStreamChecked('dead1', true);
+  assert.equal(getStreamRecord('dead1')?.status, 'dead', 'only a new lookup revives a dead link');
+  assert.equal(getLiveStream('dead1'), undefined);
+});
+
 test('no idle checking while the app is not idle or something is playing', async () => {
   setStreamPlaying(true);
   assert.equal(await runRevalidationCycle(), 0);

@@ -180,11 +180,16 @@ export function markStreamDead(key: string): void {
   void persist(next);
 }
 
-/** Records the outcome of a link check. `alive: undefined` means it could not be judged. */
+/**
+ * Records the outcome of a link check. `alive: undefined` means it could not be judged. A dead link
+ * stays dead: the player may have flagged it for failing segments while its playlist still answers
+ * a small check, and only a new lookup (putStream) brings a record back.
+ */
 export function markStreamChecked(key: string, alive: boolean | undefined): void {
   const r = records.get(key);
   if (!r) return;
-  const next = { ...r, checkedAt: Date.now(), status: alive === undefined ? r.status : alive ? ('alive' as const) : ('dead' as const) };
+  const status = r.status === 'dead' || alive === false ? ('dead' as const) : r.status;
+  const next = { ...r, checkedAt: Date.now(), status: alive === true && r.status !== 'dead' ? ('alive' as const) : status };
   records.set(key, next);
   void persist(next);
 }
