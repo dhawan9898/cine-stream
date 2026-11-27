@@ -65,3 +65,16 @@ test('state survives a restart; an in-flight probe does not', () => {
   assert.equal(b.snapshot().x.samples, 1);
   assert.ok(b.expectedMs('x') < 4000);
 });
+
+test('a breaker saved while the clock was far ahead is clamped on load; damaged saves are ignored', () => {
+  const c = clock();
+  const mem = new Map<string, string>();
+  const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
+  mem.set('ps', JSON.stringify({ a: { ms: 1, rate: 0, samples: 3, fails: 3, nextProbeAt: c.now() + 5 * 24 * 3600_000, backoffMs: 600_000, probeAt: 0 } }));
+  const s = new ProviderStats({ now: c.now, store, storageKey: 'ps', maxBackoffMs: 600_000 });
+  assert.equal(s.state('a'), 'open');
+  c.tick(600_001);
+  assert.equal(s.state('a'), 'half-open', 'open for at most the longest backoff');
+  mem.set('ps2', 'null');
+  assert.equal(new ProviderStats({ now: c.now, store, storageKey: 'ps2' }).state('x'), 'closed');
+});

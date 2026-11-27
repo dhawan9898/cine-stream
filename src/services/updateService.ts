@@ -39,6 +39,11 @@ export function compareSemver(candidate: string, current: string): number {
   return 0;
 }
 
+// A stalled connection must not leave the update check (or "What's new") waiting forever.
+const REQUEST_TIMEOUT_MS = 15_000;
+const timeoutSignal = (): AbortSignal | undefined =>
+  typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined;
+
 /**
  * Queries GitHub releases API for the latest release asset and returns UpdateInfo
  * if a newer release is published with an APK asset.
@@ -52,7 +57,8 @@ export async function checkForUpdate(
     headers: {
       Accept: 'application/vnd.github.v3+json',
       'User-Agent': 'CineStream-App'
-    }
+    },
+    signal: timeoutSignal()
   });
 
   if (!res.ok) {
@@ -60,7 +66,7 @@ export async function checkForUpdate(
   }
 
   const data = await res.json();
-  const tagName = data.tag_name || '';
+  const tagName = typeof data?.tag_name === 'string' ? data.tag_name : '';
   const version = tagName.replace(/^v/i, '');
 
   if (compareSemver(version, currentVersion) <= 0) {
@@ -68,8 +74,8 @@ export async function checkForUpdate(
   }
 
   // Find APK asset
-  const assets: Array<{ name: string; browser_download_url: string; size?: number }> = data.assets || [];
-  const apkAsset = assets.find(a => a.name.toLowerCase().endsWith('.apk'));
+  const assets: Array<{ name?: string; browser_download_url?: string; size?: number }> = Array.isArray(data.assets) ? data.assets : [];
+  const apkAsset = assets.find(a => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk') && typeof a.browser_download_url === 'string');
 
   if (!apkAsset) {
     return null; // Release exists but no APK asset
@@ -80,7 +86,7 @@ export async function checkForUpdate(
     tagName,
     releaseName: data.name || tagName,
     releaseNotes: data.body || '',
-    apkUrl: apkAsset.browser_download_url,
+    apkUrl: apkAsset.browser_download_url!,
     size: apkAsset.size,
     publishedAt: data.published_at || '',
     htmlUrl: data.html_url || `https://github.com/${repo}/releases`
@@ -122,7 +128,8 @@ export async function installUpdate(
 export async function fetchReleaseNotes(version: string, repo = 'dhawan9898/cine-stream'): Promise<string | null> {
   try {
     const res = await fetch(`https://api.github.com/repos/${repo}/releases/tags/v${version.replace(/^v/i, '')}`, {
-      headers: { Accept: 'application/vnd.github.v3+json' }
+      headers: { Accept: 'application/vnd.github.v3+json' },
+      signal: timeoutSignal()
     });
     if (!res.ok) return null;
     const body = ((await res.json()) as { body?: unknown }).body;

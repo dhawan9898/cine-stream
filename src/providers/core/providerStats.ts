@@ -76,9 +76,17 @@ export class ProviderStats {
     if (this.key && this.store) {
       try {
         const raw = this.store.getItem(this.key);
-        if (raw) this.stats = JSON.parse(raw);
-        // A probe that was in flight when the app closed never reported back.
-        Object.values(this.stats).forEach(s => { s.probeAt = 0; });
+        const parsed: unknown = raw ? JSON.parse(raw) : {};
+        this.stats = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, Stat> : {};
+        const now = this.now();
+        Object.entries(this.stats).forEach(([id, s]) => {
+          if (!s || typeof s !== 'object') { delete this.stats[id]; return; }
+          // A probe that was in flight when the app closed never reported back.
+          s.probeAt = 0;
+          // Saved as a clock time: if the device clock was ahead when it was saved (then corrected),
+          // the breaker would stay open for as long as the clock was off, possibly days.
+          if (s.nextProbeAt > now + this.maxBackoffMs) s.nextProbeAt = now + this.maxBackoffMs;
+        });
       } catch { this.stats = {}; }
     }
   }

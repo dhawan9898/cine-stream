@@ -34,7 +34,9 @@ export class TtlStore<T> {
     if (this.mem) return this.mem;
     try {
       const raw = globalThis.localStorage?.getItem(this.storageKey);
-      this.mem = raw ? JSON.parse(raw) : {};
+      const parsed: unknown = raw ? JSON.parse(raw) : {};
+      // A damaged copy ("null", an array) must not make every get() throw.
+      this.mem = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, Entry<T>> : {};
     } catch {
       this.mem = {};
     }

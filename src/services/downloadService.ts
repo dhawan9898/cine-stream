@@ -109,7 +109,7 @@ export function initDownloads(): Promise<void> {
         }
       }
       // Files without metadata can't be shown or played: free them.
-      for (const n of downloads) if (!records.has(n.id)) void DownloadsPlugin.remove({ id: n.id });
+      for (const n of downloads) if (!records.has(n.id)) DownloadsPlugin.remove({ id: n.id }).catch(() => undefined);
       publish();
     } catch (err) {
       console.warn('[downloads] native side unavailable:', err);
