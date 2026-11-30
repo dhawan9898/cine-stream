@@ -140,3 +140,16 @@ test('a key TMDB rejects (401) is reported as a key problem and never leaks the 
     return true;
   });
 });
+
+test('imageSrcSet: backdrops offer 300/780/1280, posters keep poster sizes, others pass through', async () => {
+  const { imageSrcSet } = await import('./cineHypeCore.ts');
+  const b = imageSrcSet('https://image.tmdb.org/t/p/w1280/abc.jpg', '96px');
+  assert.equal(b.src, 'https://image.tmdb.org/t/p/w780/abc.jpg');
+  assert.equal(b.srcSet, 'https://image.tmdb.org/t/p/w300/abc.jpg 300w, https://image.tmdb.org/t/p/w780/abc.jpg 780w, https://image.tmdb.org/t/p/w1280/abc.jpg 1280w');
+  assert.equal(b.sizes, '96px');
+  const p = imageSrcSet('https://image.tmdb.org/t/p/w500/p.jpg', '96px');
+  assert.match(p.srcSet ?? '', /w185\/p\.jpg 185w/);
+  assert.equal(p.sizes, '96px');
+  assert.deepEqual(imageSrcSet('https://example.com/x.jpg', '96px'), { src: 'https://example.com/x.jpg' });
+  assert.deepEqual(imageSrcSet('', '96px'), { src: '' });
+});

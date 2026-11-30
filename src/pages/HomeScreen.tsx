@@ -4,7 +4,7 @@
 import React, { useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown, X, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
-import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverUpcoming, discoverMedia, type MediaItem } from '../providers/cineHypeCore.ts';
+import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverUpcoming, discoverMedia, type MediaItem, imageSrcSet } from '../providers/cineHypeCore.ts';
 import { getWatchHistory, getBookmarks, removeWatchHistory, subscribeLibraryChanges, type WatchHistoryItem } from '../services/historyService.ts';
 import {
   ON_THE_AIR,
@@ -566,7 +566,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
                     <X size={14} />
                   </button>
                   <FadeImage
-                    src={item.backdrop || item.poster}
+                    {...imageSrcSet(item.backdrop || item.poster, '200px')}
                     alt={item.title}
                     loading="lazy"
                     onLoad={() => {

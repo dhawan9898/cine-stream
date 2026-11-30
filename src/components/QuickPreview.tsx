@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Play, Plus, Check, Info, X, Star, ThumbsDown } from 'lucide-react';
-import { MOVIE_GENRES, TV_GENRES, type MediaItem } from '../providers/cineHypeCore.ts';
+import { MOVIE_GENRES, TV_GENRES, type MediaItem, imageSrcSet } from '../providers/cineHypeCore.ts';
 import { useBackHandler } from 'streamkit/core/backStack.ts';
 import { useDialogFocus } from 'streamkit/ui/useDialogFocus.ts';
 import { getBookmarks, subscribeLibraryChanges, toggleBookmark } from '../services/historyService.ts';
@@ -80,7 +80,7 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ media, onClose, onPl
         }}
       >
         <div style={{ position: 'relative', height: '190px' }}>
-          <FadeImage src={media.backdrop || media.poster} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          <FadeImage {...imageSrcSet(media.backdrop || media.poster, 'min(100vw, 440px)')} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
           <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(0,0,0,0.1) 30%, rgba(var(--bg-main-rgb), 0.95) 100%)' }} />
           <button
             onClick={onClose}

@@ -10,7 +10,10 @@ import { getResumePositionMs, getUserPreferences, saveWatchProgress } from '../s
 import { openNativeExoPlayer } from '../services/nativePlayer.ts';
 import { ExoPlayerPlugin } from '../plugins/exoPlayerPlugin.ts';
 import { findCompletedDownload } from '../services/downloadService.ts';
-import { WebPlayer, type StreamSource, type EpisodeItem as PlayerEpisode } from './WebPlayer.tsx';
+import type { StreamSource, EpisodeItem as PlayerEpisode } from './WebPlayer.tsx';
+// The web player (and hls.js, ~600 kB) loads only when a stream plays in the WebView: on the phone the
+// native player plays it, and parsing hls.js there cost memory and time on every first open.
+const WebPlayer = React.lazy(() => import('./WebPlayer.tsx').then(m => ({ default: m.WebPlayer })));
 import { getTimings, resolveStream, forgetStream, prefetchUpcomingEpisodes, type ResolvedStream } from '../providers/index.ts';
 
 interface VideoPlayerProps {
@@ -673,6 +676,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // Direct HLS / MP4 Media Stream Mode for Web
   if (webSource) {
     return (
+      <React.Suspense fallback={<div style={{ position: 'fixed', inset: 0, backgroundColor: '#000000', zIndex: 9999 }} />}>
       <WebPlayer
         streamSource={webSource}
         title={media.title}
@@ -692,6 +696,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           setAttempt(n => n + 1);
         }}
       />
+      </React.Suspense>
     );
   }
 

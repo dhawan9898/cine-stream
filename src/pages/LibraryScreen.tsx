@@ -18,6 +18,7 @@ import type { DownloadRecord } from '../services/downloadService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '../services/hapticsService.ts';
 import { EmptyState } from 'streamkit/ui/EmptyState.tsx';
+import { imageSrcSet } from '../providers/cineHypeCore.ts';
 
 interface LibraryScreenProps {
   onPlayMedia: (item: MediaItem, season?: number, episode?: number) => void;
@@ -125,7 +126,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
                   style={{ borderRadius: 'var(--radius-md)', overflow: 'hidden', display: 'flex', gap: '14px', padding: '12px', alignItems: 'center' }}
                 >
                   <div style={{ position: 'relative', width: '96px', height: '62px', borderRadius: 'var(--radius-sm)', overflow: 'hidden', flexShrink: 0 }}>
-                    <FadeImage src={item.backdrop || item.poster} alt={item.title} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <FadeImage {...imageSrcSet(item.backdrop || item.poster, '96px')} alt={item.title} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <div style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <Play size={13} fill="#fff" color="#fff" style={{ marginLeft: '1px' }} />

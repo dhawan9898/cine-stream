@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Search as SearchIcon, X, Loader2, Play } from 'lucide-react';
 import { SearchChips } from 'streamkit/ui/SearchChips.tsx';
 import { addRecentSearch, clearRecentSearches, getRecentSearches } from 'streamkit/core/recentSearches.ts';
-import { getTrending, searchMedia, catalogErrorText, hasTmdbKey, type MediaItem, type MediaType } from '../providers/cineHypeCore.ts';
+import { getTrending, searchMedia, catalogErrorText, hasTmdbKey, type MediaItem, type MediaType, imageSrcSet } from '../providers/cineHypeCore.ts';
 import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
 import { PosterCard } from '../components/PosterCard.tsx';
@@ -164,7 +164,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
                 style={{ display: 'flex', alignItems: 'center', gap: '14px', background: 'var(--bg-surface)', border: 'none', borderRadius: 'var(--radius-md)', padding: 0, overflow: 'hidden', textAlign: 'left', color: 'var(--text-primary)' }}
               >
                 <div style={{ position: 'relative', width: '120px', height: '68px', flexShrink: 0, backgroundColor: 'rgba(127,127,127,0.15)' }}>
-                  <FadeImage src={media.backdrop || media.poster} alt="" loading="lazy" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                  <FadeImage {...imageSrcSet(media.backdrop || media.poster, '120px')} alt="" loading="lazy" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
                 </div>
                 <span style={{ flex: 1, minWidth: 0, fontSize: '14px', fontWeight: 700, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                   {media.title}

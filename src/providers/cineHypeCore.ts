@@ -149,6 +149,24 @@ export function posterSrcSet(url: string): { src: string; srcSet?: string } {
   };
 }
 
+// Backdrops the same way: a 1280px backdrop decodes to ~3.7 MB of bitmap, and the small cards that show
+// them (Continue Watching, search results, history) need a fraction of that. Posters fall back to
+// posterSrcSet, so an item without a backdrop still gets a right-sized poster.
+const BACKDROP_WIDTHS = [300, 780, 1280] as const;
+export function imageSrcSet(url: string, sizes: string): { src: string; srcSet?: string; sizes?: string } {
+  const m = url.match(/^(https:\/\/image\.tmdb\.org\/t\/p)\/w\d+(\/.+)$/);
+  if (!m) return { src: url };
+  const [, base, path] = m;
+  const width = Number(url.match(/\/w(\d+)\//)?.[1] ?? 0);
+  // Poster renditions are portrait (w185..w500); backdrop ones are landscape (w300..w1280).
+  if (width > 0 && width <= 500 && width !== 300) return { ...posterSrcSet(url), sizes };
+  return {
+    src: `${base}/w780${path}`,
+    srcSet: BACKDROP_WIDTHS.map(w => `${base}/w${w}${path} ${w}w`).join(', '),
+    sizes
+  };
+}
+
 export function getBackdropUrl(path?: string | null, size: 'w780' | 'w1280' | 'original' = 'w1280'): string {
   if (!path) return '';
   return `${TMDB_IMAGE_BASE}/${size}${path}`;
