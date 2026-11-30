@@ -25,11 +25,17 @@ export class HttpError extends Error {
    * addresses are often refused), so it says nothing about whether the source still works.
    */
   readonly edgeBlocked: boolean;
-  constructor(status: number, edgeBlocked = false) {
-    super(edgeBlocked ? `HTTP ${status} (blocked by the site's firewall)` : `HTTP ${status}`);
+  /**
+   * The refusal was a browser challenge (Cloudflare "Just a moment..."), which a real browser - the
+   * app's WebView sniffer - can pass. A plain block page refuses browsers on that network too.
+   */
+  readonly edgeChallenge: boolean;
+  constructor(status: number, edgeBlocked = false, edgeChallenge = false) {
+    super(edgeBlocked ? `HTTP ${status} (${edgeChallenge ? 'browser challenge' : 'blocked'} by the site's firewall)` : `HTTP ${status}`);
     this.name = 'HttpError';
     this.status = status;
     this.edgeBlocked = edgeBlocked;
+    this.edgeChallenge = edgeBlocked && edgeChallenge;
   }
 }
 
@@ -114,7 +120,7 @@ async function send(method: 'GET' | 'POST', url: string, as: Body['kind'], opts:
   await hostLimiter.acquire(url, { signal: opts.signal, background: opts.background ?? isBackground(opts.signal) });
   const r = await transport(method, url, headers, as, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.signal, body);
   if (r.status === 429) hostLimiter.penalize(url, retryAfterMs(headerOf(r.headers, 'retry-after')));
-  if (r.status < 200 || r.status >= 300) throw new HttpError(r.status, isEdgeBlock(r.status, r.headers));
+  if (r.status < 200 || r.status >= 300) throw new HttpError(r.status, isEdgeBlock(r.status, r.headers), /challenge/i.test(headerOf(r.headers, 'cf-mitigated') ?? ''));
   return r.body;
 }
 

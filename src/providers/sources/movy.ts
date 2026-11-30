@@ -6,7 +6,7 @@ import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest } from '../core/types.ts';
 import { KUNAI_UA, firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
-import { isRateLimited } from '../core/http.ts';
+import { HttpError, isRateLimited } from '../core/http.ts';
 import { decryptMovyPayload } from './movyCrypto.ts';
 
 const API = 'https://api.wecollege.net';
@@ -21,6 +21,11 @@ interface Row { url?: string; quality?: string; type?: string; server?: string }
 interface Payload { sources?: Row[]; subtitles?: { url?: string; file?: string; lang?: string; language?: string; label?: string }[] }
 
 const seeds = new Map<number, { seed: string; expires: number }>();
+
+/** movy.sx's player page for a title (the site's own links, TMDB ids). */
+export function movyWatchPage(type: 'movie' | 'tv', id: number, season = 1, episode = 1): string {
+  return type === 'tv' ? `${ORIGIN}/tv/${id}/${season}/${episode}?play=true` : `${ORIGIN}/movie/${id}?play=true`;
+}
 
 export class MovyExtractor extends BaseExtractor {
   id = 'movy';
@@ -74,7 +79,16 @@ export class MovyExtractor extends BaseExtractor {
     };
     // Every lane needs the title's seed. Asking for it once up front means a refused seed endpoint
     // (firewall, outage) ends the lookup after one request instead of one per lane (nine before).
-    try { await this.seed(id, signal); } catch { return null; }
+    try { await this.seed(id, signal); } catch (e) {
+      // The seed API sits behind Cloudflare. A browser challenge can be passed by a real browser, so
+      // the WebView sniffer then loads movy.sx's own player page and captures what it plays. A plain
+      // block page refuses browsers on that network too (movy.sx's own player fails the same way),
+      // so a sniff would only cost time: nothing is offered then.
+      if (e instanceof HttpError && e.edgeChallenge && !signal?.aborted) {
+        return { url: movyWatchPage(type, id, season, episode), format: 'hls', isFallbackEmbed: true, serverId: this.id, serverName: this.name };
+      }
+      return null;
+    }
     for (let i = 0; i < MAX_LANES_TRIED; i += LANES_AT_ONCE) {
       if (signal?.aborted || hostLimiter.isClosed(API)) return null;
       const batch = LANES.slice(i, i + LANES_AT_ONCE);

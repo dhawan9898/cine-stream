@@ -2,6 +2,7 @@
 // Static page parsing yields direct HLS playlist address and signed tokens inline (window.masterPlaylist).
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest } from '../core/types.ts';
+import { HttpError } from '../core/http.ts';
 
 export class FlixeoExtractor extends BaseExtractor {
   id = 'flixeo';
@@ -25,10 +26,19 @@ export class FlixeoExtractor extends BaseExtractor {
       if (url) {
         return { url, format: 'hls', headers: { Referer: `${this.mainUrl}/`, Origin: this.mainUrl }, serverId: this.id, serverName: this.name };
       }
-    } catch {
-      // Direct extraction unavailable
+      // The page loaded but builds its player with script: a browser gets the stream.
+      return this.embed(page);
+    } catch (e) {
+      // vixsrc sits behind a Cloudflare browser challenge that a plain request cannot pass (it refused
+      // every request from CI and from servers). The app's WebView sniffer is a real browser: on the
+      // phone it loads the page, passes the challenge and captures the playlist the player asks for.
+      if (e instanceof HttpError && e.edgeChallenge && !params.signal?.aborted) return this.embed(page);
     }
     return null;
+  }
+
+  private embed(page: string): ExtractedStream {
+    return { url: page, format: 'hls', isFallbackEmbed: true, serverId: this.id, serverName: this.name };
   }
 }
 
