@@ -1,4 +1,5 @@
 // kunaiCommon.ts - Small helpers shared by the extractors ported from Kunai (github.com/KitsuneKode/kunai, MIT).
+import { qualityHeight } from 'streamkit/core/quality.ts';
 import type { ExtractorSubtitle, StreamFormat } from '../core/types.ts';
 
 export const KUNAI_UA =
@@ -35,9 +36,9 @@ export function toSubtitles(list: { url?: string; file?: string; lang?: string; 
   return out;
 }
 
+/** Height a quality label stands for ("4K" = 2160), for sorting best first. Shared with the player. */
 export function qualityRank(q: string | undefined): number {
-  const n = parseInt(String(q ?? '').replace(/\D/g, ''), 10);
-  return Number.isFinite(n) ? n : 0;
+  return qualityHeight(q);
 }
 
 export function base64UrlToBytes(payload: string): Uint8Array {

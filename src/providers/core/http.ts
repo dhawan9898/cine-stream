@@ -19,11 +19,25 @@ export const BROWSER_UA =
 /** A non-2xx answer. The message keeps the "HTTP <status>" form callers match on (e.g. /\b429\b/). */
 export class HttpError extends Error {
   readonly status: number;
-  constructor(status: number) {
-    super(`HTTP ${status}`);
+  /**
+   * The site's edge (Cloudflare) refused the client itself - a browser challenge or a block page -
+   * rather than the site's API answering an error. That depends on the network asking (datacenter
+   * addresses are often refused), so it says nothing about whether the source still works.
+   */
+  readonly edgeBlocked: boolean;
+  constructor(status: number, edgeBlocked = false) {
+    super(edgeBlocked ? `HTTP ${status} (blocked by the site's firewall)` : `HTTP ${status}`);
     this.name = 'HttpError';
     this.status = status;
+    this.edgeBlocked = edgeBlocked;
   }
+}
+
+/** A 403/503 that is a Cloudflare challenge or block page, not an answer from the site's own API. */
+export function isEdgeBlock(status: number, headers: Record<string, string>): boolean {
+  if (status !== 403 && status !== 503) return false;
+  if (headerOf(headers, 'cf-mitigated')) return true;
+  return /cloudflare/i.test(headerOf(headers, 'server') ?? '') && /text\/html/i.test(headerOf(headers, 'content-type') ?? '');
 }
 
 export interface RequestOptions {
@@ -100,7 +114,7 @@ async function send(method: 'GET' | 'POST', url: string, as: Body['kind'], opts:
   await hostLimiter.acquire(url, { signal: opts.signal, background: opts.background ?? isBackground(opts.signal) });
   const r = await transport(method, url, headers, as, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.signal, body);
   if (r.status === 429) hostLimiter.penalize(url, retryAfterMs(headerOf(r.headers, 'retry-after')));
-  if (r.status < 200 || r.status >= 300) throw new HttpError(r.status);
+  if (r.status < 200 || r.status >= 300) throw new HttpError(r.status, isEdgeBlock(r.status, r.headers));
   return r.body;
 }
 

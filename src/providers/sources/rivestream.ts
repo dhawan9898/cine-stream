@@ -1,184 +1,88 @@
-// rivestream.ts - Rivestream's backend API, ported from Kunai (MIT, github.com/KitsuneKode/kunai).
-//   GET rivestream.app/api/backendfetch?requestID=VideoProviderServices      -> { data: [service, ...] }
-//   GET ...?requestID=<movie|tv>VideoProvider&id=<tmdb>[&season&episode]&service=<s>&secretKey=<k>&proxyMode=noProxy
-//        -> { data: [{ url, quality, format }] | { sources, captions } }
-// secretKey is derived from the TMDB id by generateSecretKey (a custom hash, no network). Services are tried
-// a few at a time; the first that answers with a stream wins.
+// rivestream.ts - Rivestream's scraper API, as Kunai does it (MIT, github.com/KitsuneKode/kunai).
+//   GET scrapper.rivestream.app/api/providers                       -> { data: [service, ...] }
+//   GET scrapper.rivestream.app/api/provider?provider=<s>&id=<tmdb>[&season&episode]
+//        -> { data: null | [{ url, quality, format }] | { sources, captions } }
+// The site's own player moved to this host in November 2026. The old www.rivestream.app/api/backendfetch
+// endpoint now answers "Invalid secret key" to every request, which is why this source gave nothing.
+// Most services have nothing for a given title, so they are walked in batches until one plays.
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest } from '../core/types.ts';
 import { KUNAI_UA, firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
 
-const API = 'https://www.rivestream.app/api/backendfetch';
+const API = 'https://scrapper.rivestream.app';
 const REFERER = 'https://www.rivestream.app/';
-const STATIC_SERVICES = ['apex', 'pulse', 'horizon', 'flowcast', 'asiacloud', 'citadel', 'hindicast', 'guru'];
+// Used when the service list cannot be read (the live list as of 2026-11-30, answering ones first).
+const STATIC_SERVICES = [
+  'astron', 'riven', 'sevyn', 'borea', 'mirex', 'edgen', 'polara', 'seaton', 'vegaso', 'atlan', 'oberon',
+  'fortress', 'kismet', 'rift', 'valiant', 'sentinel', 'mirage', 'lumen', 'horizon', 'auris', 'pulse',
+  'bellatrix', 'primetime', 'primevids', 'citadel', 'apollo', 'asiacloud'
+];
 // Services Kunai found dead: still tried, but last.
-const DEMOTED = new Set(['savannah', 'prometheus', 'quasar', 'solstice', 'primevids']);
+const DEMOTED = new Set(['savannah', 'prometheus', 'quasar', 'solstice']);
+// The site's player adds a cache-buster for these two only.
+const CACHE_BUSTED = new Set(['primevids', 'citadel']);
 const SERVICES_TTL_MS = 24 * 60 * 60 * 1000;
-const SERVICES_AT_ONCE = 6;
+const SERVICES_AT_ONCE = 7;
 let servicesCache: { list: string[]; expires: number } | undefined;
 
-const cArray = [
-  "4Z7lUo",
-  "gwIVSMD",
-  "PLmz2elE2v",
-  "Z4OFV0",
-  "SZ6RZq6Zc",
-  "zhJEFYxrz8",
-  "FOm7b0",
-  "axHS3q4KDq",
-  "o9zuXQ",
-  "4Aebt",
-  "wgjjWwKKx",
-  "rY4VIxqSN",
-  "kfjbnSo",
-  "2DyrFA1M",
-  "YUixDM9B",
-  "JQvgEj0",
-  "mcuFx6JIek",
-  "eoTKe26gL",
-  "qaI9EVO1rB",
-  "0xl33btZL",
-  "1fszuAU",
-  "a7jnHzst6P",
-  "wQuJkX",
-  "cBNhTJlEOf",
-  "KNcFWhDvgT",
-  "XipDGjST",
-  "PCZJlbHoyt",
-  "2AYnMZkqd",
-  "HIpJh",
-  "KH0C3iztrG",
-  "W81hjts92",
-  "rJhAT",
-  "NON7LKoMQ",
-  "NMdY3nsKzI",
-  "t4En5v",
-  "Qq5cOQ9H",
-  "Y9nwrp",
-  "VX5FYVfsf",
-  "cE5SJG",
-  "x1vj1",
-  "HegbLe",
-  "zJ3nmt4OA",
-  "gt7rxW57dq",
-  "clIE9b",
-  "jyJ9g",
-  "B5jXjMCSx",
-  "cOzZBZTV",
-  "FTXGy",
-  "Dfh1q1",
-  "ny9jqZ2POI",
-  "X2NnMn",
-  "MBtoyD",
-  "qz4Ilys7wB",
-  "68lbOMye",
-  "3YUJnmxp",
-  "1fv5Imona",
-  "PlfvvXD7mA",
-  "ZarKfHCaPR",
-  "owORnX",
-  "dQP1YU",
-  "dVdkx",
-  "qgiK0E",
-  "cx9wQ",
-  "5F9bGa",
-  "7UjkKrp",
-  "Yvhrj",
-  "wYXez5Dg3",
-  "pG4GMU",
-  "MwMAu",
-  "rFRD5wlM",
-];
-
-
-export function generateSecretKey(e: string | number) {
-  if (e === undefined) return "rive";
-  try {
-    let t, n;
-    const r = String(e);
-    if (isNaN(Number(e))) {
-      const sum = r.split("").reduce((acc, char) => acc + char.charCodeAt(0), 0);
-      t = cArray[sum % cArray.length] || btoa(r);
-      n = Math.floor((sum % r.length) / 2);
-    } else {
-      const i = Number(e);
-      t = cArray[i % cArray.length] || btoa(r);
-      n = Math.floor((i % r.length) / 2);
-    }
-
-    const i = r.slice(0, n) + t + r.slice(n);
-
-    const hash2 = (e: string) => {
-      let t = 0;
-      for (let n = 0; n < e.length; n++) {
-        const r = e.charCodeAt(n);
-        const i =
-          (((t = (r + (t << 6) + (t << 16) - t) >>> 0) << (n % 5)) | (t >>> (32 - (n % 5)))) >>> 0;
-        t ^= (i ^ ((r << (n % 7)) | (r >>> (8 - (n % 7))))) >>> 0;
-        t = (t + ((t >>> 11) ^ (t << 3))) >>> 0;
-      }
-      t ^= t >>> 15;
-      t = ((65535 & t) * 49842 + ((((t >>> 16) * 49842) & 65535) << 16)) >>> 0;
-      t ^= t >>> 13;
-      t = ((65535 & t) * 40503 + ((((t >>> 16) * 40503) & 65535) << 16)) >>> 0;
-      return (t ^= t >>> 16).toString(16).padStart(8, "0");
-    };
-
-    const o = (e: string) => {
-      let t = String(e);
-      let n = 3735928559 ^ t.length;
-      for (let e = 0; e < t.length; e++) {
-        const r = t.charCodeAt(e);
-        let rMod = r;
-        rMod ^= ((131 * e + 89) ^ (rMod << (e % 5))) & 255;
-        n = (((n << 7) | (n >>> 25)) >>> 0) ^ rMod;
-        const i = (65535 & n) * 60205;
-        const o = ((n >>> 16) * 60205) << 16;
-        n = (i + o) >>> 0;
-        n ^= n >>> 11;
-      }
-      n ^= n >>> 15;
-      n = ((65535 & n) * 49842 + (((n >>> 16) * 49842) << 16)) >>> 0;
-      n ^= n >>> 13;
-      n = ((65535 & n) * 40503 + (((n >>> 16) * 40503) << 16)) >>> 0;
-      n ^= n >>> 16;
-      n = ((65535 & n) * 10196 + (((n >>> 16) * 10196) << 16)) >>> 0;
-      return (n ^= n >>> 15).toString(16).padStart(8, "0");
-    };
-
-    return btoa(o(hash2(i)));
-  } catch {
-    return "topSecret";
-  }
-}
-
-
 interface Raw { url?: string; quality?: string; format?: string }
-interface Answer { data?: Raw[] | { sources?: Raw[]; captions?: { url?: string; file?: string; lang?: string; language?: string; label?: string }[] } }
+interface Answer { data?: Raw[] | { sources?: Raw[]; captions?: { url?: string; file?: string; lang?: string; language?: string; label?: string }[] } | null }
 
-/** Headers a valhallastream proxy URL declares for itself (referer/origin/user-agent only). */
-function proxyHeaders(url: string): Record<string, string> | null {
+// Wrappers seen on Rivestream links: both declare the playback headers in their query; corsflix only
+// carries the real link (it resets or hangs itself), so its target is played directly.
+const HEADER_WRAPPERS = new Set(['proxy.valhallastream.com', 'cors.corsflix.net']);
+const UNWRAP = new Set(['cors.corsflix.net']);
+
+function wrapperParams(url: string, hosts: Set<string>): URLSearchParams | null {
   try {
     const u = new URL(url);
-    if (u.protocol !== 'https:' || u.hostname !== 'proxy.valhallastream.com' || u.pathname !== '/m3u8') return null;
-    const parsed = JSON.parse(u.searchParams.get('headers') ?? '');
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      const key = k.toLowerCase();
-      if (typeof v !== 'string' || !['referer', 'origin', 'user-agent'].includes(key) || v.length > 2048 || [...v].some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) continue;
-      out[key === 'user-agent' ? 'User-Agent' : key === 'referer' ? 'Referer' : 'Origin'] = v.trim();
-    }
-    return Object.keys(out).length ? out : null;
+    if (u.protocol !== 'https:' || !hosts.has(u.hostname) || u.port || u.username || u.password || u.pathname !== '/m3u8') return null;
+    return u.searchParams;
   } catch { return null; }
+}
+
+/** Headers a known proxy URL declares for itself (Referer / Origin / User-Agent only, validated). */
+export function proxyHeaders(url: string): Record<string, string> | null {
+  const raw = wrapperParams(url, HEADER_WRAPPERS)?.get('headers');
+  if (!raw || raw.length > 8192) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    const key = k.toLowerCase();
+    if (typeof v !== 'string' || !['referer', 'origin', 'user-agent'].includes(key) || v.length > 2048 || [...v].some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) continue;
+    let value = v.trim();
+    if (!value) continue;
+    if (key !== 'user-agent') {
+      try {
+        const t = new URL(value);
+        if (t.protocol !== 'https:' || t.username || t.password) continue;
+        if (key === 'origin') value = t.origin;
+      } catch { continue; }
+    }
+    out[key === 'user-agent' ? 'User-Agent' : key === 'referer' ? 'Referer' : 'Origin'] = value;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** The real https link inside a corsflix wrapper; any other link is returned as is. */
+export function unwrapProxyUrl(url: string): string {
+  const raw = wrapperParams(url, UNWRAP)?.get('url');
+  if (!raw || raw.length > 4096) return url;
+  try {
+    const t = new URL(raw);
+    return t.protocol === 'https:' && !t.username && !t.password ? t.toString() : url;
+  } catch { return url; }
 }
 
 export class RivestreamExtractor extends BaseExtractor {
   id = 'rivestream';
   name = 'Rivestream';
   mainUrl = 'https://www.rivestream.app';
-  // Fastest Kunai API (0.1-0.5 s); some services hand out placeholder-segment lanes.
-  manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 900, linkTtlMs: 2 * 60 * 1000, deepProbe: true, trust: 'api' } satisfies SourceManifest;
+  // Some services hand out placeholder-segment lanes, so the first segment is checked too.
+  manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 1500, linkTtlMs: 2 * 60 * 1000, deepProbe: true, trust: 'api' } satisfies SourceManifest;
 
   private get headers() { return { 'User-Agent': KUNAI_UA, Referer: REFERER }; }
 
@@ -186,39 +90,52 @@ export class RivestreamExtractor extends BaseExtractor {
     if (servicesCache && servicesCache.expires > Date.now()) return servicesCache.list;
     let list = STATIC_SERVICES;
     try {
-      const body = JSON.parse(await this.httpGet(`${API}?requestID=VideoProviderServices&secretKey=rive&proxyMode=undefined`, this.headers, { signal, timeoutMs: 3000 })) as { data?: unknown };
-      const found = Array.isArray(body.data) ? body.data.filter((s): s is string => typeof s === 'string') : [];
+      const body = JSON.parse(await this.httpGet(`${API}/api/providers`, this.headers, { signal, timeoutMs: 3000 })) as { data?: unknown };
+      const found = Array.isArray(body?.data) ? body.data.filter((s): s is string => typeof s === 'string' && /^[a-z0-9_-]{1,40}$/i.test(s)) : [];
       if (found.length) { list = found; servicesCache = { list, expires: Date.now() + SERVICES_TTL_MS }; }
     } catch { /* static list */ }
     return list;
+  }
+
+  /** One service's answer for the title, probed; null when it has nothing playable. */
+  private async fromService(service: string, base: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
+    let url = `${base}&provider=${encodeURIComponent(service)}`;
+    if (CACHE_BUSTED.has(service.toLowerCase())) url += `&cb=${Math.floor(Date.now() / 3_000_000)}`;
+    let answer: Answer;
+    try {
+      answer = JSON.parse(await this.httpGet(url, this.headers, { signal, timeoutMs: 6000 })) as Answer;
+    } catch { return null; }
+    const d = answer?.data;
+    const rows = (Array.isArray(d) ? d : d?.sources ?? []).filter(r => typeof r?.url === 'string' && r.url.startsWith('http'))
+      .sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
+    if (rows.length === 0) return null;
+    const best = rows[0];
+    // Headers come from the wrapper as given, then the real link is played without it.
+    const headers = proxyHeaders(best.url!) ?? { Referer: REFERER, 'User-Agent': KUNAI_UA };
+    if (!headers['User-Agent']) headers['User-Agent'] = KUNAI_UA;
+    const streamUrl = unwrapProxyUrl(best.url!);
+    const format = formatOf(streamUrl, best.format);
+    const qualities = format === 'mp4' && rows.length > 1 ? rows.map(r => ({ quality: String(r.quality ?? ''), url: unwrapProxyUrl(r.url!) })) : undefined;
+    const captions = Array.isArray(d) || !d ? [] : d.captions;
+    const found: ExtractedStream = { url: streamUrl, format, quality: best.quality, headers, subtitles: toSubtitles(captions), qualities, serverId: this.id, serverName: `${this.name} ${service}` };
+    return (await this.probe(found, signal)) ? found : null;
   }
 
   async extract(params: { id: number; type: 'movie' | 'tv'; season?: number; episode?: number; signal?: AbortSignal }): Promise<ExtractedStream | null> {
     const { id, type, season = 1, episode = 1, signal } = params;
     // A 429 closed the host (hostLimiter.ts): answer at once instead of failing every service.
     if (hostLimiter.isClosed(API)) return null;
-    const secretKey = generateSecretKey(id);
     const all = await this.services(signal);
-    const services = [...all.filter(s => !DEMOTED.has(s.toLowerCase())), ...all.filter(s => DEMOTED.has(s.toLowerCase()))].slice(0, SERVICES_AT_ONCE);
-    let url = `${API}?requestID=${type}VideoProvider&id=${id}`;
-    if (type === 'tv') url += `&season=${season}&episode=${episode}`;
+    const services = [...all.filter(s => !DEMOTED.has(s.toLowerCase())), ...all.filter(s => DEMOTED.has(s.toLowerCase()))];
+    let base = `${API}/api/provider?id=${id}`;
+    if (type === 'tv') base += `&season=${season}&episode=${episode}`;
 
-    // Each service is asked and its stream probed; one with a dead CDN (a 502 from the proxy) is passed over.
-    return firstSuccess(services.map(async (service): Promise<ExtractedStream | null> => {
-      let answer: Answer;
-      try {
-        answer = JSON.parse(await this.httpGet(`${url}&service=${service}&secretKey=${secretKey}&proxyMode=noProxy`, this.headers, { signal, timeoutMs: 5000 })) as Answer;
-      } catch { return null; }
-      const d = answer.data;
-      const rows = (Array.isArray(d) ? d : d?.sources ?? []).filter(r => r?.url?.startsWith('http'))
-        .sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
-      if (rows.length === 0) return null;
-      const best = rows[0];
-      const headers = proxyHeaders(best.url!) ?? { Referer: REFERER, 'User-Agent': KUNAI_UA };
-      const format = formatOf(best.url!, best.format);
-      const qualities = format === 'mp4' && rows.length > 1 ? rows.map(r => ({ quality: String(r.quality ?? ''), url: r.url! })) : undefined;
-      const found: ExtractedStream = { url: best.url!, format, quality: best.quality, headers, subtitles: toSubtitles(Array.isArray(d) ? [] : d?.captions), qualities, serverId: this.id, serverName: `${this.name} ${service}` };
-      return (await this.probe(found, signal)) ? found : null;
-    }));
+    // A few services at a time; the first playable stream ends the walk (and the race may cancel it sooner).
+    for (let i = 0; i < services.length; i += SERVICES_AT_ONCE) {
+      if (signal?.aborted || hostLimiter.isClosed(API)) return null;
+      const hit = await firstSuccess(services.slice(i, i + SERVICES_AT_ONCE).map(service => this.fromService(service, base, signal)));
+      if (hit) return hit;
+    }
+    return null;
   }
 }

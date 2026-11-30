@@ -2,6 +2,7 @@
 //   1. enc-dec.app/api/enc-vidlink?text=<tmdbId>  -> { result: "<encrypted id>" }
 //   2. vidlink.pro/api/b/movie/<enc>  or  /tv/<enc>/<season>/<episode>  -> { stream: { playlist, captions, headers... } }
 // The encrypted id depends only on the TMDB id, so it is remembered for 30 minutes.
+import { qualityRank } from './kunaiCommon.ts';
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, ExtractorSubtitle, SourceManifest } from '../core/types.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
@@ -67,7 +68,9 @@ export class VidLinkExtractor extends BaseExtractor {
     }
     const files = Object.entries(stream.qualities ?? {}).filter(([, f]) => f?.url);
     if (files.length === 0) return null;
-    const qualities = files.map(([quality, f]) => ({ quality, url: f!.url! }));
+    // Object keys that look like numbers come out in ascending order ("360", "480", "720"), so without
+    // sorting the lowest quality played. Best first.
+    const qualities = files.map(([quality, f]) => ({ quality, url: f!.url! })).sort((x, y) => qualityRank(y.quality) - qualityRank(x.quality));
     const found: ExtractedStream = { url: qualities[0].url, quality: qualities[0].quality, format: 'mp4', headers, subtitles, qualities, serverId: this.id, serverName: this.name };
     return (await this.probe(found, signal)) ? found : null;
   }

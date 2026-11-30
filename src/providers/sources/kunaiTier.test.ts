@@ -6,8 +6,9 @@ import { MovierulzExtractor } from './movierulz.ts';
 import { FlixeoExtractor } from './flixeo.ts';
 import { VidLinkExtractor } from './vidlink.ts';
 import { VidRockExtractor, decryptVidrockUrl } from './vidrock.ts';
-import { RivestreamExtractor, generateSecretKey } from './rivestream.ts';
+import { RivestreamExtractor, proxyHeaders, unwrapProxyUrl } from './rivestream.ts';
 import { looksLikeMediaSegment } from './base.ts';
+import { qualityRank } from './kunaiCommon.ts';
 import { isCheap } from '../core/manifest.ts';
 import { MovyExtractor } from './movy.ts';
 import { decryptMovyPayload } from './movyCrypto.ts';
@@ -86,10 +87,16 @@ test('VidRock url decrypts (AES-256-GCM, base64url iv|ciphertext)', async () => 
   assert.equal(await decryptVidrockUrl(b64), 'https://vidrock.net/stream/123/master.m3u8');
 });
 
-test('Rivestream secret key is deterministic and differs per title', () => {
-  assert.equal(generateSecretKey(550), generateSecretKey(550));
-  assert.notEqual(generateSecretKey(550), generateSecretKey(551));
-  assert.notEqual(generateSecretKey('abc'), generateSecretKey('def'));
+test('Rivestream corsflix links are unwrapped and keep their declared headers', () => {
+  const target = 'https://media.example.lol/movies/tmdb-27205/index.m3u8?v=1';
+  const wrapped = `https://cors.corsflix.net/m3u8?url=${encodeURIComponent(target)}&headers=${encodeURIComponent(JSON.stringify({ Origin: 'https://player.example.live/path', Referer: 'https://player.example.live/', Cookie: 'x=1' }))}`;
+  assert.equal(unwrapProxyUrl(wrapped), target);
+  assert.deepEqual(proxyHeaders(wrapped), { Origin: 'https://player.example.live', Referer: 'https://player.example.live/' });
+  // Only the known wrapper host and an https target are unwrapped.
+  assert.equal(unwrapProxyUrl(`https://evil.example/m3u8?url=${encodeURIComponent(target)}`), `https://evil.example/m3u8?url=${encodeURIComponent(target)}`);
+  const plain = `https://cors.corsflix.net/m3u8?url=${encodeURIComponent('http://10.0.0.1/a.m3u8')}`;
+  assert.equal(unwrapProxyUrl(plain), plain);
+  assert.equal(proxyHeaders('https://cors.corsflix.net/m3u8?headers=not-json'), null);
 });
 
 test('Movy payload with a wrong seed is rejected, not returned as garbage', () => {
@@ -105,4 +112,14 @@ test('segment detector: TS and fMP4 pass; placeholder images, empty and error bo
   const img = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); // PNG signature
   assert.equal(looksLikeMediaSegment(img), false);
   assert.equal(looksLikeMediaSegment(new Uint8Array(0)), false);
+});
+
+test('quality labels rank by the height they stand for', () => {
+  const order = ['360p', 'SD', 'HD', '720', 'FHD (1080)', '1080p', '2K', '4K', 'UHD'].sort((a, b) => qualityRank(b) - qualityRank(a));
+  assert.deepEqual(order.slice(0, 2).sort(), ['4K', 'UHD']);
+  assert.ok(qualityRank('4K') > qualityRank('1080p'));
+  assert.ok(qualityRank('1080p') > qualityRank('720'));
+  assert.equal(qualityRank('FHD (1080)'), 1080);
+  assert.equal(qualityRank(undefined), 0);
+  assert.equal(qualityRank('auto'), 0);
 });

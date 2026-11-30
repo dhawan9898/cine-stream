@@ -72,6 +72,9 @@ export class MovyExtractor extends BaseExtractor {
       tmdbId: String(id),
       imdbId: ''
     };
+    // Every lane needs the title's seed. Asking for it once up front means a refused seed endpoint
+    // (firewall, outage) ends the lookup after one request instead of one per lane (nine before).
+    try { await this.seed(id, signal); } catch { return null; }
     for (let i = 0; i < MAX_LANES_TRIED; i += LANES_AT_ONCE) {
       if (signal?.aborted || hostLimiter.isClosed(API)) return null;
       const batch = LANES.slice(i, i + LANES_AT_ONCE);
