@@ -24,6 +24,9 @@ import { downloadsSupported, downloadId, startDownload, removeDownload } from '.
 import { useDownloads } from '../services/useDownloads.ts';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '../services/hapticsService.ts';
 import { Priority, prefetchStream, resolveStream } from '../providers/index.ts';
+import { CalendarClock } from 'lucide-react';
+import { isReleased } from '../providers/cineHypeCore.ts';
+import { shortDate } from '../services/following.ts';
 
 interface MediaDetailScreenProps {
   media: MediaItem;
@@ -165,6 +168,8 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         : (isSeries && history.season ? `Resume S${history.season}:E${history.episode}` : 'Resume'))
       : isSeries ? 'Play S1:E1' : 'Play';
 
+  const upcoming = !!shown.releaseDate && !isReleased(shown.releaseDate);
+
   const handlePlay = () => {
     if (isSeries) {
       if (upNext) {
@@ -246,14 +251,26 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
           </div>
         </div>
 
-        <button
-          onClick={() => { hapticMedium(); handlePlay(); }}
-          className="interactive"
-          style={{ width: '100%', padding: '13px', borderRadius: 'var(--radius-md)', background: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: '#000000', fontSize: '15px', fontWeight: 800, marginBottom: '12px', boxShadow: '0 8px 24px rgba(255, 255, 255, 0.18)', position: 'relative', zIndex: 2 }}
-        >
-          <Play size={20} fill="#000" />
-          <span>{playLabel}</span>
-        </button>
+        {upcoming ? (
+          // Announced, not out yet (Coming Soon): nothing can play; My List keeps it at hand.
+          <div
+            role="status"
+            className="glass-panel"
+            style={{ width: '100%', padding: '13px', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: 'var(--text-primary)', fontSize: '15px', fontWeight: 800, marginBottom: '12px', position: 'relative', zIndex: 2 }}
+          >
+            <CalendarClock size={20} color="var(--accent-primary)" aria-hidden="true" />
+            <span>Coming {shortDate(shown.releaseDate) || 'soon'}</span>
+          </div>
+        ) : (
+          <button
+            onClick={() => { hapticMedium(); handlePlay(); }}
+            className="interactive"
+            style={{ width: '100%', padding: '13px', borderRadius: 'var(--radius-md)', background: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: '#000000', fontSize: '15px', fontWeight: 800, marginBottom: '12px', boxShadow: '0 8px 24px rgba(255, 255, 255, 0.18)', position: 'relative', zIndex: 2 }}
+          >
+            <Play size={20} fill="#000" />
+            <span>{playLabel}</span>
+          </button>
+        )}
 
         {canDownload && !isSeries && (() => {
           const rec = downloads.find(d => d.id === downloadId('movie', media.id));

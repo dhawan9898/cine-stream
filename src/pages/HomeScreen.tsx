@@ -4,7 +4,7 @@
 import React, { useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown, X, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
-import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, type MediaItem } from '../providers/cineHypeCore.ts';
+import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverUpcoming, discoverMedia, type MediaItem } from '../providers/cineHypeCore.ts';
 import { getWatchHistory, getBookmarks, removeWatchHistory, subscribeLibraryChanges, type WatchHistoryItem } from '../services/historyService.ts';
 import {
   ON_THE_AIR,
@@ -13,7 +13,8 @@ import {
   TOP_RATED_MOVIES,
   TOP_RATED_TV,
   TRENDING_ALL,
-  type BrowseSource
+  type BrowseSource,
+  type SortBy
 } from '../services/browseSources.ts';
 import {
   categorySource,
@@ -36,6 +37,8 @@ import { Priority, prefetchStream, warmStreams } from '../providers/index.ts';
 import { dismissedVersion, getDismissed, subscribeDismissed } from 'streamkit/core/dismissed.ts';
 import { getPickedGenres, PICKED_GENRES_EVENT } from 'streamkit/core/onboarding.ts';
 import { NOT_INTERESTED_KEY, PICKED_GENRES_KEY } from '../services/suggestionPrefs.ts';
+import { daypart, newEpisodeFor, shortDate, type Daypart } from '../services/following.ts';
+import { Clock as ClockIcon } from 'lucide-react';
 
 interface HomeScreenProps {
   // `rect`: where the tapped artwork is, so the title page can open from it.
@@ -60,7 +63,7 @@ const DEFAULT_MOODS = ['feel-good', 'edge-of-seat', 'mind-bending', 'family-nigh
 
 // Ordered list of rows for a tab. Taste-based rows come first so the top of
 // the feed feels personal; the rest fills in a varied, de-duplicated catalogue.
-function buildRails(filter: TypeFilter, taste: Taste): BrowseSource[] {
+function buildRails(filter: TypeFilter, taste: Taste, part: Daypart = 'evening'): BrowseSource[] {
   const rails: BrowseSource[] = [];
   const add = (src: BrowseSource | null) => { if (src && !rails.some(r => r.key === src.key)) rails.push(src); };
   const addCat = (c: Category, title?: string) => {
@@ -78,6 +81,9 @@ function buildRails(filter: TypeFilter, taste: Taste): BrowseSource[] {
     add(POPULAR_TV); add(ON_THE_AIR); add(TOP_RATED_TV);
   } else if (filter === 'movie') {
     add(POPULAR_MOVIES); add(TOP_RATED_MOVIES);
+  } else if (part === 'morning' || part === 'afternoon') {
+    // Daytime: shows and new episodes first (shorter sittings); evenings and nights lead with films.
+    add(POPULAR_TV); add(ON_THE_AIR); add(POPULAR_MOVIES); add(TOP_RATED_MOVIES);
   } else {
     add(POPULAR_MOVIES); add(POPULAR_TV); add(TOP_RATED_MOVIES); add(ON_THE_AIR);
   }
@@ -230,6 +236,91 @@ const PicksForYou: React.FC<{ seeds: PickSeed[]; exclude: Set<string>; filter: T
   return <ItemRail title="Top Picks for You" items={shown} onSelectMedia={onSelectMedia} onPreview={onPreview} />;
 };
 
+// A rail whose posters carry a small label (S2 E5 new, Dec 12).
+const BadgeRail: React.FC<{ title: string; items: { media: MediaItem; badge: string }[]; onSelectMedia: (m: MediaItem) => void; onPreview: (m: MediaItem) => void }> = ({ title, items, onSelectMedia, onPreview }) => (
+  <div style={{ padding: '18px 0 4px 0' }}>
+    <RailHeader title={title} />
+    <div className="rail" style={{ gap: '10px', padding: '0 20px 6px 20px' }}>
+      {items.map(({ media, badge }) => (
+        <PosterCard key={`${media.mediaType}-${media.id}`} media={media} width={104} badge={badge} onSelect={onSelectMedia} onPreview={onPreview} />
+      ))}
+    </div>
+  </div>
+);
+
+// New Episodes: shows the viewer watched whose newest episode aired recently and is past where they
+// are. Details are cached, so this costs nothing after the first visit of the day.
+const NewEpisodes: React.FC<{ history: WatchHistoryItem[]; onSelectMedia: (m: MediaItem) => void; onPreview: (m: MediaItem) => void }> = ({ history, onSelectMedia, onPreview }) => {
+  const [items, setItems] = useState<{ media: MediaItem; badge: string }[]>([]);
+  const shows = history.filter(h => h.type === 'tv').slice(0, 10);
+  const key = shows.map(h => `${h.id}:${h.season}:${h.episode}`).join(',');
+  useEffect(() => {
+    if (shows.length === 0) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      Promise.allSettled(shows.map(h => getMediaDetails(h.id, 'tv'))).then(results => {
+        if (cancelled) return;
+        const found: { media: MediaItem; badge: string }[] = [];
+        results.forEach((r, i) => {
+          if (r.status !== 'fulfilled') return;
+          const ep = newEpisodeFor({ season: shows[i].season, episode: shows[i].episode, progressPercent: shows[i].progressPercent }, r.value.lastEpisode);
+          if (ep) found.push({ media: r.value, badge: `S${ep.season} E${ep.episode} new` });
+        });
+        setItems(found);
+      });
+    }, 900);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  if (items.length === 0) return null;
+  return <BadgeRail title="New Episodes" items={items} onSelectMedia={onSelectMedia} onPreview={onPreview} />;
+};
+
+// Coming Soon: popular films out in the next months, in the viewer's favourite genre when known.
+const ComingSoon: React.FC<{ genre?: Category; onSelectMedia: (m: MediaItem) => void; onPreview: (m: MediaItem) => void }> = ({ genre, onSelectMedia, onPreview }) => {
+  const [items, setItems] = useState<{ media: MediaItem; badge: string }[]>([]);
+  useSyncExternalStore(subscribeDismissed, dismissedVersion);
+  useEffect(() => {
+    let cancelled = false;
+    discoverUpcoming('movie', genre?.movie).then(list => {
+      if (!cancelled) setItems(list.slice(0, 15).map(m => ({ media: m, badge: shortDate(m.releaseDate) })));
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [genre?.movie]);
+  const out = getDismissed(NOT_INTERESTED_KEY);
+  const shown = items.filter(i => !out.has(`${i.media.mediaType}-${i.media.id}`));
+  if (shown.length < 4) return null;
+  return <BadgeRail title={genre ? `Coming Soon in ${genre.name}` : 'Coming Soon'} items={shown} onSelectMedia={onSelectMedia} onPreview={onPreview} />;
+};
+
+// "I have ... minutes": opens a browse page of titles that fit the time.
+const TIME_CHOICES: { key: string; label: string; type: 'movie' | 'tv'; minutes: number }[] = [
+  { key: 'quick-episodes', label: 'Quick episodes', type: 'tv', minutes: 30 },
+  { key: 'under-90', label: 'Films under 90 min', type: 'movie', minutes: 90 },
+  { key: 'under-120', label: 'Films under 2 hours', type: 'movie', minutes: 120 }
+];
+function timeSource(c: (typeof TIME_CHOICES)[number]): BrowseSource {
+  return { key: `time-${c.key}`, title: c.label, load: (page: number, sortBy: SortBy) => discoverMedia({ type: c.type, maxRuntime: c.minutes, page, sortBy, minVotes: 80 }) };
+}
+const TimePicker: React.FC<{ onOpenSource: (s: BrowseSource) => void }> = ({ onOpenSource }) => (
+  <div style={{ padding: '18px 0 4px 0' }}>
+    <RailHeader title="How Much Time Do You Have?" />
+    <div className="rail" style={{ gap: '8px', padding: '0 20px 6px 20px' }}>
+      {TIME_CHOICES.map(c => (
+        <button
+          key={c.key}
+          onClick={() => { hapticLight(); onOpenSource(timeSource(c)); }}
+          className="interactive glass-pill"
+          style={{ padding: '9px 14px', borderRadius: 'var(--radius-pill)', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', flexShrink: 0 }}
+        >
+          <ClockIcon size={14} color="var(--accent-primary)" aria-hidden="true" />
+          {c.label}
+        </button>
+      ))}
+    </div>
+  </div>
+);
+
 export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMedia, onOpenSource, paused }) => {
   const [trending, setTrending] = useState<MediaItem[]>([]);
   const [trendingError, setTrendingError] = useState(false);
@@ -336,7 +427,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
     const genres = picked.map(k => getCategory(k)).filter((c): c is NonNullable<typeof c> => !!c);
     return genres.length ? { ...taste, genres, hasSignal: true } : taste;
   }, [taste, picked]);
-  const rails = useMemo(() => buildRails(mode, effectiveTaste), [mode, effectiveTaste]);
+  const part = useMemo(() => daypart(), []);
+  const rails = useMemo(() => buildRails(mode, effectiveTaste, part), [mode, effectiveTaste, part]);
   const watched = useMemo(() => new Set(history.map(h => `${h.type}-${h.id}`)), [history]);
   const seed = history.find(h => h.progressPercent > 5);
   // Seeds for Top Picks: the history titles that say most about taste (not the one Because You
@@ -507,6 +599,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
         </div>
       )}
 
+      <NewEpisodes key={`new-${refreshKey}`} history={history} onSelectMedia={onSelectMedia} onPreview={setPreview} />
+
       {myList.length > 0 && (
         <ItemRail
           title="My List"
@@ -531,6 +625,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
       {history.length > 1 && (
         <PicksForYou seeds={pickSeeds} exclude={notSuggested} filter={mode} onSelectMedia={onSelectMedia} onPreview={setPreview} />
       )}
+
+      <TimePicker onOpenSource={onOpenSource} />
+      <ComingSoon key={`soon-${refreshKey}`} genre={effectiveTaste.genres.find(g => g.movie)} onSelectMedia={onSelectMedia} onPreview={setPreview} />
 
       {rails.map(source => (
         <LazyRail

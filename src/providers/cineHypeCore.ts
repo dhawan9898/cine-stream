@@ -109,8 +109,14 @@ export interface VideoTrailer {
   type: string; // 'Trailer' | 'Teaser'
 }
 
+/** An episode of a show, as TMDB names it ("S2 E5", aired or due on airDate). */
+export interface EpisodeRef { season: number; episode: number; airDate?: string; name?: string }
+
 export interface MediaDetails extends MediaItem {
   seasons?: SeasonItem[];
+  /** TV: the newest episode that has aired, and the next one due (New Episodes, Coming Soon). */
+  lastEpisode?: EpisodeRef;
+  nextEpisode?: EpisodeRef;
   cast: CastMember[];
   trailers: VideoTrailer[];
   recommendations: MediaItem[];
@@ -298,7 +304,10 @@ interface TmdbDetails extends TmdbRawMedia {
   similar?: { results?: TmdbRawMedia[] };
   seasons?: TmdbSeason[];
   belongs_to_collection?: TmdbCollection | null;
+  last_episode_to_air?: TmdbEpisodeRef | null;
+  next_episode_to_air?: TmdbEpisodeRef | null;
 }
+interface TmdbEpisodeRef { season_number?: number; episode_number?: number; air_date?: string | null; name?: string }
 interface TmdbList { results: TmdbRawMedia[] }
 
 // Mapping Raw TMDB results to MediaItem
@@ -468,7 +477,8 @@ async function buildRegionalSuggestions(
 }
 
 export async function getMediaDetails(id: number, type: MediaType): Promise<MediaDetails> {
-  const cacheKey = `details2_${type}_${id}`;
+  // v3: carries lastEpisode / nextEpisode.
+  const cacheKey = `details3_${type}_${id}`;
   const cached = await getCached<MediaDetails>(cacheKey);
   if (cached) return withReleasedOnly(cached);
 
@@ -543,11 +553,18 @@ export async function getMediaDetails(id: number, type: MediaType): Promise<Medi
     trailers,
     recommendations: recs,
     seasons,
-    collection
+    collection,
+    lastEpisode: episodeRef(data.last_episode_to_air),
+    nextEpisode: episodeRef(data.next_episode_to_air)
   };
 
   writePersisted(cacheKey, details, 30 * 60 * 1000);
   return withReleasedOnly(details);
+}
+
+function episodeRef(e: TmdbEpisodeRef | null | undefined): EpisodeRef | undefined {
+  if (!e || !Number.isFinite(e.season_number) || !Number.isFinite(e.episode_number)) return undefined;
+  return { season: e.season_number as number, episode: e.episode_number as number, airDate: e.air_date || undefined, name: e.name || undefined };
 }
 
 // The title itself still opens (a trailer or watchlist entry can link to it); only
@@ -633,6 +650,8 @@ export interface DiscoverOptions {
   sortBy?: string;
   // Drop titles with too few votes so "top rated" isn't dominated by 1-vote 10s.
   minVotes?: number;
+  // "I have N minutes": only titles (movies) or episodes (TV) at most this long.
+  maxRuntime?: number;
 }
 
 export async function discoverMedia(opts: DiscoverOptions): Promise<MediaItem[]> {
@@ -640,7 +659,7 @@ export async function discoverMedia(opts: DiscoverOptions): Promise<MediaItem[]>
   // TV has no primary_release_date.
   const sort = type === 'tv' ? sortBy.replace('primary_release_date', 'first_air_date') : sortBy;
   const minVotes = opts.minVotes ?? (sort.startsWith('vote_average') ? 200 : 0);
-  const cacheKey = `discover3_${type}_${genres ?? ''}_${language ?? ''}_p${page}_${sort}_${minVotes}`;
+  const cacheKey = `discover3_${type}_${genres ?? ''}_${language ?? ''}_p${page}_${sort}_${minVotes}_${opts.maxRuntime ?? ''}`;
   const cached = await getCached<MediaItem[]>(cacheKey);
   if (cached) return onlyReleased(cached);
 
@@ -648,6 +667,7 @@ export async function discoverMedia(opts: DiscoverOptions): Promise<MediaItem[]>
   if (genres) params.with_genres = genres;
   if (language) params.with_original_language = language;
   if (minVotes) params['vote_count.gte'] = minVotes;
+  if (opts.maxRuntime) { params['with_runtime.lte'] = opts.maxRuntime; params['with_runtime.gte'] = type === 'tv' ? 10 : 40; }
   // Server-side too, so a "Newest" page is not mostly announced titles that get filtered out.
   params[type === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte'] = todayISO();
 
@@ -657,6 +677,25 @@ export async function discoverMedia(opts: DiscoverOptions): Promise<MediaItem[]>
     .map(i => mapRawToMedia(i, type));
   writePersisted(cacheKey, items, 60 * 60 * 1000);
   return onlyReleased(items);
+}
+
+/**
+ * Coming soon: popular titles releasing in the next few months (movies; TV first airings), optionally
+ * in the given genres. These are announced, not streamable yet - the app shows them with their date.
+ */
+export async function discoverUpcoming(type: MediaType, genres?: string, page = 1): Promise<MediaItem[]> {
+  const from = todayISO(new Date(Date.now() + 24 * 3600 * 1000));
+  const to = todayISO(new Date(Date.now() + 120 * 24 * 3600 * 1000));
+  const cacheKey = `upcoming1_${type}_${genres ?? ''}_p${page}_${from}`;
+  const cached = await getCached<MediaItem[]>(cacheKey);
+  if (cached) return cached;
+  const dateField = type === 'movie' ? 'primary_release_date' : 'first_air_date';
+  const params: Record<string, string | number> = { page, sort_by: 'popularity.desc', [`${dateField}.gte`]: from, [`${dateField}.lte`]: to };
+  if (genres) params.with_genres = genres;
+  const data = await tmdbFetch<TmdbList>(type === 'movie' ? '/discover/movie' : '/discover/tv', params);
+  const items = (data.results ?? []).filter(i => i.poster_path).map(i => mapRawToMedia(i, type));
+  writePersisted(cacheKey, items, 6 * 60 * 60 * 1000);
+  return items;
 }
 
 // 10. Genres & Regional Categories
