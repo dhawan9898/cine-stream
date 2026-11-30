@@ -44,6 +44,9 @@ interface HomeScreenProps {
 
 // Top selection strictly has TV Shows and Movies (like Netflix)
 
+// Scroll distance after which the hero is mostly gone and the top bar turns solid.
+const HERO_SCROLL_PX = 280;
+
 const MAX_RAILS = 16;
 const cat = (key: string) => getCategory(key)!;
 
@@ -285,6 +288,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
   const pullStart = useRef<number | null>(null);
   const PULL_TRIGGER = 64;
 
+  // The top bar is a dark fade while it sits over the hero art; once the hero has scrolled away it
+  // takes the theme's own background, so the Light theme gets a light bar (and readable wordmark).
+  const [barSolid, setBarSolid] = useState(false);
+  const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const solid = e.currentTarget.scrollTop > HERO_SCROLL_PX;
+    setBarSolid(prev => (prev === solid ? prev : solid));
+  };
+
   const onTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     pullStart.current = e.currentTarget.scrollTop <= 0 && !refreshing ? e.touches[0].clientY : null;
   };
@@ -324,6 +335,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
       onTouchCancel={onTouchEnd}
+      onScroll={onScroll}
     >
       <div
         className={`ptr-indicator${refreshing ? ' spinning' : ''}`}
@@ -343,7 +355,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
           position: 'sticky',
           top: 0,
           zIndex: 40,
-          background: 'linear-gradient(180deg, rgba(9,9,15,0.94) 0%, rgba(9,9,15,0.72) 70%, transparent 100%)',
+          background: barSolid ? 'rgba(var(--bg-main-rgb), 0.96)' : 'linear-gradient(180deg, rgba(9,9,15,0.94) 0%, rgba(9,9,15,0.72) 70%, transparent 100%)',
+          boxShadow: barSolid ? '0 1px 0 var(--border-subtle)' : 'none',
           padding: 'calc(var(--safe-top) + 12px) 20px 8px 20px',
           display: 'flex',
           flexDirection: 'column',
@@ -353,17 +366,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
           {/* Brand mark */}
           <div style={{ display: 'flex', alignItems: 'baseline', flexShrink: 0 }}>
-            <span style={{ fontSize: '24px', fontWeight: 900, letterSpacing: '-0.8px', color: 'var(--accent-primary)', textShadow: '0 2px 12px rgba(0,0,0,0.6)' }}>CINE</span>
-            <span style={{ fontSize: '24px', fontWeight: 900, letterSpacing: '-0.8px', color: '#fff', textShadow: '0 2px 12px rgba(0,0,0,0.6)' }}>STREAM</span>
+            <span style={{ fontSize: '24px', fontWeight: 900, letterSpacing: '-0.8px', color: 'var(--accent-primary)', textShadow: barSolid ? 'none' : '0 2px 12px rgba(0,0,0,0.6)' }}>CINE</span>
+            <span style={{ fontSize: '24px', fontWeight: 900, letterSpacing: '-0.8px', color: barSolid ? 'var(--text-primary)' : '#fff', textShadow: barSolid ? 'none' : '0 2px 12px rgba(0,0,0,0.6)' }}>STREAM</span>
           </div>
 
           {/* Action buttons (Categories and YouTube-style Account / Login) */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
             <button
               onClick={() => { hapticLight(); openPicker(); }}
-              className="interactive glass-pill-dark"
+              className={`interactive ${barSolid ? 'glass-pill' : 'glass-pill-dark'}`}
               aria-label="Browse Categories"
-              style={{ padding: '6px 12px', borderRadius: 'var(--radius-full)', display: 'flex', alignItems: 'center', gap: '5px', color: '#fff', fontSize: '12px', fontWeight: 600 }}
+              style={{ padding: '6px 12px', borderRadius: 'var(--radius-full)', display: 'flex', alignItems: 'center', gap: '5px', color: barSolid ? 'var(--text-primary)' : '#fff', fontSize: '12px', fontWeight: 600 }}
             >
               <SlidersHorizontal size={14} />
               <span>Categories</span>

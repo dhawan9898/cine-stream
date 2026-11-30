@@ -268,63 +268,32 @@ export const App: React.FC = () => {
   return (
     <ErrorBoundary appName="CineStream">
       <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-main)', overflow: 'hidden', position: 'relative' }}>
-        {/* Launch update available floating banner */}
-        {availableUpdate && showUpdateBanner && !activePlayer && (
-          <div style={{
-            position: 'absolute',
-            top: 'calc(var(--safe-top) + 10px)',
-            left: '16px',
-            right: '16px',
-            zIndex: 100,
-            background: 'rgba(20, 20, 24, 0.94)',
-            backdropFilter: 'blur(16px)',
-            WebkitBackdropFilter: 'blur(16px)',
-            border: '1px solid var(--accent-primary)',
-            borderRadius: '12px',
-            padding: '10px 14px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '12px',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.6)'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 0 }}>
-              <DownloadCloud size={20} color="var(--accent-primary)" style={{ flexShrink: 0 }} />
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Update available: v{availableUpdate.version}
-                </div>
-                <div style={{ fontSize: '11px', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  Tap to view release details in Settings
-                </div>
+        {/* Update available: a slim card above the dock on Home only, as in AniStream. It used to float
+            over the top of every screen, covering the Home bar and the back button of title pages. */}
+        {availableUpdate && showUpdateBanner && tab === 'home' && !covered && (
+          <div className="update-banner animate-fade-in" role="status">
+            <DownloadCloud size={20} color="var(--accent-primary)" style={{ flexShrink: 0 }} aria-hidden="true" />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                Update available: v{availableUpdate.version}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                See what's new and install it from Settings
               </div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-              <button
-                onClick={() => { setShowUpdateBanner(false); switchTab('settings'); }}
-                className="interactive"
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: '8px',
-                  background: 'var(--accent-primary)',
-                  color: '#fff',
-                  border: 'none',
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                Update
-              </button>
-              <button
-                onClick={() => setShowUpdateBanner(false)}
-                className="interactive"
-                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', padding: '4px', cursor: 'pointer' }}
-                aria-label="Dismiss banner"
-              >
-                <X size={16} />
-              </button>
-            </div>
+            <button
+              onClick={() => { setShowUpdateBanner(false); switchTab('settings'); }}
+              className="interactive update-banner-cta"
+            >
+              Update
+            </button>
+            <button
+              onClick={() => setShowUpdateBanner(false)}
+              className="interactive update-banner-close"
+              aria-label="Dismiss update notice"
+            >
+              <X size={18} />
+            </button>
           </div>
         )}
 
