@@ -2,11 +2,15 @@
 // empty, a poster grid of live results once you type.
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Search as SearchIcon, X, Loader2, Play } from 'lucide-react';
+import { SearchChips } from 'streamkit/ui/SearchChips.tsx';
+import { addRecentSearch, clearRecentSearches, getRecentSearches } from 'streamkit/core/recentSearches.ts';
 import { getTrending, searchMedia, catalogErrorText, hasTmdbKey, type MediaItem, type MediaType } from '../providers/cineHypeCore.ts';
 import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
 import { PosterCard } from '../components/PosterCard.tsx';
 import { hapticLight, hapticMedium, hapticSelection } from '../services/hapticsService.ts';
+
+const RECENT_KEY = 'cinestream_recent_searches';
 
 interface SearchScreenProps {
   // True while this tab is the visible one (tabs stay mounted when hidden).
@@ -17,6 +21,10 @@ interface SearchScreenProps {
 
 export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSelectMedia }) => {
   const [query, setQuery] = useState('');
+  // The viewer's own recent searches (kept on the device), remembered when a result is opened or
+  // Search is pressed; shown as chips under the search bar, as in AniStream and MangaPill.
+  const [recent, setRecent] = useState<string[]>(() => getRecentSearches(RECENT_KEY));
+  const remember = (text: string) => { if (text.trim()) setRecent(addRecentSearch(RECENT_KEY, text)); };
   const [debounced, setDebounced] = useState('');
   const [results, setResults] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -96,6 +104,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
             aria-label="Search movies and shows"
             enterKeyHint="search"
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') remember(query); }}
             style={{ flex: 1, minWidth: 0, backgroundColor: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '14px', fontWeight: 500 }}
           />
           {query && (
@@ -105,6 +114,14 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
           )}
         </div>
       </div>
+
+      {!query && (
+        <SearchChips
+          recent={recent}
+          onPick={text => { hapticSelection(); setQuery(text); }}
+          onClearRecent={() => { hapticSelection(); clearRecentSearches(RECENT_KEY); setRecent([]); }}
+        />
+      )}
 
       {query && !loading && !error && results.length > 0 && (
         <div style={{ padding: '14px 20px 12px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
@@ -142,7 +159,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
             {topSearches.map(media => (
               <button
                 key={`${media.mediaType}-${media.id}`}
-                onClick={() => { hapticMedium(); onSelectMedia(media); }}
+                onClick={() => { hapticMedium(); remember(query); onSelectMedia(media); }}
                 className="interactive"
                 style={{ display: 'flex', alignItems: 'center', gap: '14px', background: 'var(--bg-surface)', border: 'none', borderRadius: 'var(--radius-md)', padding: 0, overflow: 'hidden', textAlign: 'left', color: 'var(--text-primary)' }}
               >
