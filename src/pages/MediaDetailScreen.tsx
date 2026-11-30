@@ -28,6 +28,7 @@ import { CalendarClock } from 'lucide-react';
 import { isReleased } from '../providers/cineHypeCore.ts';
 import { shortDate } from '../services/following.ts';
 import { Download as DownloadIcon } from 'lucide-react';
+import { EpisodeSkeleton } from 'streamkit/ui/EpisodeSkeleton.tsx';
 
 interface MediaDetailScreenProps {
   media: MediaItem;
@@ -378,10 +379,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
             {episodesError && !loadingEpisodes ? (
               <ErrorState compact message={catalogErrorText("Couldn't load the episode list.")} onRetry={hasTmdbKey() ? () => setAttempt(n => n + 1) : undefined} />
             ) : loadingEpisodes ? (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px 0', gap: '10px', color: 'var(--text-secondary)' }}>
-                <Loader2 size={24} className="animate-spin" />
-                <span style={{ fontSize: '14px' }}>Fetching episodes...</span>
-              </div>
+              <EpisodeSkeleton />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 {/* Download the whole season, one episode after another. */}

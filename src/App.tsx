@@ -24,6 +24,8 @@ import { markOnboardingDone, onboardingDone, setPickedGenres } from 'streamkit/c
 import { PICKED_GENRES_KEY } from './services/suggestionPrefs.ts';
 import { GENRES } from './services/categories.ts';
 import { OfflineBanner } from 'streamkit/ui/OfflineBanner.tsx';
+import { Widget } from './plugins/widgetPlugin.ts';
+import { Capacitor } from '@capacitor/core';
 
 // Everything except Home is loaded on demand so the first paint ships less JS;
 // the player chunk also carries hls.js.
@@ -76,6 +78,19 @@ export const App: React.FC = () => {
   // Launch update check & What's new modal
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
   const [showUpdateBanner, setShowUpdateBanner] = useState(true);
+  // A Continue watching widget row: open that title's page.
+  const openDetailsRef = useRef<(m: MediaItem) => void>(() => undefined);
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const open = (t: { id?: number; type?: 'movie' | 'tv'; title?: string; poster?: string }) => {
+      if (!t.id || (t.type !== 'movie' && t.type !== 'tv')) return;
+      openDetailsRef.current({ id: t.id, mediaType: t.type, title: t.title || '', poster: t.poster || '', backdrop: '', overview: '', releaseDate: '', voteAverage: 0 } as MediaItem);
+    };
+    Widget.takeLaunchTitle().then(open).catch(() => undefined);
+    const handle = Widget.addListener('launchTitle', open);
+    return () => { void handle.then(h => h.remove()).catch(() => undefined); };
+  }, []);
+
   // First launch with no history: ask which genres the viewer likes (skippable, asked once).
   const [askGenres, setAskGenres] = useState(() => {
     if (onboardingDone(PICKED_GENRES_KEY)) return false;
@@ -166,6 +181,7 @@ export const App: React.FC = () => {
     if (rect) startSharedTransition(rect, { poster: media.poster, banner: media.backdrop });
     pushLayer({ kind: 'detail', media }, !!rect);
   }, [pushLayer]);
+  useEffect(() => { openDetailsRef.current = openDetails; });
 
   const openSource = useCallback((source: BrowseSource) => {
     const currentStack = layersRef.current;

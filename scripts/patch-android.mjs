@@ -35,7 +35,14 @@ export function patchManifest(xml) {
     ' android:theme="@style/Theme.CineStream.Player"' +
     ' android:exported="false" />\n';
   if (!xml.includes('</application>')) throw new Error('AndroidManifest.xml has no </application> tag');
-  let out = xml.replace('</application>', activity + '    </application>');
+  // Home-screen widget: Continue watching (ContinueWatchingWidget.java, fed by WidgetPlugin).
+  const widget =
+    '        <receiver android:name=".ContinueWatchingWidget" android:exported="false"' +
+    ' android:label="@string/widget_continue_watching_label">\n' +
+    '            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>\n' +
+    '            <meta-data android:name="android.appwidget.provider" android:resource="@xml/continue_watching_widget" />\n' +
+    '        </receiver>\n';
+  let out = xml.replace('</application>', activity + widget + '    </application>');
   // Lets downloads pause while offline and resume when a network returns.
   if (!out.includes('android.permission.ACCESS_NETWORK_STATE')) {
     out = out.includes('</manifest>')

@@ -66,3 +66,10 @@ test('the app theme gets the dark background, once', () => {
   assert.equal(patchStyles(once), once);
   assert.throws(() => patchStyles('<resources></resources>'), /AppTheme\.NoActionBar not found/);
 });
+
+test('manifest registers the Continue watching widget once', () => {
+  const out = patchManifest(manifest);
+  assert.equal(out.split('android:name=".ContinueWatchingWidget"').length - 1, 1);
+  assert.ok(out.includes('android:resource="@xml/continue_watching_widget"'));
+  assert.equal(patchManifest(out), out);
+});

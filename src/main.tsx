@@ -11,6 +11,7 @@ import { startCloudSync } from './services/cloudAccount.ts';
 import { startErrorCapture } from './services/errorCapture.ts';
 import { refreshSavedStream, startStreamRevalidator, initSpeculation, loadProviderConfig } from './providers/index.ts';
 import { applyMotion } from 'streamkit/core/motion.ts';
+import { startWidgetSync } from './services/widgetSync.ts';
 
 // Failures are sent to the app_errors table (see services/errorCapture.ts). First, so it sees
 // everything that goes wrong while the rest starts.
@@ -35,6 +36,8 @@ startCloudSync();
 
 // Settings -> Reduce motion, before the first frame.
 applyMotion();
+// Home-screen widget's copy of the newest history (Android).
+startWidgetSync();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
