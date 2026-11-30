@@ -272,6 +272,29 @@ export async function startDownload(media: DownloadedMedia, season?: number, epi
   }
 }
 
+/**
+ * Downloads a season's episodes one after another (each needs its stream found first; asking for
+ * a whole season at once is how sources start refusing). Done or in-flight ones are skipped.
+ */
+export async function downloadEpisodes(media: DownloadedMedia, episodes: { seasonNumber: number; episodeNumber: number; name?: string }[], onProgress?: (done: number, total: number) => void): Promise<void> {
+  const todo = episodes.filter(ep => {
+    const r = records.get(downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber));
+    return !r || r.state === 'failed' || r.state === 'stopped';
+  }).slice(0, 50);
+  for (let i = 0; i < todo.length; i++) {
+    try { await startDownload(media, todo[i].seasonNumber, todo[i].episodeNumber, todo[i].name); } catch (err) { console.warn('[downloads] could not start', todo[i], err); }
+    onProgress?.(i + 1, todo.length);
+  }
+}
+
+/** How many of `episodes` still need downloading. */
+export function episodesToDownload(mediaId: number, episodes: { seasonNumber: number; episodeNumber: number }[]): number {
+  return episodes.filter(ep => {
+    const r = records.get(downloadId('tv', mediaId, ep.seasonNumber, ep.episodeNumber));
+    return !r || r.state === 'failed' || r.state === 'stopped';
+  }).length;
+}
+
 export async function removeDownload(id: string): Promise<void> {
   await initDownloads();
   const rec = records.get(id);

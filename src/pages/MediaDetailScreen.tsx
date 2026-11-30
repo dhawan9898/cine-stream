@@ -20,13 +20,14 @@ import { PosterCard } from '../components/PosterCard.tsx';
 import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
 import { TrailerModal } from '../components/TrailerModal.tsx';
 import { DownloadButton } from '../components/DownloadButton.tsx';
-import { downloadsSupported, downloadId, startDownload, removeDownload } from '../services/downloadService.ts';
+import { downloadsSupported, downloadId, startDownload, removeDownload, downloadEpisodes, episodesToDownload } from '../services/downloadService.ts';
 import { useDownloads } from '../services/useDownloads.ts';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '../services/hapticsService.ts';
 import { Priority, prefetchStream, resolveStream } from '../providers/index.ts';
 import { CalendarClock } from 'lucide-react';
 import { isReleased } from '../providers/cineHypeCore.ts';
 import { shortDate } from '../services/following.ts';
+import { Download as DownloadIcon } from 'lucide-react';
 
 interface MediaDetailScreenProps {
   media: MediaItem;
@@ -59,6 +60,8 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const [trailerOpen, setTrailerOpen] = useState(false);
   const downloads = useDownloads();
   const canDownload = downloadsSupported();
+  // A season download in progress: how many episodes were handed to the downloader so far.
+  const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
   const [seasonPickerOpen, setSeasonPickerOpen] = useState(false);
   // The one episode tile whose full description is open (accordion).
   const [expandedEp, setExpandedEp] = useState<number | null>(null);
@@ -381,6 +384,27 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {/* Download the whole season, one episode after another. */}
+                {canDownload && episodes.length > 1 && (() => {
+                  const left = episodesToDownload(media.id, episodes);
+                  if (left === 0 && !bulk) return null;
+                  return (
+                    <button
+                      onClick={() => {
+                        if (bulk) return;
+                        hapticSelection();
+                        setBulk({ done: 0, total: left });
+                        void downloadEpisodes(media, episodes, (done, total) => setBulk({ done, total })).finally(() => setBulk(null));
+                      }}
+                      disabled={!!bulk}
+                      className="interactive glass-pill"
+                      style={{ alignSelf: 'flex-start', padding: '8px 14px', borderRadius: 'var(--radius-pill)', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                    >
+                      <DownloadIcon size={15} aria-hidden="true" />
+                      {bulk ? `Starting downloads ${bulk.done}/${bulk.total}…` : `Download season (${left} episode${left === 1 ? '' : 's'})`}
+                    </button>
+                  );
+                })()}
                 {episodes.map(ep => {
                   const current = history?.season === ep.seasonNumber && history.episode === ep.episodeNumber;
                   const expanded = expandedEp === ep.id;
