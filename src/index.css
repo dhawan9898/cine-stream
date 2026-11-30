@@ -1,4 +1,4 @@
-/* index.css - Design system for AniStream (dark + light).
+/* index.css - Design system for CineStream (dark, light, obsidian, slate).
 
    Performance rules this file follows (Android WebView):
    - only `transform` and `opacity` are ever animated;
@@ -24,6 +24,10 @@
 
   --accent-primary: #e50914;
   --accent-secondary: #ff3b45;
+  --accent-gradient: linear-gradient(135deg, #ff3b45 0%, #e50914 100%);
+  --accent-bar: linear-gradient(90deg, #ff3b45 0%, #e50914 100%);
+  --accent-soft: rgba(229, 9, 20, 0.14);
+  --accent-shadow: rgba(229, 9, 20, 0.45);
   --accent-cyan: #06b6d4;
   --accent-amber: #f59e0b;
   --accent-danger: #fb7185;
@@ -485,7 +489,7 @@ body {
   padding: 4px 10px;
   border-radius: var(--radius-xs);
   letter-spacing: 0.3px;
-  box-shadow: 0 2px 8px rgba(229, 9, 20, 0.4);
+  box-shadow: 0 2px 8px var(--accent-shadow);
 }
 
 .hero-play, .hero-list {
@@ -593,7 +597,6 @@ body {
   --accent-dark: #b20710;
   --accent-gold: #f59e0b;
   --accent-glow: 0 0 22px rgba(229, 9, 20, 0.35);
-  --accent-gradient: linear-gradient(135deg, #e50914 0%, #ff3d54 55%, #ff6a3d 100%);
   --accent-gradient-glow: linear-gradient(135deg, rgba(229,9,20,0.4) 0%, rgba(255,42,54,0.25) 100%);
   --border-hover: rgba(255, 255, 255, 0.22);
   --dock-bg: var(--bg-dock);
@@ -623,7 +626,10 @@ body {
   --accent-dark: #cc1018;
   --accent-gold: #fbbf24;
   --accent-glow: 0 0 32px rgba(255, 31, 41, 0.6);
-  --accent-gradient: linear-gradient(135deg, #ff1f29 0%, #ff434c 100%);
+  --accent-gradient: linear-gradient(135deg, #ff434c 0%, #ff1f29 100%);
+  --accent-bar: linear-gradient(90deg, #ff434c 0%, #ff1f29 100%);
+  --accent-soft: rgba(255, 31, 41, 0.16);
+  --accent-shadow: rgba(255, 31, 41, 0.5);
 
   --text-primary: #ffffff;
   --text-secondary: #a3a3a3;
@@ -652,6 +658,10 @@ body {
   --accent-gold: #f59e0b;
   --accent-glow: 0 0 28px rgba(56, 189, 248, 0.45);
   --accent-gradient: linear-gradient(135deg, #38bdf8 0%, #818cf8 100%);
+  --accent-bar: linear-gradient(90deg, #38bdf8 0%, #818cf8 100%);
+  --accent-soft: rgba(56, 189, 248, 0.16);
+  --accent-shadow: rgba(56, 189, 248, 0.45);
+  --picker-active-bg: rgba(56, 189, 248, 0.14);
 
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
@@ -787,7 +797,7 @@ body {
 .top10-item > :not(.top10-num) { position: relative; z-index: 1; }
 
 /* Accent buttons get a gentle glow. */
-.btn-primary { box-shadow: 0 6px 20px rgba(229, 9, 20, 0.35); }
+.btn-primary { box-shadow: 0 6px 20px var(--accent-shadow); }
 
 /* Pull-to-refresh bubble. */
 .ptr-indicator {
@@ -803,7 +813,7 @@ body {
   justify-content: center;
   color: #fff;
   background: var(--accent-gradient);
-  box-shadow: 0 8px 24px rgba(229, 9, 20, 0.45);
+  box-shadow: 0 8px 24px var(--accent-shadow);
   pointer-events: none;
   opacity: 0;
   transition: opacity var(--dur-base) ease;

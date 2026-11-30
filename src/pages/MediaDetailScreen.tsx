@@ -218,7 +218,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
               aria-label={saved ? 'In My List' : 'Add to My List'}
               style={{
                 width: '42px', height: '42px', borderRadius: 'var(--radius-pill)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                boxShadow: saved ? '0 4px 16px rgba(229, 9, 20, 0.45)' : '0 4px 14px rgba(0,0,0,0.45)',
+                boxShadow: saved ? '0 4px 16px var(--accent-shadow)' : '0 4px 14px rgba(0,0,0,0.45)',
                 background: saved ? 'linear-gradient(135deg, #ff3b45 0%, #e50914 100%)' : undefined,
                 color: saved ? '#ffffff' : 'var(--text-primary)'
               }}
