@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { Play, Plus, Check, Info, X, Star } from 'lucide-react';
 import { MOVIE_GENRES, TV_GENRES, type MediaItem } from '../providers/cineHypeCore.ts';
 import { useBackHandler } from 'streamkit/core/backStack.ts';
+import { useDialogFocus } from 'streamkit/ui/useDialogFocus.ts';
 import { getBookmarks, subscribeLibraryChanges, toggleBookmark } from '../services/historyService.ts';
 import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 
@@ -22,6 +23,8 @@ const GENRE_NAMES = new Map<number, string>(
 
 export const QuickPreview: React.FC<QuickPreviewProps> = ({ media, onClose, onPlay, onOpenDetails }) => {
   useBackHandler(media !== null, onClose);
+  // Focus moves into the dialog, Tab stays in it, and it returns to the opener on close.
+  const dialogRef = useDialogFocus<HTMLDivElement>(media !== null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -38,6 +41,7 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ media, onClose, onPl
 
   return createPortal(
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={media.title}

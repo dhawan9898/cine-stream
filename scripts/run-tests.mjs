@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(root);
 
-const files = globSync(['src/**/*.test.ts', 'scripts/**/*.test.ts']).sort();
+const files = globSync(['src/**/*.test.ts', 'scripts/**/*.test.ts', 'streamkit/src/**/*.test.ts']).sort();
 
 if (files.length === 0) {
   console.error('No test files found in', root);

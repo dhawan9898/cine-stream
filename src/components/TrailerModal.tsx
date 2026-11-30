@@ -2,6 +2,7 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useBackHandler } from 'streamkit/core/backStack.ts';
+import { useDialogFocus } from 'streamkit/ui/useDialogFocus.ts';
 import type { VideoTrailer } from '../providers/cineHypeCore.ts';
 
 interface TrailerModalProps {
@@ -24,11 +25,14 @@ export const TrailerModal: React.FC<TrailerModalProps> = ({
   }, [onClose]);
 
   useBackHandler(trailer !== null, onClose);
+  // Focus moves into the dialog, Tab stays in it, and it returns to the opener on close.
+  const dialogRef = useDialogFocus<HTMLDivElement>(trailer !== null);
 
   if (!trailer) return null;
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       data-modal-root="true"
