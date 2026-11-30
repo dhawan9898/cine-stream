@@ -136,6 +136,7 @@ public class ExoPlayerPlugin extends Plugin {
         intent.putExtra("episodes", episodes != null ? episodes.toString() : null);
         intent.putExtra("preferredAudio", call.getString("preferredAudio", ""));
         intent.putExtra("dataSaver", Boolean.TRUE.equals(call.getBoolean("dataSaver", false)));
+        intent.putExtra("defaultQuality", call.getString("defaultQuality", "Auto"));
         intent.putExtra("isFallback", isFallback);
         intent.putExtra("offline", offline);
         // Backups on other servers: the player fails over to them by itself (see ExoPlayerActivity).

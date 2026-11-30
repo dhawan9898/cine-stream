@@ -1,5 +1,6 @@
 // playbackPrefs.ts - Applies the viewer's audio / subtitle language and
 // data-saver preferences to a resolved stream before it reaches the player.
+import { pickPreferredQuality } from 'streamkit/core/quality.ts';
 import type { PlayerSubtitle } from '../plugins/exoPlayerPlugin.ts';
 import { LANGUAGE_NAMES, type ExtractedStream, type ExtractorSubtitle } from '../providers/index.ts';
 
@@ -65,6 +66,7 @@ export function applyPreferredQuality(
   defaultQuality: string
 ): { url: string; qualities: ExtractedStream['qualities']; headers?: Record<string, string> } {
   if (!defaultQuality || defaultQuality === 'Auto') return picked;
-  const match = picked.qualities?.find(q => q.quality === defaultQuality);
+  // By height, not by label: sources write "1080", "1080p" or "FHD" for the setting's "1080p".
+  const match = pickPreferredQuality(picked.qualities, defaultQuality);
   return match && match.url !== picked.url ? { ...picked, url: match.url } : picked;
 }

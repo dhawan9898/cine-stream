@@ -449,6 +449,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             subtitles: subtitlesForPlayer(res.subtitles, prefs.subtitleLanguage),
             preferredAudio: targetAudioLang,
             dataSaver: prefs.dataSaver,
+            defaultQuality: prefs.defaultQuality,
             qualities: audio.qualities?.map(q => ({ quality: q.quality, url: q.url })),
             audios: res.audios?.map(a => ({
               label: a.label,

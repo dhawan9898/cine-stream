@@ -229,6 +229,8 @@ public class ExoPlayerActivity extends AppCompatActivity {
     // Viewer preferences: audio language to start with, and a 720p cap on mobile data.
     private String preferredAudioLanguage = "";
     private boolean dataSaver = false;
+    // Settings -> Default Quality as a height cap (0 = Auto): adaptive streams stay at or below it.
+    private int maxQualityHeight = 0;
     private boolean introAutoSkipped = false;
 
     // Where playback has to continue after a stream swap (audio switch,
@@ -635,6 +637,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         if (intent.hasExtra("autoPlayNext")) autoPlayNext = intent.getBooleanExtra("autoPlayNext", true);
         if (intent.hasExtra("preferredAudio")) preferredAudioLanguage = intent.getStringExtra("preferredAudio") != null ? intent.getStringExtra("preferredAudio") : "";
         if (intent.hasExtra("dataSaver")) dataSaver = intent.getBooleanExtra("dataSaver", false);
+        if (intent.hasExtra("defaultQuality")) maxQualityHeight = qualityHeight(intent.getStringExtra("defaultQuality"));
         String title = intent.getStringExtra("title");
         if (title != null) animeTitle = title;
         String episode = intent.getStringExtra("episode");
@@ -2653,13 +2656,38 @@ public class ExoPlayerActivity extends AppCompatActivity {
             if (preferredAudioLanguage != null && !preferredAudioLanguage.isEmpty()) {
                 b.setPreferredAudioLanguage(preferredAudioLanguage);
             }
-            if (dataSaver && isOnMeteredNetwork()) {
-                b.setMaxVideoSize(Integer.MAX_VALUE, 720);
-            }
+            // The lower of the data-saver cap (metered networks) and the Default Quality setting. A stream
+            // whose renditions are all taller still plays its smallest one (ExoPlayer's default), and a
+            // rendition picked in the player's quality menu overrides the cap.
+            int cap = Integer.MAX_VALUE;
+            if (dataSaver && isOnMeteredNetwork()) cap = 720;
+            if (maxQualityHeight > 0) cap = Math.min(cap, maxQualityHeight);
+            b.setMaxVideoSize(Integer.MAX_VALUE, cap);
             player.setTrackSelectionParameters(b.build());
         } catch (Exception e) {
             Log.w(TAG, "Could not apply viewer preferences", e);
         }
+    }
+
+    /**
+     * Height a "Default Quality" setting stands for ("1080p" -> 1080, "4K" -> 2160), or 0 for "Auto"
+     * or anything unreadable. Same reading as streamkit/core/quality.ts on the web side.
+     */
+    static int qualityHeight(String label) {
+        if (label == null) return 0;
+        String s = label.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.isEmpty() || s.equals("auto")) return 0;
+        if (s.matches(".*\\b8k\\b.*")) return 4320;
+        if (s.matches(".*\\b(4k|uhd)\\b.*")) return 2160;
+        if (s.matches(".*\\b2k\\b.*")) return 1440;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d{3,4}").matcher(s);
+        if (m.find()) {
+            try { return Integer.parseInt(m.group()); } catch (NumberFormatException ignored) { return 0; }
+        }
+        if (s.contains("fhd") || s.contains("full hd")) return 1080;
+        if (s.matches(".*\\bhd\\b.*")) return 720;
+        if (s.matches(".*\\bsd\\b.*")) return 480;
+        return 0;
     }
 
     private boolean isOnMeteredNetwork() {

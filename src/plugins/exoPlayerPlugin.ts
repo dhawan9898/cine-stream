@@ -98,6 +98,8 @@ export interface ExoPlayerPluginInterface {
     preferredAudio?: string;
     // Cap video at 720p on metered (mobile) networks.
     dataSaver?: boolean;
+    // Settings -> Default Quality ("Auto", "1080p", ...): a height cap for adaptive streams.
+    defaultQuality?: string;
     episodes?: PlayEpisodeOption[];
     intro?: { start: number; end: number };
     outro?: { start: number; end: number };
