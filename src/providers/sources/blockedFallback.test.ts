@@ -1,4 +1,4 @@
-// When a site's firewall refuses the plain request, Flixeo and Movy hand their page to the WebView
+// When a site's firewall refuses the plain request, Flixeo, Movy and VidRock hand their page to the WebView
 // sniffer (a real browser on the phone) when the refusal is a browser challenge; a plain block page
 // or any other failure still gives nothing.
 import test from 'node:test';
@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { BaseExtractor } from './base.ts';
 import { FlixeoExtractor } from './flixeo.ts';
 import { MovyExtractor, movyWatchPage } from './movy.ts';
+import { VidRockExtractor, vidrockWatchPage } from './vidrock.ts';
 import { HttpError } from '../core/http.ts';
 
 type Get = (url: string) => Promise<string>;
@@ -57,5 +58,19 @@ test('Movy gives nothing on a plain block page or an ordinary error', async () =
   for (const err of [new HttpError(403, true, false), new HttpError(502)]) {
     const restore = stubGet(async () => { throw err; });
     try { assert.equal(await new MovyExtractor().extract({ id: 2550, type: 'movie', title: 'Y' }), null); } finally { restore(); }
+  }
+});
+
+test('VidRock behind a browser challenge offers its player page; other failures still throw', async () => {
+  let restore = stubGet(async () => { throw new HttpError(403, true, true); });
+  try {
+    const s = await new VidRockExtractor().extract({ id: 66732, type: 'tv', season: 2, episode: 5 });
+    assert.equal(s?.isFallbackEmbed, true);
+    assert.equal(s?.url, 'https://vidrock.net/tv/66732/2/5');
+  } finally { restore(); }
+  assert.equal(vidrockWatchPage('movie', 550), 'https://vidrock.net/movie/550');
+  for (const err of [new HttpError(403, true, false), new HttpError(500)]) {
+    restore = stubGet(async () => { throw err; });
+    try { await assert.rejects(new VidRockExtractor().extract({ id: 550, type: 'movie' })); } finally { restore(); }
   }
 });

@@ -5,6 +5,7 @@ import { BaseExtractor } from './base.ts';
 import type { AudioVariant, ExtractedStream, QualityVariant, SourceManifest, ExtractParams } from '../core/types.ts';
 import { KUNAI_UA, base64UrlToBytes, firstSuccess, formatOf, qualityRank } from './kunaiCommon.ts';
 import { LANGUAGE_NAMES, languageName } from '../core/language.ts';
+import { HttpError } from '../core/http.ts';
 
 const ORIGIN = 'https://vidrock.net';
 const KEY_HEX = '7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f';
@@ -24,6 +25,11 @@ export async function decryptVidrockUrl(ciphertext: string): Promise<string> {
   return new TextDecoder().decode(plain);
 }
 
+/** VidRock's own player page for a title (what a browser opens). */
+export function vidrockWatchPage(type: string, id: number | string, season = 1, episode = 1): string {
+  return type === 'tv' ? `${ORIGIN}/tv/${id}/${season}/${episode}` : `${ORIGIN}/movie/${id}`;
+}
+
 interface Lane { url?: string | null; language?: string | null; type?: string }
 
 export class VidRockExtractor extends BaseExtractor {
@@ -37,7 +43,18 @@ export class VidRockExtractor extends BaseExtractor {
     const { id, type, season = 1, episode = 1, language, signal } = params;
     const path = type === 'tv' ? `tv/${id}/${season}/${episode}` : `movie/${id}`;
     const headers = { Origin: this.mainUrl, Referer: `${this.mainUrl}/`, 'User-Agent': KUNAI_UA };
-    const body = await this.httpGet(`${this.mainUrl}/api/${path}`, headers, { signal, timeoutMs: 5000 });
+    let body: string;
+    try {
+      body = await this.httpGet(`${this.mainUrl}/api/${path}`, headers, { signal, timeoutMs: 5000 });
+    } catch (e) {
+      // The API sits behind a Cloudflare browser challenge on some networks (it challenged every
+      // request from CI). The site's own player page is handed to the WebView sniffer, a real
+      // browser that passes the challenge and captures the playlist the player asks for.
+      if (e instanceof HttpError && e.edgeChallenge && !signal?.aborted) {
+        return { url: vidrockWatchPage(type, id, season, episode), format: 'hls', isFallbackEmbed: true, serverId: this.id, serverName: this.name };
+      }
+      throw e;
+    }
     const data = JSON.parse(body) as Record<string, Lane | undefined>;
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
 
