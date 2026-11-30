@@ -47,9 +47,16 @@ test('gradle gets version and media3 once; missing fields fail loudly', () => {
   assert.equal(out.match(/media3-exoplayer:/g)?.length, 1);
   // The GPU video effects (sharpening, ambient fill) live in media3-effect.
   assert.equal(out.match(/media3-effect:/g)?.length, 1);
+  // Earbud / headset play-pause reaches the player through a media session (PlayerSession.java).
+  assert.equal(out.match(/media3-session:/g)?.length, 1);
   // The sniffer's every-frame Play nudge needs androidx.webkit in the app module.
   assert.equal(out.match(/androidx\.webkit:webkit:\$androidxWebkitVersion/g)?.length, 1);
   assert.equal(patchGradle(out, '2.0.9', '9'), out);
+  // A project patched before a module was added gets just that module.
+  const older = out.replace(/^.*media3-session:.*\n/m, '');
+  const again = patchGradle(older, '2.0.9', '9');
+  assert.equal(again.match(/media3-session:/g)?.length, 1);
+  assert.equal(again.match(/media3-exoplayer:/g)?.length, 1);
   assert.throws(() => patchGradle('android {}', '1', '1'), /versionCode not found/);
 });
 

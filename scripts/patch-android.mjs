@@ -87,10 +87,11 @@ export function patchGradle(gradle, version, versionCode) {
   if (!nameRe.test(out)) throw new Error('versionName not found in app/build.gradle');
   out = out.replace(codeRe, `versionCode ${versionCode}`).replace(nameRe, `versionName "${version}"`);
 
-  if (!out.includes('media3-exoplayer:')) {
-    const deps = ['exoplayer', 'ui', 'exoplayer-hls', 'datasource', 'common', 'exoplayer-dash', 'database', 'effect']
-      .map(m => `    implementation "androidx.media3:media3-${m}:${MEDIA3}"`)
-      .join('\n');
+  // Each module once; one added later (session) also reaches a project patched before it existed.
+  const missing = ['exoplayer', 'ui', 'exoplayer-hls', 'datasource', 'common', 'exoplayer-dash', 'database', 'effect', 'session']
+    .filter(m => !out.includes(`media3-${m}:`));
+  if (missing.length) {
+    const deps = missing.map(m => `    implementation "androidx.media3:media3-${m}:${MEDIA3}"`).join('\n');
     out += `\n// CineStream native player\ndependencies {\n${deps}\n}\n`;
   }
   // The stream sniffer injects its Play nudge into every frame (WebViewCompat.addDocumentStartJavaScript).
