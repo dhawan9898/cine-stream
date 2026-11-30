@@ -1,7 +1,7 @@
 // SettingsScreen.tsx - Laid out like AniStream's and Mangapill's: Appearance, Playback, Sources,
 // Downloads, Haptic Feedback, Data, About (with updates and stream diagnostics).
 import React, { useState, useEffect, useRef } from 'react';
-import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, KeyRound, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity } from 'lucide-react';
+import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, KeyRound, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown } from 'lucide-react';
 import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows } from 'streamkit/ui/Settings.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, saveUserPreferences, getWatchHistory, getEpisodeLogCount, exportBackup, importBackup, subscribeLibraryChanges } from '../services/historyService.ts';
@@ -15,6 +15,9 @@ import { getGlassStyle, setGlassStyle } from '../services/glassService.ts';
 import { getHapticSettings, saveHapticSettings, hapticLight, hapticMedium, hapticSelection, hapticToggle, type HapticIntensity } from '../services/hapticsService.ts';
 import { checkForUpdate, installUpdate } from '../services/updateService.ts';
 import { testJellyfinConnection, streamStoreSize, clearTimings, formatTimingReport, summarize } from '../providers/index.ts';
+import { getReduceMotion, setReduceMotion } from 'streamkit/core/motion.ts';
+import { clearDismissed, getDismissed } from 'streamkit/core/dismissed.ts';
+import { NOT_INTERESTED_KEY } from '../services/suggestionPrefs.ts';
 
 const THEMES: { id: Theme; label: string }[] = [
   { id: 'dark', label: 'Dark' },
@@ -184,6 +187,8 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const toggle = (on: boolean, change: () => void) => () => { hapticToggle(!on); change(); };
+  const [reduceMotion, setReduceMotionState] = useState(getReduceMotion);
+  const [notInterested, setNotInterested] = useState(() => getDismissed(NOT_INTERESTED_KEY).size);
   const inputStyle: React.CSSProperties = { width: '100%', padding: '10px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', background: 'var(--bg-elevated, rgba(255,255,255,0.06))', color: 'var(--text-primary)', fontSize: '14px' };
 
   return (
@@ -206,6 +211,13 @@ export const SettingsScreen: React.FC = () => {
             hint="Bars, buttons and tiles turn see-through instead of blurred"
             onClick={toggle(glassClear, () => { const next = !glassClear; setGlassClear(next); setGlassStyle(next ? 'clear' : 'frosted'); })}
             trailing={<Switch on={glassClear} label="Transparent Glass" />}
+          />
+          <SettingsRow
+            icon={<Wind size={18} />}
+            title="Reduce Motion"
+            hint="Screens and buttons change without animating"
+            onClick={toggle(reduceMotion, () => { const next = !reduceMotion; setReduceMotionState(next); setReduceMotion(next); })}
+            trailing={<Switch on={reduceMotion} label="Reduce Motion" />}
           />
         </SettingsSection>
 
@@ -327,6 +339,14 @@ export const SettingsScreen: React.FC = () => {
             hint="Restore from a saved backup file"
             onClick={() => { hapticLight(); fileInputRef.current?.click(); }}
             trailing={<ChevronRight size={16} color="var(--text-muted)" />}
+          />
+          <SettingsRow
+            icon={<ThumbsDown size={18} />}
+            title="Not Interested"
+            hint="Titles you asked never to be suggested; clear to see them again"
+            disabled={notInterested === 0}
+            onClick={() => { hapticLight(); clearDismissed(NOT_INTERESTED_KEY); setNotInterested(0); }}
+            trailing={<RowValue>{notInterested === 0 ? 'None' : `${notInterested} · Clear`}</RowValue>}
           />
           <SettingsRow
             icon={<Database size={18} />}

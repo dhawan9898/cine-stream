@@ -10,6 +10,7 @@ import { applyGlassStyle, getGlassStyle } from './services/glassService.ts';
 import { startCloudSync } from './services/cloudAccount.ts';
 import { startErrorCapture } from './services/errorCapture.ts';
 import { refreshSavedStream, startStreamRevalidator, initSpeculation, loadProviderConfig } from './providers/index.ts';
+import { applyMotion } from 'streamkit/core/motion.ts';
 
 // Failures are sent to the app_errors table (see services/errorCapture.ts). First, so it sees
 // everything that goes wrong while the rest starts.
@@ -31,6 +32,9 @@ initSpeculation();
 void loadProviderConfig();
 // Signed in: bring history, My List and settings in line with the other devices.
 startCloudSync();
+
+// Settings -> Reduce motion, before the first frame.
+applyMotion();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

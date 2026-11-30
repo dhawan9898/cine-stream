@@ -1,7 +1,7 @@
 // HomeScreen.tsx - Netflix-style home. Rows are built from one unified
 // category pool (movies + TV, every language and genre) and ordered by what
 // the viewer watches; rows below the fold load when scrolled near.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown, X, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
 import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, type MediaItem } from '../providers/cineHypeCore.ts';
@@ -33,6 +33,9 @@ import { GenrePicker } from '../components/GenrePicker.tsx';
 import { AccountAvatarButton } from '../components/AccountAvatarButton.tsx';
 import { hapticLight, hapticMedium } from '../services/hapticsService.ts';
 import { Priority, prefetchStream, warmStreams } from '../providers/index.ts';
+import { dismissedVersion, getDismissed, subscribeDismissed } from 'streamkit/core/dismissed.ts';
+import { getPickedGenres, PICKED_GENRES_EVENT } from 'streamkit/core/onboarding.ts';
+import { NOT_INTERESTED_KEY, PICKED_GENRES_KEY } from '../services/suggestionPrefs.ts';
 
 interface HomeScreenProps {
   // `rect`: where the tapped artwork is, so the title page can open from it.
@@ -190,8 +193,10 @@ const BecauseYouWatched: React.FC<{ seed: WatchHistoryItem; watched: Set<string>
       .catch(() => {});
     return () => { cancelled = true; };
   }, [seed.id, seed.type]);
-  // Titles already watched are not suggestions.
-  const shown = items.filter(m => !watched.has(`${m.mediaType}-${m.id}`) && (filter === 'all' || m.mediaType === filter));
+  // Titles already watched, or marked "Not interested", are not suggestions.
+  useSyncExternalStore(subscribeDismissed, dismissedVersion);
+  const out = getDismissed(NOT_INTERESTED_KEY);
+  const shown = items.filter(m => !watched.has(`${m.mediaType}-${m.id}`) && !out.has(`${m.mediaType}-${m.id}`) && (filter === 'all' || m.mediaType === filter));
   if (shown.length < 4) return null;
   return <ItemRail title={`Because You Watched ${seed.title}`} items={shown} onSelectMedia={onSelectMedia} onPreview={onPreview} />;
 };
@@ -210,15 +215,17 @@ const PicksForYou: React.FC<{ seeds: PickSeed[]; exclude: Set<string>; filter: T
       const lists = results.flatMap((r, i) => (r.status === 'fulfilled' ? [{ weight: seeds[i].weight, items: r.value }] : []));
       setItems(blendRecommendations(lists, {
         keyOf: m => `${m.mediaType}-${m.id}`,
-        exclude,
+        exclude: new Set([...exclude, ...getDismissed(NOT_INTERESTED_KEY)]),
         quality: m => trustedRating(m.voteAverage, m.voteCount),
-        limit: 20
+        limit: 26
       }));
     });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seedKey]);
-  const shown = filter === 'all' ? items : items.filter(m => m.mediaType === filter);
+  useSyncExternalStore(subscribeDismissed, dismissedVersion);
+  const out = getDismissed(NOT_INTERESTED_KEY);
+  const shown = items.filter(m => !out.has(`${m.mediaType}-${m.id}`) && (filter === 'all' || m.mediaType === filter));
   if (shown.length < 4) return null;
   return <ItemRail title="Top Picks for You" items={shown} onSelectMedia={onSelectMedia} onPreview={onPreview} />;
 };
@@ -317,7 +324,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
     window.setTimeout(() => setRefreshing(false), 1100);
   };
 
-  const rails = useMemo(() => buildRails(mode, taste), [mode, taste]);
+  // Before there is any history, the genres picked on first launch stand in for taste.
+  const [picked, setPicked] = useState<string[]>(() => getPickedGenres(PICKED_GENRES_KEY));
+  useEffect(() => {
+    const onPick = () => setPicked(getPickedGenres(PICKED_GENRES_KEY));
+    window.addEventListener(PICKED_GENRES_EVENT, onPick);
+    return () => window.removeEventListener(PICKED_GENRES_EVENT, onPick);
+  }, []);
+  const effectiveTaste = useMemo<Taste>(() => {
+    if (taste.hasSignal || picked.length === 0) return taste;
+    const genres = picked.map(k => getCategory(k)).filter((c): c is NonNullable<typeof c> => !!c);
+    return genres.length ? { ...taste, genres, hasSignal: true } : taste;
+  }, [taste, picked]);
+  const rails = useMemo(() => buildRails(mode, effectiveTaste), [mode, effectiveTaste]);
   const watched = useMemo(() => new Set(history.map(h => `${h.type}-${h.id}`)), [history]);
   const seed = history.find(h => h.progressPercent > 5);
   // Seeds for Top Picks: the history titles that say most about taste (not the one Because You
@@ -335,7 +354,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
   }, [history, myList, seed]);
   const notSuggested = useMemo(() => new Set([...watched, ...myList.map(m => `${m.mediaType}-${m.id}`)]), [watched, myList]);
   const top10Source = TRENDING_ALL;
-  const suggested = useMemo(() => taste.genres, [taste]);
+  const suggested = useMemo(() => effectiveTaste.genres, [effectiveTaste]);
 
   const openPicker = () => setPickerOpen(true);
 

@@ -9,7 +9,7 @@ import { ErrorBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
 import { Dock, type DockTab } from 'streamkit/ui/Dock.tsx';
 import type { MediaItem, EpisodeItem } from './providers/cineHypeCore.ts';
 import type { BrowseSource } from './services/browseSources.ts';
-import { getMediaWatchHistory, setPlaybackActive } from './services/historyService.ts';
+import { getMediaWatchHistory, getWatchHistory, setPlaybackActive } from './services/historyService.ts';
 import { getSavedTheme, applyTheme } from './services/themeService.ts';
 import { handleLayerBack } from 'streamkit/core/backStack.ts';
 import { useTvNavigation } from './services/tvNavigationService.ts';
@@ -19,9 +19,16 @@ import { QuickPreview } from './components/QuickPreview.tsx';
 import { closePreview, getPreview, subscribePreview } from './services/previewService.ts';
 import { initDownloads, type DownloadRecord } from './services/downloadService.ts';
 import { setStreamPlaying } from './providers/index.ts';
+import { GenreOnboarding } from 'streamkit/ui/GenreOnboarding.tsx';
+import { markOnboardingDone, onboardingDone, setPickedGenres } from 'streamkit/core/onboarding.ts';
+import { PICKED_GENRES_KEY } from './services/suggestionPrefs.ts';
+import { GENRES } from './services/categories.ts';
 
 // Everything except Home is loaded on demand so the first paint ships less JS;
 // the player chunk also carries hls.js.
+// Genres offered on first launch.
+const ONBOARDING_GENRES = GENRES.filter(g => !['kids', 'reality', 'documentary', 'western', 'war', 'music', 'history'].includes(g.key)).map(g => ({ id: g.key, label: g.name }));
+
 const SearchScreen = lazy(() => import('./pages/SearchScreen.tsx').then(m => ({ default: m.SearchScreen })));
 const LibraryScreen = lazy(() => import('./pages/LibraryScreen.tsx').then(m => ({ default: m.LibraryScreen })));
 const SettingsScreen = lazy(() => import('./pages/SettingsScreen.tsx').then(m => ({ default: m.SettingsScreen })));
@@ -68,6 +75,12 @@ export const App: React.FC = () => {
   // Launch update check & What's new modal
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
   const [showUpdateBanner, setShowUpdateBanner] = useState(true);
+  // First launch with no history: ask which genres the viewer likes (skippable, asked once).
+  const [askGenres, setAskGenres] = useState(() => {
+    if (onboardingDone(PICKED_GENRES_KEY)) return false;
+    if (getWatchHistory().length > 0) { markOnboardingDone(PICKED_GENRES_KEY); return false; }
+    return true;
+  });
   const [showWhatsNew, setShowWhatsNew] = useState(false);
   const [whatsNewNotes, setWhatsNewNotes] = useState<string | null>(null);
   const currentVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.0.1';
@@ -268,6 +281,17 @@ export const App: React.FC = () => {
   return (
     <ErrorBoundary appName="CineStream">
       <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-main)', overflow: 'hidden', position: 'relative' }}>
+        <GenreOnboarding
+          open={askGenres}
+          appName="CineStream"
+          genres={ONBOARDING_GENRES}
+          onDone={picked => {
+            if (picked.length > 0) setPickedGenres(PICKED_GENRES_KEY, picked);
+            markOnboardingDone(PICKED_GENRES_KEY);
+            setAskGenres(false);
+          }}
+        />
+
         {/* Update available: a slim card above the dock on Home only, as in AniStream. It used to float
             over the top of every screen, covering the Home bar and the back button of title pages. */}
         {availableUpdate && showUpdateBanner && tab === 'home' && !covered && (

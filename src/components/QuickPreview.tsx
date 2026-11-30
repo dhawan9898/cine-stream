@@ -3,12 +3,14 @@
 // can be judged without leaving the screen. Sits over a blurred, dimmed page.
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Play, Plus, Check, Info, X, Star } from 'lucide-react';
+import { Play, Plus, Check, Info, X, Star, ThumbsDown } from 'lucide-react';
 import { MOVIE_GENRES, TV_GENRES, type MediaItem } from '../providers/cineHypeCore.ts';
 import { useBackHandler } from 'streamkit/core/backStack.ts';
 import { useDialogFocus } from 'streamkit/ui/useDialogFocus.ts';
 import { getBookmarks, subscribeLibraryChanges, toggleBookmark } from '../services/historyService.ts';
 import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
+import { dismiss } from 'streamkit/core/dismissed.ts';
+import { NOT_INTERESTED_KEY } from '../services/suggestionPrefs.ts';
 
 interface QuickPreviewProps {
   media: MediaItem | null;
@@ -117,6 +119,16 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ media, onClose, onPl
             </button>
             <button onClick={() => { onClose(); onOpenDetails(media); }} className="interactive glass-pill hero-list" aria-label="More info" style={{ color: 'var(--text-primary)' }}>
               <Info size={18} />
+            </button>
+            {/* Never suggested again in the personal rails (Because You Watched, Top Picks). */}
+            <button
+              onClick={() => { dismiss(NOT_INTERESTED_KEY, `${media.mediaType}-${media.id}`); onClose(); }}
+              className="interactive glass-pill hero-list"
+              aria-label="Not interested: stop suggesting this"
+              title="Not interested"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <ThumbsDown size={18} />
             </button>
           </div>
 
