@@ -4,7 +4,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown, X, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
-import { getTrending, getRecommendations, type MediaItem } from '../providers/cineHypeCore.ts';
+import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, type MediaItem } from '../providers/cineHypeCore.ts';
 import { getWatchHistory, getBookmarks, removeWatchHistory, subscribeLibraryChanges, type WatchHistoryItem } from '../services/historyService.ts';
 import {
   ON_THE_AIR,
@@ -377,7 +377,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
 
       {trendingError ? (
         <div style={{ paddingTop: 'calc(var(--safe-top) + 40px)' }}>
-          <ErrorState message="Couldn't load movies and shows. Check your connection and try again." onRetry={retry} />
+          <ErrorState message={catalogErrorText("Couldn't load movies and shows. Check your connection and try again.")} onRetry={hasTmdbKey() ? retry : undefined} />
         </div>
       ) : (
         <HeroCarousel items={trending} onPlay={item => onPlayMedia(item)} onOpenDetails={onSelectMedia} paused={paused} rankLabel="Trending" />

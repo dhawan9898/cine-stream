@@ -2,7 +2,7 @@
 // empty, a poster grid of live results once you type.
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Search as SearchIcon, X, Loader2, Play } from 'lucide-react';
-import { getTrending, searchMedia, type MediaItem, type MediaType } from '../providers/cineHypeCore.ts';
+import { getTrending, searchMedia, catalogErrorText, hasTmdbKey, type MediaItem, type MediaType } from '../providers/cineHypeCore.ts';
 import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
 import { PosterCard } from '../components/PosterCard.tsx';
@@ -137,7 +137,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
               <div key={i} className="skeleton" style={{ height: '68px', borderRadius: 'var(--radius-md)' }} />
             ))}
             {topSearches.length === 0 && topStatus === 'failed' && (
-              <ErrorState compact message="Top searches couldn't load. Check your connection." onRetry={() => setTopAttempt(a => a + 1)} />
+              <ErrorState compact message={catalogErrorText("Top searches couldn't load. Check your connection.")} onRetry={hasTmdbKey() ? () => setTopAttempt(a => a + 1) : undefined} />
             )}
             {topSearches.map(media => (
               <button
@@ -161,11 +161,11 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
         </div>
       ) : error ? (
         <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-secondary)' }}>
-          <p style={{ fontSize: '16px', fontWeight: 600, marginBottom: '6px', color: 'var(--text-primary)' }}>Couldn't reach the server</p>
-          <p style={{ fontSize: '13px', marginBottom: '16px' }}>Check your connection and try again.</p>
-          <button onClick={() => setAttempt(n => n + 1)} className="interactive glass-pill chip active" style={{ padding: '10px 22px', borderRadius: 'var(--radius-full)', fontSize: '13px', fontWeight: 700 }}>
+          <p style={{ fontSize: '16px', fontWeight: 600, marginBottom: '6px', color: 'var(--text-primary)' }}>{hasTmdbKey() ? "Couldn't reach the server" : 'Search is unavailable'}</p>
+          <p style={{ fontSize: '13px', marginBottom: '16px' }}>{catalogErrorText('Check your connection and try again.')}</p>
+          {hasTmdbKey() && <button onClick={() => setAttempt(n => n + 1)} className="interactive glass-pill chip active" style={{ padding: '10px 22px', borderRadius: 'var(--radius-full)', fontSize: '13px', fontWeight: 700 }}>
             Retry
-          </button>
+          </button>}
         </div>
       ) : shown.length === 0 ? (
         <div style={{ textAlign: 'center', padding: '60px 28px', color: 'var(--text-secondary)' }}>

@@ -10,6 +10,34 @@ export const CINEHYPE_TMDB_KEY: string =
   // CLI test scripts run under Node, where Vite's import.meta.env does not exist.
   (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.VITE_TMDB_API_KEY ||
   '';
+/** Whether this build was given a TMDB key; without one the catalog (lists, search, details) cannot load. */
+export const hasTmdbKey = (): boolean => CINEHYPE_TMDB_KEY.length > 0;
+
+/**
+ * Thrown by every catalog call in a build made without VITE_TMDB_API_KEY, or whose key TMDB rejects
+ * (401). Not a network problem: retrying cannot help.
+ */
+export class TmdbKeyMissingError extends Error {
+  readonly rejected: boolean;
+  constructor(rejected = false) {
+    super(rejected
+      ? 'TMDB rejected this build\'s API key, so the movie and TV catalog cannot load.'
+      : 'This build has no TMDB API key, so the movie and TV catalog cannot load.');
+    this.name = 'TmdbKeyMissingError';
+    this.rejected = rejected;
+  }
+}
+
+/** Shown in place of "check your connection" when the build has no TMDB key: retrying cannot help. */
+export const TMDB_NO_KEY_MESSAGE =
+  "This build has no TMDB API key, so movies and shows can't load. Add VITE_TMDB_API_KEY and rebuild the app.";
+
+/** The text for a catalog load failure: the missing-key explanation in a keyless build, else `fallback`. */
+export const catalogErrorText = (fallback: string): string => (hasTmdbKey() ? fallback : TMDB_NO_KEY_MESSAGE);
+
+/** True for the missing-key error, which screens explain instead of saying "check your connection". */
+export const isTmdbKeyMissing = (err: unknown): boolean => err instanceof TmdbKeyMissingError || (err as { name?: string } | null)?.name === 'TmdbKeyMissingError';
+
 export const TMDB_API_BASE =
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV && import.meta.env.VITE_USE_TMDB_PROXY === 'true')
     ? '/api-tmdb'
@@ -171,9 +199,6 @@ async function readStale<T>(url: string): Promise<T | null> {
 }
 
 async function tmdbFetchOnce<T>(endpoint: string, params: Record<string, string | number | boolean> = {}): Promise<T> {
-  if (!CINEHYPE_TMDB_KEY) {
-    throw new Error('TMDB API key is missing. Set VITE_TMDB_API_KEY (see .env.example) and rebuild.');
-  }
   const query = new URLSearchParams({
     api_key: CINEHYPE_TMDB_KEY,
     language: 'en-US',
@@ -181,6 +206,13 @@ async function tmdbFetchOnce<T>(endpoint: string, params: Record<string, string 
   });
 
   const url = `${TMDB_API_BASE}${endpoint}?${query.toString()}`;
+  // No key in this build: a copy saved earlier (offline storage keys leave the key out) is still
+  // shown; otherwise fail at once with an error the screens can explain. No request is made.
+  if (!CINEHYPE_TMDB_KEY) {
+    const saved = await readStale<T>(url);
+    if (saved) return saved;
+    throw new TmdbKeyMissingError();
+  }
   // No connection: use the saved copy right away instead of waiting for the
   // request to time out and retry.
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -198,14 +230,15 @@ async function tmdbFetchOnce<T>(endpoint: string, params: Record<string, string 
   } catch (err) {
     // HttpError's message embeds the URL, which carries the API key: never
     // let that reach the UI.
+    // A timeout's message carries the URL too, so every failure is reworded.
     lastError = err instanceof HttpError
-      ? new Error(`TMDB request failed (${err.status}): ${endpoint}`)
-      : err;
+      ? (err.status === 401 ? new TmdbKeyMissingError(true) : new Error(`TMDB request failed (${err.status}): ${endpoint}`))
+      : new Error(`TMDB request failed: ${endpoint}`);
   }
   // Offline or TMDB down: show the last good copy of a list instead of an error.
   const stale = await readStale<T>(url);
   if (stale) return stale;
-  throw lastError instanceof Error ? lastError : new Error(`TMDB request failed: ${endpoint}`);
+  throw lastError;
 }
 
 

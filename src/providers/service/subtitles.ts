@@ -27,6 +27,8 @@ async function getJson<T>(url: string): Promise<T | null> {
 }
 
 function imdbIdOf(id: number, type: 'movie' | 'tv'): Promise<string | null> {
+  // Without a TMDB key the request can only fail (401), on every lookup.
+  if (!CINEHYPE_TMDB_KEY) return Promise.resolve(null);
   const key = `${type}${id}`;
   let p = imdbCache.get(key);
   if (!p) {

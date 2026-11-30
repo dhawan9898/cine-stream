@@ -34,8 +34,10 @@ test('throws a clear error when the TMDB key is not configured', async () => {
   delete process.env.VITE_TMDB_API_KEY;
   const core = await import('./cineHypeCore.ts?nokey');
   respondWith = () => json({ results: [] });
-  await assert.rejects(core.searchMedia('matrix'), /TMDB API key is missing/);
+  await assert.rejects(core.searchMedia('matrix'), (err: unknown) => core.isTmdbKeyMissing(err));
   assert.equal(urls.length, 0, 'must not hit the network without a key');
+  assert.equal(core.hasTmdbKey(), false);
+  assert.equal(core.catalogErrorText('Check your connection.'), core.TMDB_NO_KEY_MESSAGE);
 });
 
 test('maps search results and drops people / posterless entries', async () => {
@@ -126,4 +128,15 @@ test('unaired episodes and seasons are hidden', async () => {
   ] });
   const d = await core.getMediaDetails(77, 'tv');
   assert.deepEqual(d.seasons?.map(s => s.seasonNumber), [1]);
+});
+
+test('a key TMDB rejects (401) is reported as a key problem and never leaks the key', async () => {
+  process.env.VITE_TMDB_API_KEY = 'test-key';
+  const core = await import('./cineHypeCore.ts?withkey');
+  respondWith = () => json({ status_message: 'Invalid API key' }, 401);
+  await assert.rejects(core.searchMedia('rejected key probe'), (err: unknown) => {
+    assert.ok(core.isTmdbKeyMissing(err));
+    assert.ok(!String((err as Error).message).includes('test-key'));
+    return true;
+  });
 });

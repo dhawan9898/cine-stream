@@ -2,7 +2,7 @@
 // with a genre chip bar and a single Sort control.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpDown, ChevronDown, Loader2 } from 'lucide-react';
-import { discoverMedia, type MediaItem } from '../providers/cineHypeCore.ts';
+import { discoverMedia, catalogErrorText, type MediaItem } from '../providers/cineHypeCore.ts';
 import { SORT_OPTIONS, type BrowseSource, type SortBy } from '../services/browseSources.ts';
 import {
   GENRES,
@@ -343,7 +343,7 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
           <p style={{ fontSize: '13px', marginBottom: '16px' }}>
             {selectedGenreKey !== 'all'
               ? `No ${GENRES.find(g => g.key === selectedGenreKey)?.name || ''} titles found in this list.`
-              : `Couldn't load ${source.title} right now. Check your connection and try again.`}
+              : catalogErrorText(`Couldn't load ${source.title} right now. Check your connection and try again.`)}
           </p>
           {selectedGenreKey !== 'all' ? (
             <button

@@ -8,7 +8,9 @@ import {
   getTVSeasonEpisodes,
   type EpisodeItem,
   type MediaDetails,
-  type MediaItem
+  type MediaItem,
+  catalogErrorText,
+  hasTmdbKey
 } from '../providers/cineHypeCore.ts';
 import { episodeWatchState, getEpisodeProgress, getWatchHistory, isBookmarked, isEpisodeFinished, subscribeLibraryChanges, toggleBookmark, type EpisodeProgress, type WatchHistoryItem } from '../services/historyService.ts';
 import { Capacitor } from '@capacitor/core';
@@ -285,7 +287,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         )}
 
         {detailsError && (
-          <ErrorState compact message="Couldn't load all details." onRetry={() => setAttempt(n => n + 1)} />
+          <ErrorState compact message={catalogErrorText("Couldn't load all details.")} onRetry={hasTmdbKey() ? () => setAttempt(n => n + 1) : undefined} />
         )}
 
         {shown.overview && (
@@ -354,7 +356,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
             )}
 
             {episodesError && !loadingEpisodes ? (
-              <ErrorState compact message="Couldn't load the episode list." onRetry={() => setAttempt(n => n + 1)} />
+              <ErrorState compact message={catalogErrorText("Couldn't load the episode list.")} onRetry={hasTmdbKey() ? () => setAttempt(n => n + 1) : undefined} />
             ) : loadingEpisodes ? (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px 0', gap: '10px', color: 'var(--text-secondary)' }}>
                 <Loader2 size={24} className="animate-spin" />
