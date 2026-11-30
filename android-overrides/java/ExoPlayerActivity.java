@@ -2959,6 +2959,11 @@ public class ExoPlayerActivity extends AppCompatActivity {
 
     private MediaItem buildMediaItem(String videoUrl, java.util.List<MediaItem.SubtitleConfiguration> subtitleConfigs) {
         MediaItem.Builder mediaItemBuilder = new MediaItem.Builder().setUri(Uri.parse(videoUrl));
+        // What the media session shows on the lock screen, watches and earbud apps.
+        mediaItemBuilder.setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder()
+                .setTitle(animeTitle != null && !animeTitle.isEmpty() ? animeTitle : null)
+                .setArtist((episodeLabel().isEmpty() ? null : episodeLabel()))
+                .build());
         // Explicitly set MIME type for HLS streams so DefaultMediaSourceFactory creates HlsMediaSource
         // even when the URL is proxied, redirected, or has query parameters without a literal .m3u8 extension
         String lower = videoUrl.toLowerCase(java.util.Locale.US);

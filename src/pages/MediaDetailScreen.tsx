@@ -1,7 +1,7 @@
 // MediaDetailScreen.tsx - Title page: banner, Play/Resume, My List, trailer,
 // and tabs for episodes, cast and recommendations.
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Clapperboard, ChevronDown, Download, Loader2, Play, Plus, RotateCw } from 'lucide-react';
+import { ArrowLeft, Check, Clapperboard, ChevronDown, Download, Play, Plus, RotateCw } from 'lucide-react';
 import { CategoryPicker, type CategorySection } from 'streamkit/ui/CategoryPicker.tsx';
 import {
   getMediaDetails,

@@ -17,12 +17,15 @@ import { useDownloads } from '../services/useDownloads.ts';
 import type { DownloadRecord } from '../services/downloadService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '../services/hapticsService.ts';
+import { EmptyState } from 'streamkit/ui/EmptyState.tsx';
 
 interface LibraryScreenProps {
   onPlayMedia: (item: MediaItem, season?: number, episode?: number) => void;
   onSelectMedia: (item: MediaItem) => void;
   // Plays a downloaded movie/episode (offline).
   onPlayDownload: (record: DownloadRecord) => void;
+  // Empty lists offer a way to fill them: Home.
+  onBrowse?: () => void;
 }
 
 const historyToMedia = (item: WatchHistoryItem): MediaItem => ({
@@ -36,15 +39,8 @@ const historyToMedia = (item: WatchHistoryItem): MediaItem => ({
   voteAverage: 0
 });
 
-const Empty: React.FC<{ icon: React.ReactNode; title: string; text: string }> = ({ icon, title, text }) => (
-  <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-secondary)' }}>
-    <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '12px', opacity: 0.8 }}>{icon}</div>
-    <p style={{ fontSize: '16px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '6px' }}>{title}</p>
-    <p style={{ fontSize: '13px' }}>{text}</p>
-  </div>
-);
 
-export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSelectMedia, onPlayDownload }) => {
+export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSelectMedia, onPlayDownload, onBrowse }) => {
   const [tab, setTab] = useState<'history' | 'list' | 'downloads'>('history');
   const downloadedCount = useDownloads().filter(d => d.state === 'completed').length;
   const [history, setHistory] = useState<WatchHistoryItem[]>(() => getWatchHistory());
@@ -118,7 +114,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
           <DownloadsList onPlay={onPlayDownload} />
         ) : tab === 'history' ? (
           history.length === 0 ? (
-            <Empty icon={<Clock size={40} color="var(--accent-primary)" />} title="No watch history" text="Movies and episodes you stream will appear here so you can easily resume." />
+            <EmptyState icon={<Clock size={40} color="var(--accent-primary)" />} title="No watch history" text="Movies and episodes you stream will appear here so you can easily resume." action={onBrowse ? { label: 'Find something to watch', onClick: onBrowse } : undefined} />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {history.map(item => (
@@ -158,7 +154,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
             </div>
           )
         ) : list.length === 0 ? (
-          <Empty icon={<Bookmark size={40} color="var(--accent-primary)" />} title="Your list is empty" text="Tap + on a movie or show to save it here." />
+          <EmptyState icon={<Bookmark size={40} color="var(--accent-primary)" />} title="Your list is empty" text="Tap + on a movie or show to save it here." action={onBrowse ? { label: 'Browse movies and shows', onClick: onBrowse } : undefined} />
         ) : (
           <div className="grid-collection">
             {list.map(media => (

@@ -359,7 +359,7 @@ export const App: React.FC = () => {
               onSelectMedia={openDetails}
             />
           ))}
-          {pane('library', <LibraryScreen onPlayMedia={handlePlayMedia} onSelectMedia={openDetails} onPlayDownload={handlePlayDownload} />)}
+          {pane('library', <LibraryScreen onPlayMedia={handlePlayMedia} onSelectMedia={openDetails} onPlayDownload={handlePlayDownload} onBrowse={() => switchTab('home')} />)}
           {pane('settings', <SettingsScreen />)}
 
           <Suspense fallback={null}>

@@ -626,7 +626,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
         <PicksForYou seeds={pickSeeds} exclude={notSuggested} filter={mode} onSelectMedia={onSelectMedia} onPreview={setPreview} />
       )}
 
-      <TimePicker onOpenSource={onOpenSource} />
+      {/* Its shortcuts open catalogue pages: nothing to offer while the catalogue cannot load. */}
+      {!trendingError && <TimePicker onOpenSource={onOpenSource} />}
       <ComingSoon key={`soon-${refreshKey}`} genre={effectiveTaste.genres.find(g => g.movie)} onSelectMedia={onSelectMedia} onPreview={setPreview} />
 
       {rails.map(source => (
