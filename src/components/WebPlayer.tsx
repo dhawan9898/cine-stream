@@ -176,9 +176,9 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
   const [videoTrackWarning, setVideoTrackWarning] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [autoSkipIntro] = useState<boolean>(false);
-  const [autoPlayNext, setAutoPlayNext] = useState<boolean>(true);
-  const [introInterval, setIntroInterval] = useState<SkipInterval | null>(null);
-  const [outroInterval, setOutroInterval] = useState<SkipInterval | null>(null);
+  const [autoPlayNext] = useState<boolean>(() => getUserPreferences().autoplayNext);
+  const [introInterval, setIntroInterval] = useState<SkipInterval | null>(streamSource.intro ?? null);
+  const [outroInterval, setOutroInterval] = useState<SkipInterval | null>(streamSource.outro ?? null);
   const autoSkippedRef = useRef<boolean>(false);
   const introLookupRef = useRef<string | null>(null);
   // Which stream `duration` currently belongs to - see the AniSkip effect.
@@ -269,23 +269,17 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     onProgressUpdateRef.current?.(lastPositionRef.current, duration, url);
   }, []);
 
-  useEffect(() => {
-    setAutoPlayNext(getUserPreferences().autoplayNext);
-  }, []);
-
   // A new episode/stream means a fresh intro/outro to (maybe) look up and auto-skip.
-  useEffect(() => {
-    autoSkippedRef.current = false;
-    introLookupRef.current = null;
-    // The previous episode's duration/position must not leak into this one
-    // (it used to be sent to AniSkip as this episode's length).
-    durationUrlRef.current = null;
+  // Per-stream state is reset during render (React's "adjust state when a prop changes"
+  // pattern) so the first frame of a new episode never shows the previous one's values.
+  const [resetFor, setResetFor] = useState(streamSource);
+  if (resetFor.streamUrl !== streamSource.streamUrl || resetFor.quality !== streamSource.quality
+    || resetFor.subtitles !== streamSource.subtitles || resetFor.intro !== streamSource.intro
+    || resetFor.outro !== streamSource.outro) {
+    setResetFor(streamSource);
     setDuration(0);
     setCurrentTime(0);
     setBuffered(0);
-    postPlayStartRef.current = null;
-    postPlayDismissedRef.current = false;
-    advancedRef.current = false;
     setPostPlayProgress(null);
     setInOutro(false);
     setShowSkipIntro(false);
@@ -296,6 +290,16 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     setOutroInterval(streamSource.outro ?? null);
     setSelectedQuality(streamSource.quality || '1080p');
     setActiveSubtitle(defaultSubtitleLabel(streamSource.subtitles));
+  }
+  useEffect(() => {
+    autoSkippedRef.current = false;
+    introLookupRef.current = null;
+    // The previous episode's duration/position must not leak into this one
+    // (it used to be sent to AniSkip as this episode's length).
+    durationUrlRef.current = null;
+    postPlayStartRef.current = null;
+    postPlayDismissedRef.current = false;
+    advancedRef.current = false;
   }, [streamSource.streamUrl, streamSource.quality, streamSource.subtitles, streamSource.intro, streamSource.outro]);
 
   // Keep the browser's native text tracks in sync with the chosen caption
@@ -504,12 +508,11 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
   // Controls fade out on their own once playback actually starts (not only
   // after the first tap), and come back and stay while paused.
   useEffect(() => {
+    if (hideControlsTimer.current) window.clearTimeout(hideControlsTimer.current);
     if (isPlaying) {
-      resetControlsTimer();
-    } else if (hideControlsTimer.current) {
-      window.clearTimeout(hideControlsTimer.current);
+      hideControlsTimer.current = window.setTimeout(() => setShowControls(false), 3500);
     }
-  }, [isPlaying, resetControlsTimer]);
+  }, [isPlaying]);
 
   const changeSpeed = (rate: number) => {
     const video = videoRef.current;
