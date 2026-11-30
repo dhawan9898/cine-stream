@@ -13,6 +13,7 @@ import { pickAudio, subtitlesForPlayer } from './playbackPrefs.ts';
 import { getUserPreferences } from './historyService.ts';
 import { cacheRead, cacheWrite, idbDelete, idbGetAll, idbPut } from './offlineStore.ts';
 import { forgetStream, resolveStream } from '../providers/index.ts';
+import { fetchTimed } from 'streamkit/core/http.ts';
 
 export type DownloadState = 'queued' | 'downloading' | 'completed' | 'failed' | 'stopped';
 
@@ -148,8 +149,11 @@ async function savePoster(media: DownloadedMedia): Promise<void> {
   const key = `poster:${media.mediaType}:${media.id}`;
   if (!media.poster || await cacheRead(key)) return;
   try {
-    const blob = await (await fetch(media.poster)).blob();
-    if (blob.size > 600_000) return;
+    // Timed: a stalled image server must not hold the download's last step open.
+    const res = await fetchTimed(media.poster, undefined, 10_000);
+    if (!res.ok) return;
+    const blob = await res.blob();
+    if (blob.size > 600_000 || blob.type.startsWith('text/')) return; // an error page, not art
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));

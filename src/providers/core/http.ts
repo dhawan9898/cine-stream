@@ -72,7 +72,10 @@ function headerOf(headers: Record<string, string> | undefined, name: string): st
 }
 
 function withTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
-  const timeout = AbortSignal.timeout(timeoutMs);
+  // AbortSignal.timeout is missing on older Android WebViews (before Chrome 103).
+  const timeout = typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(timeoutMs)
+    : (() => { const t = new AbortController(); setTimeout(() => t.abort(), timeoutMs); return t.signal; })();
   if (!signal) return timeout;
   if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, timeout]);
   const c = new AbortController();

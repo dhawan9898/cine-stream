@@ -5,7 +5,7 @@ import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore, 
 import { Home, Search, Library, Settings, DownloadCloud, Sparkles, X } from 'lucide-react';
 import { HomeScreen } from './pages/HomeScreen.tsx';
 import { checkForUpdate, fetchReleaseNotes, type UpdateInfo } from './services/updateService.ts';
-import { ErrorBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
+import { ErrorBoundary, ScreenBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
 import { Dock, type DockTab } from 'streamkit/ui/Dock.tsx';
 import type { MediaItem, EpisodeItem } from './providers/cineHypeCore.ts';
 import type { BrowseSource } from './services/browseSources.ts';
@@ -269,6 +269,7 @@ export const App: React.FC = () => {
 
   const renderLayer = (layer: Layer, leaving: boolean) => (
     <div key={layer.id} className={`overlay${leaving ? ' leaving' : ''}${layer.shared ? ' shared-open' : ''}`}>
+      <ScreenBoundary onBack={leaving ? undefined : closeTopLayer}>
       {layer.kind === 'detail' ? (
         <MediaDetailScreen
           media={layer.media}
@@ -284,13 +285,14 @@ export const App: React.FC = () => {
           onSelectMedia={leaving ? () => undefined : openDetails}
         />
       )}
+      </ScreenBoundary>
     </div>
   );
 
   const pane = (id: Tab, node: React.ReactNode) => (
     mounted[id] ? (
       <div key={id} className="tab-pane" data-active={tab === id}>
-        <Suspense fallback={<div className="skeleton" style={{ flex: 1, borderRadius: 0 }} />}>{node}</Suspense>
+        <ScreenBoundary><Suspense fallback={<div className="skeleton" style={{ flex: 1, borderRadius: 0 }} />}>{node}</Suspense></ScreenBoundary>
       </div>
     ) : null
   );
@@ -379,6 +381,7 @@ export const App: React.FC = () => {
         />
 
         {activePlayer && (
+          <ScreenBoundary fullScreen onBack={handleClosePlayer} resetKey={`${activePlayer.media.id}:${activePlayer.season}:${activePlayer.episode}`}>
           <Suspense fallback={<div className="player-state" />}>
             <VideoPlayer
               media={activePlayer.media}
@@ -389,6 +392,7 @@ export const App: React.FC = () => {
               onSelectEpisode={handleSelectEpisodeInPlayer}
             />
           </Suspense>
+          </ScreenBoundary>
         )}
 
         {/* What's new dialog once after update */}
