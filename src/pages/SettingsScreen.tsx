@@ -1,7 +1,7 @@
 // SettingsScreen.tsx - Laid out like AniStream's and Mangapill's: Appearance, Playback, Sources,
 // Downloads, Haptic Feedback, Data, About (with updates and stream diagnostics).
 import React, { useState, useEffect, useRef } from 'react';
-import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, KeyRound, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown } from 'lucide-react';
+import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, KeyRound, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle } from 'lucide-react';
 import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows } from 'streamkit/ui/Settings.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, saveUserPreferences, getWatchHistory, getEpisodeLogCount, exportBackup, importBackup, subscribeLibraryChanges } from '../services/historyService.ts';
@@ -18,6 +18,9 @@ import { testJellyfinConnection, streamStoreSize, clearTimings, formatTimingRepo
 import { getReduceMotion, setReduceMotion } from 'streamkit/core/motion.ts';
 import { clearDismissed, getDismissed } from 'streamkit/core/dismissed.ts';
 import { NOT_INTERESTED_KEY } from '../services/suggestionPrefs.ts';
+import { SourceStatusList } from 'streamkit/ui/SourceStatusList.tsx';
+import { stateFromCounts, type SourceStatusRow } from 'streamkit/core/sourceStatus.ts';
+import { clearRecentProblems, recentProblems } from '../services/errorReporter.ts';
 
 const THEMES: { id: Theme; label: string }[] = [
   { id: 'dark', label: 'Dark' },
@@ -65,6 +68,17 @@ const LangRow: React.FC<{ icon: React.ReactNode; title: string; hint: string; of
     </>
   );
 };
+
+// Source status from the stream timings the resolver already keeps: a source that gave a stream
+// (direct or embed) counts as answering, one that gave nothing or timed out as not.
+function sourceRows(t: ReturnType<typeof summarize>): SourceStatusRow[] {
+  const rank = { failing: 0, slow: 1, working: 2, unknown: 3 } as const;
+  return t.servers.map(srv => {
+    const ok = (srv.outcomes.direct ?? 0) + (srv.outcomes.embed ?? 0);
+    const failed = (srv.outcomes.none ?? 0) + (srv.outcomes.timeout ?? 0);
+    return { source: srv.serverId, state: stateFromCounts(ok, failed, srv.extract.median), ok, failed, medianMs: srv.extract.median, lastAt: 0 };
+  }).filter(r => r.ok + r.failed > 0).sort((a, b) => rank[a.state] - rank[b.state] || a.source.localeCompare(b.source));
+}
 
 export const SettingsScreen: React.FC = () => {
   const [prefs, setPrefs] = useState(getUserPreferences());
@@ -189,6 +203,9 @@ export const SettingsScreen: React.FC = () => {
   const toggle = (on: boolean, change: () => void) => () => { hapticToggle(!on); change(); };
   const [reduceMotion, setReduceMotionState] = useState(getReduceMotion);
   const [notInterested, setNotInterested] = useState(() => getDismissed(NOT_INTERESTED_KEY).size);
+  const [showSources, setShowSources] = useState(false);
+  const [showProblems, setShowProblems] = useState(false);
+  const [problems, setProblems] = useState(recentProblems);
   const inputStyle: React.CSSProperties = { width: '100%', padding: '10px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', background: 'var(--bg-elevated, rgba(255,255,255,0.06))', color: 'var(--text-primary)', fontSize: '14px' };
 
   return (
@@ -257,6 +274,40 @@ export const SettingsScreen: React.FC = () => {
         <SettingsSection title="Sources">
           <SettingsRow
             first
+            icon={<Activity size={18} />}
+            title="Source Status"
+            hint="Which sources gave streams lately, and how fast"
+            onClick={() => { hapticLight(); setTimings(summarize()); setShowSources(v => !v); }}
+            trailing={showSources ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
+          />
+          {showSources && <SourceStatusList rows={sourceRows(timings)} />}
+          <SettingsRow
+            icon={<AlertTriangle size={18} />}
+            title="Recent Problems"
+            hint="What failed lately, kept on this device"
+            onClick={() => { hapticLight(); setProblems(recentProblems()); setShowProblems(v => !v); }}
+            trailing={<RowValue>{problems.length === 0 ? 'None' : problems.length}</RowValue>}
+          />
+          {showProblems && (
+            <div style={{ padding: '0 16px 14px' }}>
+              {problems.length === 0 ? (
+                <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Nothing has gone wrong lately.</p>
+              ) : (
+                <>
+                  {problems.slice(0, 10).map(p => (
+                    <div key={`${p.kind}-${p.at}`} style={{ padding: '6px 0', borderBottom: '1px solid var(--border-subtle)' }}>
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{new Date(p.at).toLocaleString()} · {p.kind}{p.count > 1 ? ` · ${p.count}×` : ''}</div>
+                      <div style={{ fontSize: '13px', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{p.message}</div>
+                    </div>
+                  ))}
+                  <button onClick={() => { hapticLight(); clearRecentProblems(); setProblems([]); }} className="interactive glass-pill" style={{ marginTop: '10px', padding: '7px 14px', borderRadius: 'var(--radius-full)', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    Clear
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          <SettingsRow
             icon={<KeyRound size={18} />}
             title="FlixHQ Decrypt Service"
             hint="Faster FlixHQ streams through a third-party service, which sees the links you play"

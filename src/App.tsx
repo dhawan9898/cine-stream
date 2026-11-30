@@ -23,6 +23,7 @@ import { GenreOnboarding } from 'streamkit/ui/GenreOnboarding.tsx';
 import { markOnboardingDone, onboardingDone, setPickedGenres } from 'streamkit/core/onboarding.ts';
 import { PICKED_GENRES_KEY } from './services/suggestionPrefs.ts';
 import { GENRES } from './services/categories.ts';
+import { OfflineBanner } from 'streamkit/ui/OfflineBanner.tsx';
 
 // Everything except Home is loaded on demand so the first paint ships less JS;
 // the player chunk also carries hls.js.
@@ -281,6 +282,9 @@ export const App: React.FC = () => {
   return (
     <ErrorBoundary appName="CineStream">
       <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-main)', overflow: 'hidden', position: 'relative' }}>
+        {/* No connection: say so, and point at what still works. */}
+        {!playerOpen && <OfflineBanner onOpenDownloads={() => switchTab('library')} />}
+
         <GenreOnboarding
           open={askGenres}
           appName="CineStream"
