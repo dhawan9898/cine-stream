@@ -2,6 +2,7 @@
 // and how much of each title they actually watched. Everything is local.
 import { getMediaDetails, type MediaItem } from '../providers/cineHypeCore.ts';
 import { getBookmarks, getWatchHistory, type WatchHistoryItem } from './historyService.ts';
+import { seedWeight } from 'streamkit/core/recommend.ts';
 import { genreCategoryForId, getCategory, LANGUAGES, type Category } from './categories.ts';
 
 export interface Taste {
@@ -14,7 +15,6 @@ export interface Taste {
 export const EMPTY_TASTE: Taste = { genres: [], languages: [], prefersTV: false, hasSignal: false };
 
 const MAX_HISTORY = 12;
-const DAY = 24 * 60 * 60 * 1000;
 
 interface Signal { type: 'movie' | 'tv'; genreIds: number[]; language?: string; weight: number }
 
@@ -32,10 +32,8 @@ async function signalFor(h: WatchHistoryItem): Promise<Signal | null> {
       return null;
     }
   }
-  const ageDays = Math.max(0, (Date.now() - h.lastWatchedAt) / DAY);
-  const recency = Math.pow(0.5, ageDays / 30);
-  const engagement = h.progressPercent < 5 ? 0.3 : 0.6 + Math.min(100, h.progressPercent) / 100;
-  return { type: h.type, genreIds: genreIds ?? [], language, weight: recency * engagement };
+  // The same weighting as Top Picks (streamkit/core/recommend.ts).
+  return { type: h.type, genreIds: genreIds ?? [], language, weight: seedWeight(h.progressPercent, h.lastWatchedAt) };
 }
 
 const fromBookmark = (m: MediaItem): Signal => ({

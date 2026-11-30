@@ -23,6 +23,7 @@ import {
   type TypeFilter
 } from '../services/categories.ts';
 import { computeTaste, EMPTY_TASTE, type Taste } from '../services/tasteService.ts';
+import { blendRecommendations, seedWeight, trustedRating } from 'streamkit/core/recommend.ts';
 import { HeroCarousel } from '../components/HeroCarousel.tsx';
 import { PosterCard } from '../components/PosterCard.tsx';
 import { QuickPreview } from '../components/QuickPreview.tsx';
@@ -179,7 +180,7 @@ const ItemRail: React.FC<{
 );
 
 // "Because you watched X": TMDB recommendations for the latest title in history.
-const BecauseYouWatched: React.FC<{ seed: WatchHistoryItem; filter: TypeFilter; onSelectMedia: (m: MediaItem) => void; onPreview: (m: MediaItem) => void }> = ({ seed, filter, onSelectMedia, onPreview }) => {
+const BecauseYouWatched: React.FC<{ seed: WatchHistoryItem; watched: Set<string>; filter: TypeFilter; onSelectMedia: (m: MediaItem) => void; onPreview: (m: MediaItem) => void }> = ({ seed, watched, filter, onSelectMedia, onPreview }) => {
   const [items, setItems] = useState<MediaItem[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -189,33 +190,30 @@ const BecauseYouWatched: React.FC<{ seed: WatchHistoryItem; filter: TypeFilter; 
       .catch(() => {});
     return () => { cancelled = true; };
   }, [seed.id, seed.type]);
-  const shown = filter === 'all' ? items : items.filter(m => m.mediaType === filter);
+  // Titles already watched are not suggestions.
+  const shown = items.filter(m => !watched.has(`${m.mediaType}-${m.id}`) && (filter === 'all' || m.mediaType === filter));
   if (shown.length < 4) return null;
   return <ItemRail title={`Because You Watched ${seed.title}`} items={shown} onSelectMedia={onSelectMedia} onPreview={onPreview} />;
 };
 
-// "Top picks for you": recommendations blended from the last few titles
-// watched, minus anything already in history, best-rated first.
-const PicksForYou: React.FC<{ seeds: WatchHistoryItem[]; watched: Set<string>; filter: TypeFilter; onSelectMedia: (m: MediaItem) => void; onPreview: (m: MediaItem) => void }> = ({ seeds, watched, filter, onSelectMedia, onPreview }) => {
+// "Top picks for you": suggestions blended from the titles the viewer cared most about (finished,
+// recent) and their My List, ranked by how many of those agree (streamkit/core/recommend.ts), never
+// anything already watched or saved.
+interface PickSeed { id: number; type: 'movie' | 'tv'; weight: number }
+const PicksForYou: React.FC<{ seeds: PickSeed[]; exclude: Set<string>; filter: TypeFilter; onSelectMedia: (m: MediaItem) => void; onPreview: (m: MediaItem) => void }> = ({ seeds, exclude, filter, onSelectMedia, onPreview }) => {
   const [items, setItems] = useState<MediaItem[]>([]);
   const seedKey = seeds.map(h => `${h.type}-${h.id}`).join(',');
   useEffect(() => {
     let cancelled = false;
     Promise.allSettled(seeds.map(h => getRecommendations(h.id, h.type))).then(results => {
       if (cancelled) return;
-      const seen = new Set<string>();
-      const merged: MediaItem[] = [];
-      for (const r of results) {
-        if (r.status !== 'fulfilled') continue;
-        for (const m of r.value) {
-          const k = `${m.mediaType}-${m.id}`;
-          if (seen.has(k) || watched.has(k)) continue;
-          seen.add(k);
-          merged.push(m);
-        }
-      }
-      merged.sort((a, b) => b.voteAverage - a.voteAverage);
-      setItems(merged.slice(0, 20));
+      const lists = results.flatMap((r, i) => (r.status === 'fulfilled' ? [{ weight: seeds[i].weight, items: r.value }] : []));
+      setItems(blendRecommendations(lists, {
+        keyOf: m => `${m.mediaType}-${m.id}`,
+        exclude,
+        quality: m => trustedRating(m.voteAverage, m.voteCount),
+        limit: 20
+      }));
     });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -322,6 +320,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
   const rails = useMemo(() => buildRails(mode, taste), [mode, taste]);
   const watched = useMemo(() => new Set(history.map(h => `${h.type}-${h.id}`)), [history]);
   const seed = history.find(h => h.progressPercent > 5);
+  // Seeds for Top Picks: the history titles that say most about taste (not the one Because You
+  // Watched already covers), then My List. Saved titles are not suggested back.
+  const pickSeeds = useMemo<PickSeed[]>(() => {
+    const now = Date.now();
+    const fromHistory = history
+      .filter(h => !seed || h.id !== seed.id || h.type !== seed.type)
+      .slice(0, 12)
+      .map(h => ({ id: h.id, type: h.type, weight: seedWeight(h.progressPercent, h.lastWatchedAt, now) }))
+      .sort((a, b) => b.weight - a.weight)
+      .slice(0, 4);
+    const fromList = myList.slice(0, 2).map(m => ({ id: m.id, type: m.mediaType, weight: 0.8 }));
+    return [...fromHistory, ...fromList];
+  }, [history, myList, seed]);
+  const notSuggested = useMemo(() => new Set([...watched, ...myList.map(m => `${m.mediaType}-${m.id}`)]), [watched, myList]);
   const top10Source = TRENDING_ALL;
   const suggested = useMemo(() => taste.genres, [taste]);
 
@@ -496,9 +508,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
         />
       )}
 
-      {seed && <BecauseYouWatched key={`byw-${refreshKey}`} seed={seed} filter={mode} onSelectMedia={onSelectMedia} onPreview={setPreview} />}
+      {seed && <BecauseYouWatched key={`byw-${refreshKey}`} seed={seed} watched={watched} filter={mode} onSelectMedia={onSelectMedia} onPreview={setPreview} />}
       {history.length > 1 && (
-        <PicksForYou seeds={history.slice(1, 4)} watched={watched} filter={mode} onSelectMedia={onSelectMedia} onPreview={setPreview} />
+        <PicksForYou seeds={pickSeeds} exclude={notSuggested} filter={mode} onSelectMedia={onSelectMedia} onPreview={setPreview} />
       )}
 
       {rails.map(source => (
