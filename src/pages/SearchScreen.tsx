@@ -74,27 +74,16 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
   const typing = query.trim() !== debounced;
 
   return (
-    <div className="screen-scroll" style={{ paddingBottom: '110px' }}>
-      <div style={{
-        position: 'sticky',
-        top: 0,
-        zIndex: 30,
-        backgroundColor: 'var(--bg-main)',
-        padding: 'calc(var(--safe-top) + 12px) 16px 12px 16px',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '12px',
-        borderBottom: '1px solid var(--border-subtle)'
-      }}>
+    <div className="screen-scroll search-screen">
+      <div className="search-bar">
         <button
           onClick={() => { hapticLight(); onBack(); }}
-          className="interactive glass-pill"
+          className="interactive glass-pill search-back"
           aria-label="Back"
-          style={{ width: '40px', height: '40px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', flexShrink: 0 }}
         >
           <ArrowLeft size={20} />
         </button>
-        <div className="glass-panel" style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px', borderRadius: 'var(--radius-full)' }}>
+        <div className="glass-panel search-field">
           <SearchIcon size={18} color="var(--text-muted)" />
           <input
             ref={inputRef}
@@ -105,10 +94,10 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
             enterKeyHint="search"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') remember(query); }}
-            style={{ flex: 1, minWidth: 0, backgroundColor: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '14px', fontWeight: 500 }}
+            className="search-input"
           />
           {query && (
-            <button onClick={() => setQuery('')} className="interactive" aria-label="Clear search" style={{ background: 'none', border: 'none', color: 'var(--text-muted)', display: 'flex' }}>
+            <button onClick={() => setQuery('')} className="interactive search-clear" aria-label="Clear search">
               <X size={18} />
             </button>
           )}
@@ -160,34 +149,31 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
               <button
                 key={`${media.mediaType}-${media.id}`}
                 onClick={() => { hapticMedium(); remember(query); onSelectMedia(media); }}
-                className="interactive"
-                style={{ display: 'flex', alignItems: 'center', gap: '14px', background: 'var(--bg-surface)', border: 'none', borderRadius: 'var(--radius-md)', padding: 0, overflow: 'hidden', textAlign: 'left', color: 'var(--text-primary)' }}
+                className="interactive top-search-row"
               >
-                <div style={{ position: 'relative', width: '120px', height: '68px', flexShrink: 0, backgroundColor: 'rgba(127,127,127,0.15)' }}>
-                  <FadeImage {...imageSrcSet(media.backdrop || media.poster, '120px')} alt="" loading="lazy" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                <div className="top-search-thumb">
+                  <FadeImage {...imageSrcSet(media.backdrop || media.poster, '120px')} alt="" loading="lazy" />
                 </div>
-                <span style={{ flex: 1, minWidth: 0, fontSize: '14px', fontWeight: 700, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                  {media.title}
-                </span>
-                <span style={{ width: '34px', height: '34px', margin: '0 14px 0 4px', borderRadius: '50%', border: '2px solid rgba(255,255,255,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <Play size={14} fill="#fff" color="#fff" style={{ marginLeft: '2px' }} />
+                <span className="top-search-title">{media.title}</span>
+                <span className="top-search-play">
+                  <Play size={14} fill="#fff" color="#fff" />
                 </span>
               </button>
             ))}
           </div>
         </div>
       ) : error ? (
-        <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-secondary)' }}>
-          <p style={{ fontSize: '16px', fontWeight: 600, marginBottom: '6px', color: 'var(--text-primary)' }}>{hasTmdbKey() ? "Couldn't reach the server" : 'Search is unavailable'}</p>
-          <p style={{ fontSize: '13px', marginBottom: '16px' }}>{catalogErrorText('Check your connection and try again.')}</p>
+        <div className="search-empty">
+          <p className="search-empty-title">{hasTmdbKey() ? "Couldn't reach the server" : 'Search is unavailable'}</p>
+          <p className="search-empty-text search-empty-text-gap">{catalogErrorText('Check your connection and try again.')}</p>
           {hasTmdbKey() && <button onClick={() => setAttempt(n => n + 1)} className="interactive glass-pill chip active" style={{ padding: '10px 22px', borderRadius: 'var(--radius-full)', fontSize: '13px', fontWeight: 700 }}>
             Retry
           </button>}
         </div>
       ) : shown.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '60px 28px', color: 'var(--text-secondary)' }}>
-          <p style={{ fontSize: '16px', fontWeight: 600, marginBottom: '6px', color: 'var(--text-primary)' }}>No results for "{query}"</p>
-          <p style={{ fontSize: '13px' }}>Try searching for another title, actor or genre.</p>
+        <div className="search-empty search-empty-wide">
+          <p className="search-empty-title">No results for "{query}"</p>
+          <p className="search-empty-text">Try searching for another title, actor or genre.</p>
         </div>
       ) : (
         <div style={{ padding: '0 16px' }}>
