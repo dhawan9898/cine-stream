@@ -330,7 +330,7 @@ export const App: React.FC = () => {
             <DownloadCloud size={20} color="var(--accent-primary)" style={{ flexShrink: 0 }} aria-hidden="true" />
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Update available: v{availableUpdate.version}
+                Update available: v{availableUpdate.version}{availableUpdate.prerelease ? ' (beta)' : ''}
               </div>
               <div style={{ fontSize: '11px', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 See what's new and install it from Settings

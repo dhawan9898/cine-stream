@@ -1,8 +1,10 @@
 name: Build CineStream APK
 
-# Every push to main builds, signs and publishes a new versioned release
-# (v<major>.<minor>.<run number>), so each push can be installed on its own
-# and installs over the previous one in place. Edit `version` in package.json
+# Every push to main builds, signs and publishes a new versioned BETA release
+# (a GitHub pre-release, v<major>.<minor>.<run number>), so each push can be
+# installed on its own and installs over the previous one in place. Only
+# devices with "Get Beta Updates" on are offered it. Promote a beta to stable
+# with the "Promote release to stable" workflow (promote-release.yml). Edit `version` in package.json
 # (e.g. 1.0.0 -> 1.1.0) to bump the major/minor part.
 on:
   push:
@@ -155,16 +157,16 @@ jobs:
           path: build-output/CineStream-v${{ env.VERSION }}.apk
           retention-days: 30
 
-      # One release per push, tagged on the exact commit that was built.
+      # One beta (pre-release) per push, tagged on the exact commit that was built.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Every commit since the previous release (a push can carry several).
           PREV=$(git tag --sort=-v:refname | grep -E '^v[0-9]+(\.[0-9]+)+$' | grep -vx "v${VERSION}" | head -1 || true)
-          CHANGES=$(git log --no-merges --format='#### %s%n%n%b' "${PREV:+$PREV..}HEAD" | grep -v '^Co-Authored-By' | cat -s)
+          CHANGES=$(git log --no-merges --format='#### %s%n%n%b' "${PREV:+$PREV..}HEAD" | grep -vE '^(Co-Authored-By|Claude-Session):' | cat -s)
           {
-            echo "## CineStream v${VERSION}"
+            echo "## CineStream v${VERSION} (beta)"
             echo
             echo "Built from commit \`${GITHUB_SHA::7}\` on $(date -u +'%Y-%m-%d %H:%M UTC')."
             echo
@@ -173,9 +175,11 @@ jobs:
             echo
             echo "### Install"
             echo "Download **CineStream-v${VERSION}.apk** below. It updates the previous version in place and keeps your library and history. Requires Android 8.0 or later."
+            echo
+            echo "This is a beta. Phones with **Settings > Get Beta Updates** on are offered it; everyone else gets it once it is promoted to stable."
           } > release-notes.md
           gh release create "v${VERSION}" "build-output/CineStream-v${VERSION}.apk" \
             --target "$GITHUB_SHA" \
             --title "CineStream v${VERSION}" \
             --notes-file release-notes.md \
-            --latest
+            --prerelease

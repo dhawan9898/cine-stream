@@ -11,6 +11,8 @@ export interface UpdateInfo {
   size?: number;
   publishedAt: string;
   htmlUrl: string;
+  /** A beta build (GitHub pre-release). */
+  prerelease?: boolean;
 }
 
 /**
@@ -44,16 +46,79 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const timeoutSignal = (): AbortSignal | undefined =>
   typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined;
 
+// ---- update channel ------------------------------------------------------------------------
+//
+// Every push to main is published as a pre-release (beta). A stable release is a beta that was promoted
+// by hand (.github/workflows/promote-release.yml). Stable is the default: GitHub's "latest release"
+// never points at a pre-release, so stable devices only ever see promoted builds.
+
+export type UpdateChannel = 'stable' | 'beta';
+const CHANNEL_KEY = 'cinestream_update_channel';
+
+export function getUpdateChannel(): UpdateChannel {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(CHANNEL_KEY) === 'beta' ? 'beta' : 'stable';
+  } catch {
+    return 'stable';
+  }
+}
+
+export function setUpdateChannel(channel: UpdateChannel): void {
+  try {
+    if (channel === 'beta') localStorage.setItem(CHANNEL_KEY, 'beta');
+    else localStorage.removeItem(CHANNEL_KEY);
+  } catch { /* storage unavailable: stays on stable */ }
+}
+
+type GitHubAsset = { name?: string; browser_download_url?: string; size?: number };
+type GitHubRelease = {
+  tag_name?: unknown; name?: string; body?: string; draft?: boolean; prerelease?: boolean;
+  assets?: unknown; published_at?: string; html_url?: string;
+};
+
+const apkOf = (release: GitHubRelease): GitHubAsset | undefined => {
+  const assets: GitHubAsset[] = Array.isArray(release.assets) ? release.assets : [];
+  return assets.find(a => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk') && typeof a.browser_download_url === 'string');
+};
+const versionOf = (release: GitHubRelease) => (typeof release.tag_name === 'string' ? release.tag_name : '').replace(/^v/i, '');
+
+/** The release to offer, or null when none is newer than `currentVersion` or it carries no APK. */
+export function pickUpdate(releases: GitHubRelease[], currentVersion: string, repo: string): UpdateInfo | null {
+  let best: GitHubRelease | null = null;
+  for (const r of releases) {
+    if (!r || r.draft || !versionOf(r) || !apkOf(r)) continue;
+    if (!best || compareSemver(versionOf(r), versionOf(best)) > 0) best = r;
+  }
+  if (!best || compareSemver(versionOf(best), currentVersion) <= 0) return null;
+  const apk = apkOf(best)!;
+  const tagName = best.tag_name as string;
+  return {
+    version: versionOf(best),
+    tagName,
+    releaseName: best.name || tagName,
+    releaseNotes: best.body || '',
+    apkUrl: apk.browser_download_url!,
+    size: apk.size,
+    publishedAt: best.published_at || '',
+    htmlUrl: best.html_url || `https://github.com/${repo}/releases`,
+    prerelease: !!best.prerelease
+  };
+}
+
 /**
- * Queries GitHub releases API for the latest release asset and returns UpdateInfo
- * if a newer release is published with an APK asset.
+ * Asks GitHub for a newer release with an APK. Stable: the latest release (never a pre-release). Beta:
+ * the newest of the recent releases, pre-releases included.
  */
 export async function checkForUpdate(
   repo = 'dhawan9898/cine-stream',
-  currentVersion = (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0')
+  currentVersion = (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0'),
+  channel: UpdateChannel = getUpdateChannel(),
+  fetchImpl: typeof fetch = (...args) => fetch(...args)
 ): Promise<UpdateInfo | null> {
-  const url = `https://api.github.com/repos/${repo}/releases/latest`;
-  const res = await fetch(url, {
+  const url = channel === 'beta'
+    ? `https://api.github.com/repos/${repo}/releases?per_page=10`
+    : `https://api.github.com/repos/${repo}/releases/latest`;
+  const res = await fetchImpl(url, {
     headers: {
       Accept: 'application/vnd.github.v3+json',
       'User-Agent': 'CineStream-App'
@@ -66,31 +131,8 @@ export async function checkForUpdate(
   }
 
   const data = await res.json();
-  const tagName = typeof data?.tag_name === 'string' ? data.tag_name : '';
-  const version = tagName.replace(/^v/i, '');
-
-  if (compareSemver(version, currentVersion) <= 0) {
-    return null; // Already up to date
-  }
-
-  // Find APK asset
-  const assets: Array<{ name?: string; browser_download_url?: string; size?: number }> = Array.isArray(data.assets) ? data.assets : [];
-  const apkAsset = assets.find(a => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk') && typeof a.browser_download_url === 'string');
-
-  if (!apkAsset) {
-    return null; // Release exists but no APK asset
-  }
-
-  return {
-    version,
-    tagName,
-    releaseName: data.name || tagName,
-    releaseNotes: data.body || '',
-    apkUrl: apkAsset.browser_download_url!,
-    size: apkAsset.size,
-    publishedAt: data.published_at || '',
-    htmlUrl: data.html_url || `https://github.com/${repo}/releases`
-  };
+  const releases: GitHubRelease[] = Array.isArray(data) ? data : data && typeof data === 'object' ? [data] : [];
+  return pickUpdate(releases, currentVersion, repo);
 }
 
 /**

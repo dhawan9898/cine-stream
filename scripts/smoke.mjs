@@ -134,6 +134,15 @@ await step('Settings scrolls to the About section', async () => {
   await page.getByText('Check for updates').waitFor();
 });
 
+await step('Settings: Get Beta Updates switches on and off', async () => {
+  const row = page.getByText('Get Beta Updates', { exact: true }).first();
+  await row.scrollIntoViewIfNeeded();
+  await row.click();
+  if (await page.evaluate(() => localStorage.getItem('cinestream_update_channel')) !== 'beta') throw new Error('beta not saved');
+  await row.click();
+  if (await page.evaluate(() => localStorage.getItem('cinestream_update_channel')) !== null) throw new Error('stable not saved');
+});
+
 await step('search finds titles', async () => {
   await goTab('Search');
   await activePane().locator('input').first().fill('movie');
