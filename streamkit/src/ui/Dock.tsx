@@ -67,7 +67,6 @@ export function Dock<T extends string>({ tabs: TABS, currentTab, hidden, hasOver
         ref={dockRef}
         className="glass-dock"
         aria-label="Main"
-        aria-orientation={rail ? 'vertical' : 'horizontal'}
         data-pressed={pressIdx !== null}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);

@@ -57,7 +57,7 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({ icon, title, hint, tra
     >
       <SettingsIcon danger={danger}>{icon}</SettingsIcon>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <h4 style={{ fontSize: '15px', fontWeight: 700, color: danger ? 'var(--accent-danger)' : 'var(--text-primary)', letterSpacing: '-0.2px' }}>{title}</h4>
+        <h3 style={{ fontSize: '15px', fontWeight: 700, color: danger ? 'var(--accent-danger)' : 'var(--text-primary)', letterSpacing: '-0.2px' }}>{title}</h3>
         {hint != null && hint !== '' && (
           <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: 1.35 }}>{hint}</p>
         )}
@@ -95,7 +95,7 @@ export interface ChoiceRowProps<T extends string> {
 export function ChoiceRow<T extends string>({ title, hint, options, value, onSelect, disabled, first }: ChoiceRowProps<T>) {
   return (
     <div style={{ ...(first ? {} : divider), padding: '14px 16px 16px', opacity: disabled ? 0.45 : 1 }}>
-      <h4 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.2px' }}>{title}</h4>
+      <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.2px' }}>{title}</h3>
       {hint && <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: 1.35 }}>{hint}</p>}
       <div className="seg-track" style={{ marginTop: '12px' }}>
         {options.map(o => (

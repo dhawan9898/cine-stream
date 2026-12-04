@@ -353,7 +353,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <div style={{ flex: 1, position: 'relative', minHeight: 0 }}>
+        <main style={{ flex: 1, position: 'relative', minHeight: 0 }}>
           {pane('home', (
             <HomeScreen
               onSelectMedia={openDetails}
@@ -378,7 +378,7 @@ export const App: React.FC = () => {
           </Suspense>
           <SharedElementTransitionOverlay />
           <QuickPreview media={preview} onClose={closePreview} onPlay={m => handlePlayMedia(m)} onOpenDetails={m => openDetails(m)} />
-        </div>
+        </main>
 
         {/* Floating glass dock: slides away over a title page or the player. */}
         <Dock
