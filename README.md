@@ -64,7 +64,7 @@ CineStream/
     │   ├── cineHypeCore.ts       # TMDB catalog client & data models
     │   ├── service/              # resolveStream / prefetch, saved links, scheduler, revalidation, subtitles
     │   ├── engine/               # registry, lookup planner + race, sniff queue, stream election
-    │   ├── sources/              # one file per site (Kunai-style JSON APIs, Indian catalogs, FlixHQ, Jellyfin)
+    │   ├── sources/              # one file per site (Kunai-style JSON APIs, Indian catalogs, Jellyfin)
     │   └── core/                 # types, HTTP client + per-host limits, stream facts, language/print rules
     ├── services/                 # historyService, themeService, persistentCache config, nativePlayer, ...
     ├── components/               # Adapters over streamkit (HeroCarousel, GenrePicker) + app widgets

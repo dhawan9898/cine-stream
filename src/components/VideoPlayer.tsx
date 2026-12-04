@@ -5,7 +5,7 @@ import { ArrowLeft, WifiOff, PlayCircle } from 'lucide-react';
 import { StreamLoading } from './StreamLoading.tsx';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { getTVSeasonEpisodes, type MediaItem, type EpisodeItem } from '../providers/cineHypeCore.ts';
-import { subtitlesForPlayer, pickAudio, applyPreferredQuality } from '../services/playbackPrefs.ts';
+import { subtitlesForPlayer, pickAudio, applyPreferredQuality, audioLanguageFor, mayUseOtherSourceAudio } from '../services/playbackPrefs.ts';
 import { getResumePositionMs, getUserPreferences, saveWatchProgress } from '../services/historyService.ts';
 import { openNativeExoPlayer } from '../services/nativePlayer.ts';
 import { ExoPlayerPlugin } from '../plugins/exoPlayerPlugin.ts';
@@ -437,9 +437,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         // On native Android, launch native Media3 Netflix ExoPlayer
         if (isNative) {
           const prefs = getUserPreferences();
-          const targetAudioLang = prefs.audioLanguage || media.language || undefined;
-          // Another provider's copy only for a language the viewer chose, not just the title's own.
-          const audio = applyPreferredQuality(pickAudio(res, targetAudioLang || '', { allowOtherSource: Boolean(prefs.audioLanguage) }), prefs.defaultQuality);
+          const targetAudioLang = audioLanguageFor(prefs.audioLanguage, media.language);
+          // Another provider's copy only for a language the viewer chose, or Telugu on a regional title.
+          const audio = applyPreferredQuality(pickAudio(res, targetAudioLang, { allowOtherSource: mayUseOtherSourceAudio(prefs.audioLanguage, media.language) }), prefs.defaultQuality);
           openNativeExoPlayer({
             url: audio.url,
             title: media.title,
@@ -523,8 +523,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const webSource = useMemo<StreamSource | null>(() => {
     if (!source || !isDirectVideoUrl(source.url)) return null;
     const prefs = getUserPreferences();
-    const targetAudioLang = prefs.audioLanguage || media.language || undefined;
-    const audio = applyPreferredQuality(pickAudio(source, targetAudioLang || '', { allowOtherSource: Boolean(prefs.audioLanguage) }), prefs.defaultQuality);
+    const targetAudioLang = audioLanguageFor(prefs.audioLanguage, media.language);
+    const audio = applyPreferredQuality(pickAudio(source, targetAudioLang, { allowOtherSource: mayUseOtherSourceAudio(prefs.audioLanguage, media.language) }), prefs.defaultQuality);
     return {
       streamUrl: audio.url,
       quality: source.quality ?? '1080p',

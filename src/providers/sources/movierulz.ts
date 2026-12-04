@@ -6,6 +6,7 @@
 import { BaseExtractor } from './base.ts';
 import type { AudioVariant, ExtractedStream, SourceManifest } from '../core/types.ts';
 import { LANGUAGE_NAMES } from '../core/language.ts';
+import { isTheaterPrint } from '../core/printClassifier.ts';
 import { parseReleases, releasesOf, streamLinks, type Release } from './movierulzSite.ts';
 import { TtlStore } from '../core/ttlStore.ts';
 
@@ -222,7 +223,10 @@ export class MovierulzExtractor extends BaseExtractor {
   }
 
   /** The stream of the wanted language, with the other languages of the title as audio choices. */
-  private async streamOf(releases: Release[], languageCode: string | undefined, signal?: AbortSignal): Promise<ExtractedStream | null> {
+  private async streamOf(all: Release[], languageCode: string | undefined, signal?: AbortSignal): Promise<ExtractedStream | null> {
+    // Theatre prints (CAM, TS, PreDVD...) are never played or offered as another language.
+    const releases = all.filter(r => !isTheaterPrint(releaseTail(r)));
+    if (releases.length === 0) return null;
     const wanted = languageCode ? LANGUAGE_NAMES[languageCode.toLowerCase()] : undefined;
     const primary = releases.find(r => r.language === wanted) ?? releases[0];
     for (const hoster of HOSTERS) {

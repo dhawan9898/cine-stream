@@ -1,8 +1,8 @@
 // printClassifier.ts - Tells a theatrical print (CAM, TS, TC, PreDVD, S-Print...) from an original one
 // (WEB-DL, WEBRip, HDRip, BluRay, OTT/TMDB API sources).
 //
-// The print is the first thing the stream election ranks by (see extractorRegistry.ts#compareStreams):
-// an original print always beats a theatrical one, whatever its resolution or language. A stream is an
+// Theatrical prints are dropped before the stream election (filterBestPrintStreams), even when nothing
+// else is found: the app plays original prints only. A stream is an
 // original print unless something about it says theatrical - the API providers name no print at all and
 // carry retail releases.
 import type { ExtractedStream } from './types.ts';
@@ -32,11 +32,7 @@ export function printOf(s: Pick<ExtractedStream, 'url' | 'quality' | 'serverName
   return THEATER_IN_URL_RE.test(path) ? 'theater' : 'original';
 }
 
-/**
- * Theatrical prints are dropped when an original print is there: they are neither played nor offered
- * as another language of it.
- */
+/** Theatrical prints are dropped: they are never played nor offered as another language. */
 export function filterBestPrintStreams<T extends Pick<ExtractedStream, 'url' | 'quality' | 'serverName' | 'releaseName'>>(streams: T[]): T[] {
-  const originals = streams.filter(s => printOf(s) === 'original');
-  return originals.length > 0 ? originals : streams;
+  return streams.filter(s => printOf(s) === 'original');
 }

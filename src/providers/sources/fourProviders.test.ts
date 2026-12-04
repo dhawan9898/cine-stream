@@ -8,10 +8,7 @@ import { VidLinkExtractor } from './vidlink.ts';
 import { VidRockExtractor } from './vidrock.ts';
 import { RivestreamExtractor } from './rivestream.ts';
 import { MovyExtractor } from './movy.ts';
-import { HDHub4UExtractor } from './hdhub4u.ts';
-import { DesiCinemasExtractor } from './desicinemas.ts';
 import { EinthusanExtractor } from './einthusan.ts';
-import { IsaiminiExtractor } from './isaimini.ts';
 import { filterBestPrintStreams, isTheaterPrint, isHdPrint } from '../core/printClassifier.ts';
 import { resolveStream, forgetStream } from '../service/resolver.ts';
 
@@ -26,24 +23,24 @@ beforeEach(() => {
   mem.clear();
 });
 
-test('all 11 direct-stream providers are registered in the default extractor registry', () => {
+test('all 7 direct-stream providers are registered in the default extractor registry', () => {
   const all = extractorRegistry.getAllExtractors();
   const ids = all.map(e => e.id);
   assert.ok(ids.includes('movierulz'), 'movierulz is registered');
-  assert.ok(ids.includes('hdhub4u'), 'hdhub4u is registered');
-  assert.ok(ids.includes('desicinemas'), 'desicinemas is registered');
+  assert.ok(!ids.includes('hdhub4u'), 'hdhub4u is removed (theatre prints)');
+  assert.ok(!ids.includes('desicinemas'), 'desicinemas is removed (theatre prints)');
   assert.ok(ids.includes('einthusan'), 'einthusan is registered');
-  assert.ok(ids.includes('isaimini'), 'isaimini is registered');
+  assert.ok(!ids.includes('isaimini'), 'isaimini is removed (theatre prints)');
   assert.ok(ids.includes('flixeo'), 'flixeo is registered');
   assert.ok(!ids.includes('vega'), 'vega is removed');
   assert.ok(!ids.includes('cinehype'), 'cinehype is removed');
   assert.ok(ids.includes('vidlink'), 'vidlink is registered');
-  assert.ok(ids.includes('flixhq'), 'flixhq is registered');
+  assert.ok(!ids.includes('flixhq'), 'flixhq is removed');
   assert.ok(!ids.includes('jellyfin'), 'jellyfin is not offered until a server is set up');
-  assert.equal(all.length, 11, 'exactly 11 direct providers registered');
+  assert.equal(all.length, 7, 'exactly 7 direct providers registered');
 });
 
-test('printClassifier drops CAM/DVDScr theater prints when HD/Retail print is available', () => {
+test('printClassifier drops CAM/DVDScr theater prints, even when nothing else is found', () => {
   assert.equal(isTheaterPrint('Kalki 2024 CAMRip'), true);
   assert.equal(isTheaterPrint('Pushpa 2 DVDScr'), true);
   assert.equal(isTheaterPrint('Amaran 2024 1080p HDRip'), false);
@@ -55,6 +52,7 @@ test('printClassifier drops CAM/DVDScr theater prints when HD/Retail print is av
   const filtered = filterBestPrintStreams([camStream, hdStream]);
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].url, 'https://cdn.test/hd.m3u8');
+  assert.deepEqual(filterBestPrintStreams([camStream]), []);
 });
 
 test('each extractor returns valid stream metadata for movies and TV', async () => {
@@ -77,7 +75,7 @@ test('each extractor returns valid stream metadata for movies and TV', async () 
 
 // Stub every extractor: `direct` ids return a playable m3u8, the rest return null.
 function stubExtractors(direct: string[]) {
-  const proto = [MovierulzExtractor, FlixeoExtractor, VidLinkExtractor, VidRockExtractor, RivestreamExtractor, MovyExtractor, HDHub4UExtractor, DesiCinemasExtractor, EinthusanExtractor, IsaiminiExtractor];
+  const proto = [MovierulzExtractor, FlixeoExtractor, VidLinkExtractor, VidRockExtractor, RivestreamExtractor, MovyExtractor, EinthusanExtractor];
   const originals = proto.map(C => C.prototype.extract);
   proto.forEach(C => {
     C.prototype.extract = async function (this: { id: string; name: string }, p: { id: number }) {

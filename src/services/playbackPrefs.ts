@@ -18,6 +18,32 @@ export function subtitlesForPlayer(subs: ExtractorSubtitle[] | undefined, prefer
   }));
 }
 
+// Original languages of Indian titles: these start in Telugu when the stream has a Telugu track.
+const INDIAN_LANGUAGES = new Set(['te', 'hi', 'ta', 'ml', 'kn', 'bn', 'mr', 'pa', 'gu', 'or', 'as', 'ur']);
+
+/**
+ * The audio language a title starts in when the viewer left "Preferred Audio" on Auto: Telugu for
+ * Indian (regional) titles, English for everything else. When the stream has no such track it plays
+ * as resolved, usually in the title's original language.
+ */
+export function defaultAudioLanguage(titleLanguage: string | undefined): string {
+  return INDIAN_LANGUAGES.has((titleLanguage || '').toLowerCase().trim()) ? 'te' : 'en';
+}
+
+/** The viewer's "Preferred Audio" when set, else the default for the title (see defaultAudioLanguage). */
+export function audioLanguageFor(preferred: string | undefined, titleLanguage: string | undefined): string {
+  return preferred || defaultAudioLanguage(titleLanguage);
+}
+
+/**
+ * Whether the start language may come from another provider's release: when the viewer chose the
+ * language, or for the Telugu default of a regional title. The English default of other titles never
+ * swaps the elected (best quality) stream for another provider's copy.
+ */
+export function mayUseOtherSourceAudio(preferred: string | undefined, titleLanguage: string | undefined): boolean {
+  return Boolean(preferred) || defaultAudioLanguage(titleLanguage) === 'te';
+}
+
 /**
  * The language file matching the preferred audio, or the stream as resolved.
  *

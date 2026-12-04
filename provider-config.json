@@ -1,8 +1,12 @@
 {
-  "version": 1,
+  "version": 2,
   "providers": {
-    "flixhq": {
-      "enabled": false
-    }
+    "flixhq": { "enabled": false },
+    "isaimini": { "enabled": false },
+    "desicinemas": { "enabled": false },
+    "hdhub4u": { "enabled": false }
+  },
+  "resolvers": {
+    "decrypt-api": { "enabled": false }
   }
 }

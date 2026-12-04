@@ -44,7 +44,7 @@ test('the four Kunai providers are cheap (they lead the race), the scraper provi
   const reg = new ExtractorRegistry(true);
   const cheap = Object.fromEntries(reg.getAllExtractors().map(e => [e.id, isCheap(e)]));
   for (const id of ['vidlink', 'vidrock', 'rivestream', 'movy']) assert.equal(cheap[id], true, id);
-  for (const id of ['movierulz', 'flixhq']) assert.equal(cheap[id], false, id);
+  for (const id of ['movierulz']) assert.equal(cheap[id], false, id);
 });
 
 test('when Kunai answers, the scraper providers are never asked', async () => {

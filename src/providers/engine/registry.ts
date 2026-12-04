@@ -10,7 +10,6 @@ import { manifestOf, priorMs, strongFor, trustRank } from '../core/manifest.ts';
 import { compareStreams, electionContext, elect, normalizeLanguages, withExtraLanguages, type ElectionContext } from './election.ts';
 import { planRace } from './planner.ts';
 import { RACE_LIMITS, Race, type RaceParams } from './race.ts';
-import { FlixHQSource } from '../sources/flixhq.ts';
 import { JellyfinSource } from '../sources/jellyfin.ts';
 import { sniffDirectStream } from './webSniffer.ts';
 import { LastGoodStore } from 'streamkit/providers/health.ts';
@@ -23,10 +22,7 @@ import { VidLinkExtractor } from '../sources/vidlink.ts';
 import { VidRockExtractor } from '../sources/vidrock.ts';
 import { RivestreamExtractor } from '../sources/rivestream.ts';
 import { MovyExtractor } from '../sources/movy.ts';
-import { HDHub4UExtractor } from '../sources/hdhub4u.ts';
-import { DesiCinemasExtractor } from '../sources/desicinemas.ts';
 import { EinthusanExtractor } from '../sources/einthusan.ts';
-import { IsaiminiExtractor } from '../sources/isaimini.ts';
 import { filterBestPrintStreams } from '../core/printClassifier.ts';
 import { inspectStream, isWrongLength } from '../core/streamCheck.ts';
 
@@ -69,7 +65,7 @@ export class ExtractorRegistry {
     this.runtimeLookup = fn;
   }
 
-  /** Providers that only add languages (Movierulz, HDHub4U, etc.): their stream is the main one only when nothing else is found. */
+  /** Providers that only add languages (Movierulz): their stream is the main one only when nothing else is found. */
   private languagesOnly(s: ExtractedStream): boolean {
     const e = s.serverId ? this.extractors.find(x => x.id === s.serverId) : undefined;
     return Boolean(e && manifestOf(e).languagesOnly);
@@ -152,13 +148,8 @@ export class ExtractorRegistry {
     this.register(new RivestreamExtractor());
     this.register(new MovyExtractor());
     this.register(new MovierulzExtractor());
-    this.register(new HDHub4UExtractor());
-    this.register(new DesiCinemasExtractor());
     this.register(new EinthusanExtractor());
-    this.register(new IsaiminiExtractor());
     this.register(new FlixeoExtractor());
-    // Ported from lobster / flix-cli (both scrape FlixHQ): title search, cached id mapping, one embed per server.
-    this.register(new FlixHQSource());
     // mov-cli's jellyplex idea: the viewer's own Jellyfin server, when they set one up (Settings).
     this.register(new JellyfinSource());
     // Remote config: kill switch, new hosts, API providers (see providerConfig.ts).
@@ -242,9 +233,11 @@ export class ExtractorRegistry {
         || compareStreams(x, y, election);
     });
     // Remembered: the stream the election picks, not whichever arrived first.
-    const winner = this.electMain(filterBestPrintStreams(sorted), params);
+    // Theatre prints are dropped here, so they are not even kept as failover alternates.
+    const kept = filterBestPrintStreams(sorted);
+    const winner = this.electMain(kept, params);
     if (winner) this.rememberGood(params, winner.serverId);
-    return sorted;
+    return kept;
   }
 
   /** Turns a saved embed page into a direct stream with the native sniffer, or null. */
@@ -280,7 +273,7 @@ export class ExtractorRegistry {
     const directStreams = (precomputed ?? await this.resolveAllStreams(params))
       .filter(s => !s.isFallbackEmbed)
       .map(normalizeLanguages);
-    // An original print is there: theatrical ones are neither played nor offered as a language.
+    // Theatrical prints are neither played nor offered as a language.
     const all = filterBestPrintStreams(directStreams);
     if (all.length === 0) return null;
 

@@ -30,11 +30,11 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 | | `planner.ts` | **Pure.** Who starts at once, who after a head start, who is waited for, which pages are blocked |
 | | `race.ts` | Runs a plan; ends on a good-enough stream, on everyone done, or on the deadline; cancels the rest |
 | | `sniffQueue.ts` | Hedged WebView queue: favourite first, then expected time; 2 at once, a 3rd after the hedge delay |
-| | `election.ts` | **Pure.** Which stream plays: print > resolution > language (regional: print > language > resolution) > last good > fixed provider order |
+| | `election.ts` | **Pure.** Which stream plays (theatre prints are dropped before it, see printClassifier.ts): print > resolution > language (regional: print > language > resolution) > last good > fixed provider order |
 | | `webSniffer.ts` | Bridge to the native pooled WebView sniffer |
 | sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts` | Direct JSON APIs (TMDB id, ~1 s) |
-| | `movierulz.ts`, `hdhub4u.ts`, `desicinemas.ts`, `einthusan.ts`, `isaimini.ts` | Indian-language catalogs (title search; per-language releases) |
-| | `flixeo.ts`, `flixhq.ts` | Player-page scraping; FlixHQ via search + servers + decrypt API or sniffer |
+| | `movierulz.ts`, `einthusan.ts` | Indian-language catalogs (title search; per-language releases; Movierulz theatre-print releases skipped) |
+| | `flixeo.ts` | Player-page scraping |
 | | `jellyfin.ts`, `apiProvider.ts` | The viewer's own server; JSON APIs described by remote config |
 | | `base.ts`, `idMapper.ts`, `kunaiCommon.ts`, ... | Shared source helpers: HTTP helpers, probe, page walker, TMDB→site id mapping |
 | core | `http.ts` | The only network path: one transport per platform, per-host budget, timeouts, cancellation, short GET memo |
@@ -106,7 +106,11 @@ for the site's own release title (it is how a theatrical print is told).
 
 ## Open questions
 
-- **Decrypt APIs and privacy.** FlixHQ's decrypt services receive every embed URL and the requester's IP.
-  They are off by default, and the sniffer resolves the embeds instead.
 - **Device codec support** (HEVC/AV1) could feed the election; today a stream the device cannot decode
   fails over in the player.
+
+## Removed sources (December 2026)
+
+HDHub4U, Isaimini, DesiCinemas and FlixHQ (with its decrypt-API resolver) were removed: they served
+theatre prints (CAM/TS/PreDVD) too often. provider-config.json switches them off for installed older
+versions. Theatre prints from the remaining sources are never played, even when nothing else is found.

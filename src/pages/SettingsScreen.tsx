@@ -1,7 +1,7 @@
 // SettingsScreen.tsx - Laid out like AniStream's and Mangapill's: Appearance, Playback, Sources,
 // Downloads, Haptic Feedback, Data, About (with updates and stream diagnostics).
 import React, { useState, useEffect, useRef } from 'react';
-import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, KeyRound, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical } from 'lucide-react';
+import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical } from 'lucide-react';
 import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows } from 'streamkit/ui/Settings.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, saveUserPreferences, getWatchHistory, getEpisodeLogCount, exportBackup, importBackup, subscribeLibraryChanges } from '../services/historyService.ts';
@@ -247,7 +247,7 @@ export const SettingsScreen: React.FC = () => {
             value={prefs.defaultQuality}
             onSelect={(q: string) => { hapticSelection(); update({ defaultQuality: q }); }}
           />
-          <LangRow icon={<AudioLines size={18} />} title="Preferred Audio" hint="Used when a title offers several languages" offLabel="Auto" value={prefs.audioLanguage} onChange={code => update({ audioLanguage: code })} />
+          <LangRow icon={<AudioLines size={18} />} title="Preferred Audio" hint="Auto starts Indian titles in Telugu and others in English, when the stream has that language" offLabel="Auto" value={prefs.audioLanguage} onChange={code => update({ audioLanguage: code })} />
           <LangRow icon={<Captions size={18} />} title="Subtitles" hint="Turned on automatically when available" offLabel="Off" value={prefs.subtitleLanguage} onChange={code => update({ subtitleLanguage: code })} />
           <SettingsRow
             icon={<SkipForward size={18} />}
@@ -308,13 +308,6 @@ export const SettingsScreen: React.FC = () => {
               )}
             </div>
           )}
-          <SettingsRow
-            icon={<KeyRound size={18} />}
-            title="FlixHQ Decrypt Service"
-            hint="Faster FlixHQ streams through a third-party service, which sees the links you play"
-            onClick={toggle(prefs.flixhqDecryptApi, () => update({ flixhqDecryptApi: !prefs.flixhqDecryptApi }))}
-            trailing={<Switch on={prefs.flixhqDecryptApi} label="FlixHQ Decrypt Service" />}
-          />
           <SettingsRow
             icon={<Server size={18} />}
             title="Your Jellyfin Server"

@@ -1,5 +1,4 @@
-// sources.test.ts - Provider architecture v2: rate limits, id mapping, FlixHQ (lobster / flix-cli),
-// the decrypt-API resolver, Jellyfin, alternates and the manifest-driven planner. No network.
+// sources.test.ts - Provider architecture v2: rate limits, id mapping, Jellyfin, alternates and the manifest-driven planner. No network.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -13,8 +12,6 @@ const mem = new Map<string, string>();
 const { HostRateLimiter, RateLimitedError, retryAfterMs } = await import('../core/hostLimiter.ts');
 const { IdMapper, matchConfidence, normalizeTitle, titleSimilarity, searchMirrors } = await import('./idMapper.ts');
 const { TtlStore } = await import('../core/ttlStore.ts');
-const flix = await import('./flixhq.ts');
-const { parseDecryptAnswer, resetDecryptEndpoints, decryptApiEnabled } = await import('./decryptApi.ts');
 const { JellyfinSource, streamsFor } = await import('./jellyfin.ts');
 const { saveUserPreferences } = await import('../../services/historyService.ts');
 const { setProviderConfig, DEFAULT_PROVIDER_CONFIG } = await import('../core/providerConfig.ts');
@@ -23,9 +20,8 @@ const { pickAlternates } = await import('../service/resolver.ts');
 import type { ExtractedStream, StreamExtractor } from '../core/types.ts';
 
 beforeEach(() => {
-  saveUserPreferences({ flixhqDecryptApi: false, jellyfinUrl: '', jellyfinApiKey: '' });
+  saveUserPreferences({ jellyfinUrl: '', jellyfinApiKey: '' });
   setProviderConfig(DEFAULT_PROVIDER_CONFIG);
-  resetDecryptEndpoints();
 });
 
 // ---------------------------------------------------------------- host rate limiter
@@ -129,127 +125,6 @@ test('searchMirrors: [] only when a mirror answered; throws when none did or the
   await assert.rejects(searchMirrors(['a', 'b'], async () => { throw new Error('down'); }));
   const ctl = new AbortController();
   await assert.rejects(searchMirrors(['a', 'b'], async () => { ctl.abort(); throw new Error('aborted'); }, ctl.signal));
-});
-
-// ---------------------------------------------------------------- FlixHQ parsing (recorded markup)
-
-const SEARCH_HTML = `
-<div class="film_list-wrap">
-<div class="flw-item">
-  <div class="film-poster"><img data-src="https://img.test/p1.jpg" class="film-poster-img lazyload" title="Breaking Bad" alt="Breaking Bad">
-  <a href="/tv/watch-breaking-bad-39506" class="film-poster-ahref flw-item-tip" title="Breaking Bad"><i class="fa fa-play"></i></a></div>
-  <div class="film-detail"><h2 class="film-name"><a href="/tv/watch-breaking-bad-39506" title="Breaking Bad">Breaking Bad</a></h2>
-  <div class="fd-infor"><span class="fdi-item">SS 5</span><span class="dot"></span><span class="fdi-item">EPS 9</span><span class="float-right fdi-type">TV</span></div></div>
-</div>
-<div class="flw-item">
-  <div class="film-poster"><img data-src="https://img.test/p2.jpg" title="El Camino: A Breaking Bad Movie">
-  <a href="/movie/watch-el-camino-a-breaking-bad-movie-39507" class="film-poster-ahref" title="El Camino: A Breaking Bad Movie"></a></div>
-  <div class="film-detail"><div class="fd-infor"><span class="fdi-item">2019</span><span class="dot"></span><span class="fdi-item fdi-duration">122m</span></div></div>
-</div>
-<div class="flw-item"><a href="/movie/watch-tom-amp-jerry-1" title="Tom &amp; Jerry"></a><span class="fdi-item">2021</span></div>
-</div>`;
-
-test('FlixHQ search cards: id, kind, title (entities decoded), year when shown', () => {
-  const r = flix.parseSearch(SEARCH_HTML);
-  assert.deepEqual(r.map(x => [x.siteId, x.type, x.title, x.year]), [
-    ['39506', 'tv', 'Breaking Bad', undefined],
-    ['39507', 'movie', 'El Camino: A Breaking Bad Movie', 2019],
-    ['1', 'movie', 'Tom & Jerry', 2021]
-  ]);
-  assert.equal(r[0].extra?.path, 'tv/watch-breaking-bad-39506');
-  assert.equal(flix.searchSlug('Tom & Jerry: The Movie!'), 'tom-jerry-the-movie');
-});
-
-const SEASONS_HTML = `<div class="dropdown-menu"><a data-id="16078" class="dropdown-item ss-item" href="javascript:;">Season 1</a>
-<a data-id="16079" class="dropdown-item ss-item" href="javascript:;">Season 2</a><a class="x" href="/tv/x-16080">Season 3</a></div>`;
-const EPISODES_HTML = `<ul class="nav"><li class="nav-item"><a id="episode-111" data-id="111" class="nav-link eps-item" href="javascript:;" title="Eps 1: Pilot"><strong>Eps 1:</strong> Pilot</a></li>
-<li class="nav-item"><a title="Eps 2: Cat's in the Bag..." class="nav-link eps-item" data-id="112" href="javascript:;">x</a></li></ul>`;
-const TV_SERVERS_HTML = `<ul class="nav"><li class="nav-item"><a data-id="900" id="watch-900" class="nav-link link-item" title="Server UpCloud"><span>UpCloud</span></a></li>
-<li class="nav-item"><a data-id="901" id="watch-901" class="nav-link link-item" title="Server Vidcloud"><span>Vidcloud</span></a></li>
-<li class="nav-item"><a data-id="902" class="nav-link link-item" title="Server Voe"><span>Voe</span></a></li></ul>`;
-const MOVIE_SERVERS_HTML = `<ul class="nav"><li class="nav-item"><a data-linkid="4829525" class="nav-link link-item" href="/watch-movie/watch-el-camino-39507.4829525" title="UpCloud"><span>UpCloud</span></a></li>
-<li class="nav-item"><a class="nav-link link-item" href="/watch-movie/watch-el-camino-39507.4829526" title="Vidcloud"><span>Vidcloud</span></a></li></ul>`;
-
-test('FlixHQ seasons, episodes and servers parse whatever the attribute order', () => {
-  assert.deepEqual(flix.parseSeasons(SEASONS_HTML), { 1: '16078', 2: '16079', 3: '16080' });
-  assert.deepEqual(flix.parseEpisodes(EPISODES_HTML), { 1: '111', 2: '112' });
-  assert.deepEqual(flix.parseTvServers(TV_SERVERS_HTML).map(s => [s.id, s.name]), [['900', 'UpCloud'], ['901', 'Vidcloud'], ['902', 'Voe']]);
-  assert.deepEqual(flix.parseMovieServers(MOVIE_SERVERS_HTML).map(s => [s.id, s.name]), [['4829525', 'UpCloud'], ['4829526', 'Vidcloud']]);
-  assert.deepEqual(flix.orderServers(flix.parseTvServers(TV_SERVERS_HTML)).map(s => s.name), ['Vidcloud', 'UpCloud', 'Voe']);
-});
-
-type Get = (url: string) => Promise<string>;
-type Post = (url: string, body: unknown) => Promise<string>;
-function flixWith(get: Get, post: Post = async () => { throw new Error('no post'); }) {
-  const src = new flix.FlixHQSource();
-  const requests: string[] = [];
-  (src as unknown as { httpGet: Get }).httpGet = async (u: string) => { requests.push(u); return get(u); };
-  (src as unknown as { httpPostJson: Post }).httpPostJson = async (u: string, b: unknown) => { requests.push(`POST ${u}`); return post(u, b); };
-  return { src, requests };
-}
-const flixSite: Get = async u => {
-  if (u.includes('/search/breaking-bad')) return SEARCH_HTML;
-  if (u.endsWith('/ajax/v2/tv/seasons/39506')) return SEASONS_HTML;
-  if (u.endsWith('/ajax/v2/season/episodes/16078')) return EPISODES_HTML;
-  if (/\/ajax\/v2\/episode\/servers\/11[12]$/.test(u)) return TV_SERVERS_HTML;
-  const src = u.match(/\/ajax\/episode\/sources\/(\d+)$/);
-  if (src) return JSON.stringify({ type: 'iframe', link: `https://megacloud.test/embed-2/e-1/${src[1]}?z=` });
-  if (u.endsWith('.m3u8')) return '#EXTM3U\n';
-  throw new Error('unexpected ' + u);
-};
-
-test('FlixHQ, decrypt service off: the embeds go back to the registry to be sniffed, best server first', async () => {
-  const { src } = flixWith(flixSite);
-  const out = await src.extractAll({ id: 1396, type: 'tv', season: 1, episode: 1, title: 'Breaking Bad' });
-  assert.ok(out.length >= 2 && out.every(s => s.isFallbackEmbed && s.serverId === 'flixhq'));
-  assert.equal(out[0].serverName, 'FlixHQ Vidcloud');
-  assert.equal(out[0].url, 'https://megacloud.test/embed-2/e-1/901?z=');
-  assert.equal(decryptApiEnabled(), false);
-});
-
-test('FlixHQ, decrypt service on: direct streams with captions; a later episode skips search and seasons', async () => {
-  saveUserPreferences({ flixhqDecryptApi: true });
-  const posted: unknown[] = [];
-  const { src, requests } = flixWith(flixSite, async (_u, body) => {
-    posted.push(body);
-    return JSON.stringify({ sources: [{ file: 'https://cdn.test/hls/playlist.m3u8', type: 'hls' }], tracks: [{ file: 'https://cdn.test/en.vtt', label: 'English', kind: 'captions' }, { file: 'https://cdn.test/thumbs.vtt', kind: 'thumbnails' }] });
-  });
-  const out = await src.extractAll({ id: 1397, type: 'tv', season: 1, episode: 1, title: 'Breaking Bad' });
-  const direct = out.filter(s => !s.isFallbackEmbed);
-  assert.ok(direct.length >= 1);
-  assert.equal(direct[0].url, 'https://cdn.test/hls/playlist.m3u8');
-  assert.equal(direct[0].headers?.Referer, 'https://megacloud.test/');
-  assert.deepEqual(direct[0].subtitles?.map(s => s.label), ['English']);
-  assert.deepEqual((posted[0] as { mediaId: string }).mediaId, 'tv/watch-breaking-bad-39506');
-
-  requests.length = 0;
-  await src.extractAll({ id: 1397, type: 'tv', season: 1, episode: 2, title: 'Breaking Bad' });
-  assert.ok(!requests.some(r => r.includes('/search/') || r.includes('/seasons/') || r.includes('/season/episodes/')), requests.join('\n'));
-  assert.ok(requests.some(r => r.endsWith('/ajax/v2/episode/servers/112')));
-});
-
-test('FlixHQ: a title that is not on the site gives nothing (and is not searched again right away)', async () => {
-  const { src, requests } = flixWith(async u => (u.includes('/search/') ? '<div class="film_list-wrap"></div>' : flixSite(u)));
-  assert.deepEqual(await src.extractAll({ id: 77, type: 'movie', title: 'Not On The Site', year: 2001 }), []);
-  const before = requests.length;
-  await src.extractAll({ id: 77, type: 'movie', title: 'Not On The Site', year: 2001 });
-  assert.equal(requests.length, before);
-});
-
-// ---------------------------------------------------------------- decrypt resolver
-
-test('decrypt answers are searched for the stream, whatever their shape', () => {
-  assert.equal(parseDecryptAnswer('{"data":{"sources":[{"file":"https://x.test/a/playlist.m3u8"}]}}')?.url, 'https://x.test/a/playlist.m3u8');
-  assert.equal(parseDecryptAnswer('{"sources":[{"url":"https://x.test/b.m3u8?t=1"}],"subtitles":[{"url":"https://x.test/s.srt","lang":"English"}]}')?.subtitles[0].url, 'https://x.test/s.srt');
-  assert.equal(parseDecryptAnswer('{"error":"blocked"}'), null);
-  assert.equal(parseDecryptAnswer('<html>'), null);
-});
-
-test('the remote config can switch the decrypt service off even when the viewer turned it on', () => {
-  saveUserPreferences({ flixhqDecryptApi: true });
-  assert.equal(decryptApiEnabled(), true);
-  setProviderConfig({ ...DEFAULT_PROVIDER_CONFIG, version: 9, resolvers: { 'decrypt-api': { enabled: false } } });
-  assert.equal(decryptApiEnabled(), false);
 });
 
 // ---------------------------------------------------------------- Jellyfin

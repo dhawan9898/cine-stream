@@ -35,9 +35,6 @@ export interface UserPreferences {
   preloadStreams: boolean;
   // 'Auto' or a rendition such as '720p' / '1080p', used when the stream offers it.
   defaultQuality: string;
-  // FlixHQ embeds turned into streams by a third-party decrypt service (faster than the in-app
-  // sniffer, but that service sees every link asked for). Off unless the viewer turns it on.
-  flixhqDecryptApi: boolean;
   // The viewer's own Jellyfin server (Settings > Sources); empty when not set up.
   jellyfinUrl: string;
   jellyfinApiKey: string;
@@ -57,7 +54,6 @@ const DEFAULT_PREFS: UserPreferences = {
   downloadQuality: '720',
   preloadStreams: true,
   defaultQuality: 'Auto',
-  flixhqDecryptApi: false,
   jellyfinUrl: '',
   jellyfinApiKey: ''
 };
