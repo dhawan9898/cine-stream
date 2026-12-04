@@ -68,7 +68,9 @@ export function playlistLanguages(text: string): string[] {
     if (!/TYPE=AUDIO/i.test(attrs)) continue;
     const lang = attrs.match(/LANGUAGE="([^"]*)"/i)?.[1];
     const label = attrs.match(/NAME="([^"]*)"/i)?.[1];
-    const name = languageName(lang) ?? languageName(label);
+    // The NAME people read in the menu wins: LANGUAGE is often left at a default ("hin" on every
+    // track of a Telugu + Hindi file) while NAME says "Telugu".
+    const name = languageName(label) ?? languageName(lang);
     if (name) found.push({ name, isDefault: /DEFAULT=YES/i.test(attrs) });
   }
   for (const m of text.matchAll(/<AdaptationSet\b([^>]*)>/gi)) {

@@ -49,18 +49,30 @@ export function capLevelIndex(levels: readonly LevelLike[], maxHeight: number): 
 
 /** The menu label of an in-stream audio track: its language name when known, else what it calls itself. */
 export function audioTrackLabel(t: AudioTrackLike, index: number): string {
-  return languageName(t.lang) ?? languageName(t.name) ?? (t.name?.trim() || t.lang?.trim() || `Track ${index + 1}`);
+  return trackLanguage(t) ?? (t.name?.trim() || t.lang?.trim() || `Track ${index + 1}`);
 }
 
 export function audioChoices(tracks: readonly AudioTrackLike[]): AudioChoice[] {
   return tracks.map((t, index) => ({ label: audioTrackLabel(t, index), index }));
 }
 
-/** The index of the track in the wanted language ("te" or "Telugu"), or -1. */
+/** A track's language: its NAME when that names one (LANGUAGE is often a wrong default), else LANGUAGE. */
+function trackLanguage(t: AudioTrackLike): string | undefined {
+  return languageName(t.name) ?? languageName(t.lang);
+}
+
+/**
+ * The index of the track in the first wanted language that has one ("te,hi": Telugu, else Hindi), or
+ * -1: the stream's default track then plays.
+ */
 export function preferredAudioTrack(tracks: readonly AudioTrackLike[], wanted: string | undefined): number {
-  const name = languageName(wanted) ?? (wanted ? LANGUAGE_NAMES[wanted.toLowerCase()] : undefined);
-  if (!name) return -1;
-  return tracks.findIndex(t => (languageName(t.lang) ?? languageName(t.name)) === name);
+  for (const code of (wanted ?? '').split(',').map(c => c.trim()).filter(Boolean)) {
+    const name = languageName(code) ?? LANGUAGE_NAMES[code.toLowerCase()];
+    if (!name) continue;
+    const i = tracks.findIndex(t => trackLanguage(t) === name);
+    if (i >= 0) return i;
+  }
+  return -1;
 }
 
 /**

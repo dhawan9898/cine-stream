@@ -47,3 +47,11 @@ test('in-stream audio tracks are labelled by language and the preferred one is f
   assert.equal(preferredAudioTrack(tracks, 'ml'), -1);
   assert.equal(preferredAudioTrack(tracks, ''), -1);
 });
+
+test('a track named Telugu is Telugu even when its LANGUAGE says Hindi; a list of wanted languages is tried in order', () => {
+  const tracks = [{ name: 'Hindi', lang: 'hi' }, { name: 'Telugu', lang: 'hi' }, { name: 'English', lang: 'en' }];
+  assert.deepEqual(audioChoices(tracks).map(c => c.label), ['Hindi', 'Telugu', 'English']);
+  assert.equal(preferredAudioTrack(tracks, 'te,hi'), 1);
+  assert.equal(preferredAudioTrack(tracks, 'ta,en'), 2);
+  assert.equal(preferredAudioTrack(tracks, 'ta,ml'), -1);
+});

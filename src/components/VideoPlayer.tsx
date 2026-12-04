@@ -6,7 +6,7 @@ import { StreamLoading } from './StreamLoading.tsx';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { getTVSeasonEpisodes, type MediaItem, type EpisodeItem } from '../providers/cineHypeCore.ts';
 import { isMeteredConnection, maxHeightFor } from '../services/trackMenus.ts';
-import { subtitlesForPlayer, pickAudio, applyPreferredQuality, audioLanguageFor, mayUseOtherSourceAudio } from '../services/playbackPrefs.ts';
+import { subtitlesForPlayer, applyPreferredQuality, chooseStartAudio } from '../services/playbackPrefs.ts';
 import { getResumePositionMs, getUserPreferences, saveWatchProgress } from '../services/historyService.ts';
 import { openNativeExoPlayer } from '../services/nativePlayer.ts';
 import { ExoPlayerPlugin } from '../plugins/exoPlayerPlugin.ts';
@@ -438,9 +438,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         // On native Android, launch native Media3 Netflix ExoPlayer
         if (isNative) {
           const prefs = getUserPreferences();
-          const targetAudioLang = audioLanguageFor(prefs.audioLanguage, media.language);
-          // Another provider's copy only for a language the viewer chose, or Telugu on a regional title.
-          const audio = applyPreferredQuality(pickAudio(res, targetAudioLang, { allowOtherSource: mayUseOtherSourceAudio(prefs.audioLanguage, media.language) }), prefs.defaultQuality);
+          // Preferred language, else the title's own, else the stream's default (see chooseStartAudio).
+          const start = chooseStartAudio(res, prefs.audioLanguage, media.language);
+          const audio = applyPreferredQuality(start, prefs.defaultQuality);
           openNativeExoPlayer({
             url: audio.url,
             title: media.title,
@@ -451,7 +451,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             headers: audio.headers ?? res.headers,
             mode: langMode,
             subtitles: subtitlesForPlayer(res.subtitles, prefs.subtitleLanguage),
-            preferredAudio: targetAudioLang,
+            preferredAudio: start.languages.join(','),
             dataSaver: prefs.dataSaver,
             defaultQuality: prefs.defaultQuality,
             qualities: audio.qualities?.map(q => ({ quality: q.quality, url: q.url })),
@@ -524,8 +524,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const webSource = useMemo<StreamSource | null>(() => {
     if (!source || !isDirectVideoUrl(source.url)) return null;
     const prefs = getUserPreferences();
-    const targetAudioLang = audioLanguageFor(prefs.audioLanguage, media.language);
-    const audio = applyPreferredQuality(pickAudio(source, targetAudioLang, { allowOtherSource: mayUseOtherSourceAudio(prefs.audioLanguage, media.language) }), prefs.defaultQuality);
+    const start = chooseStartAudio(source, prefs.audioLanguage, media.language);
+    const audio = applyPreferredQuality(start, prefs.defaultQuality);
     return {
       streamUrl: audio.url,
       quality: source.quality ?? '1080p',
@@ -534,7 +534,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       referer: source.headers?.Referer ?? '',
       headers: source.headers,
       subtitles: subtitlesForPlayer(source.subtitles, prefs.subtitleLanguage),
-      preferredAudio: targetAudioLang,
+      preferredAudio: start.languages.join(','),
       maxHeight: maxHeightFor(prefs.defaultQuality, prefs.dataSaver, isMeteredConnection())
     };
   }, [source, media.language]);

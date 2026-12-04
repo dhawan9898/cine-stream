@@ -132,4 +132,61 @@ final class PlayerRules {
         }
         return false;
     }
+
+    private static final String[][] LANGUAGES = {
+        {"telugu", "te", "tel"}, {"tamil", "ta", "tam"}, {"hindi", "hi", "hin"}, {"malayalam", "ml", "mal"},
+        {"kannada", "kn", "kan"}, {"bengali", "bn", "ben"}, {"marathi", "mr", "mar"}, {"punjabi", "pa", "pan"},
+        {"gujarati", "gu", "guj"}, {"english", "en", "eng"}, {"korean", "ko", "kor"}, {"japanese", "ja", "jpn"},
+        {"spanish", "es", "spa"}, {"french", "fr", "fra"}, {"chinese", "zh", "zho"}
+    };
+
+    /** "te", "tel", "te-IN", "Telugu", "Telugu 5.1" -> "telugu"; null when it names no known language. */
+    static String languageKey(String value) {
+        if (value == null) return null;
+        String v = value.trim().toLowerCase(Locale.US);
+        if (v.isEmpty()) return null;
+        String code = v.split("[-_\\s]")[0];
+        for (String[] l : LANGUAGES) {
+            if (code.equals(l[1]) || code.equals(l[2]) || code.equals(l[0])) return l[0];
+        }
+        Matcher m = Pattern.compile("^[a-z]+").matcher(v);
+        if (m.find()) {
+            for (String[] l : LANGUAGES) if (m.group().equals(l[0])) return l[0];
+        }
+        return null;
+    }
+
+    /**
+     * An audio track's language: its label (the NAME people read) when that names one, else its
+     * language code. Pirate-encoded files often leave the code at a default ("hin" on a track named
+     * "Telugu"), which is why ExoPlayer's own language preference picked the wrong track.
+     */
+    static String trackLanguage(String label, String code) {
+        String fromLabel = languageKey(label);
+        return fromLabel != null ? fromLabel : languageKey(code);
+    }
+
+    /**
+     * Which audio track to start on: the first wanted language ("te,hi" = Telugu, else Hindi) that a
+     * track has, by trackLanguage. -1 when none: the stream's default track plays.
+     */
+    static int preferredAudioTrack(String[] labels, String[] codes, String wanted) {
+        if (wanted == null || labels == null || codes == null) return -1;
+        for (String w : wanted.split(",")) {
+            String key = languageKey(w);
+            if (key == null) continue;
+            for (int i = 0; i < labels.length && i < codes.length; i++) {
+                if (key.equals(trackLanguage(labels[i], codes[i]))) return i;
+            }
+        }
+        return -1;
+    }
+
+    /** The Audio menu's name for a track: its language ("Telugu") when known, else its label, else "Track N". */
+    static String audioTrackLabel(String label, String code, int index) {
+        String key = trackLanguage(label, code);
+        if (key != null) return Character.toUpperCase(key.charAt(0)) + key.substring(1);
+        if (label != null && !label.trim().isEmpty()) return label.trim();
+        return "Track " + (index + 1);
+    }
 }

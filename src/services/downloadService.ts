@@ -9,7 +9,7 @@
 import { Capacitor } from '@capacitor/core';
 import { DownloadsPlugin, type DownloadChangedEvent, type DownloadSubtitle, type NativeDownloadState } from '../plugins/downloadsPlugin.ts';
 import type { MediaItem, MediaType } from '../providers/cineHypeCore.ts';
-import { pickAudio, subtitlesForPlayer } from './playbackPrefs.ts';
+import { chooseStartAudio, subtitlesForPlayer } from './playbackPrefs.ts';
 import { getUserPreferences } from './historyService.ts';
 import { cacheRead, cacheWrite, idbDelete, idbGetAll, idbPut } from './offlineStore.ts';
 import { forgetStream, resolveStream } from '../providers/index.ts';
@@ -220,7 +220,8 @@ export async function startDownload(media: DownloadedMedia, season?: number, epi
         { id: media.id, type: media.mediaType, season, episode, language: media.language, title: media.title, fresh: true },
         { fresh: true }
       );
-      const url = pickAudio(resolved, prefs.audioLanguage || media.language || '', { allowOtherSource: Boolean(prefs.audioLanguage) }).url;
+      // The same language playback would start in (see chooseStartAudio).
+      const url = chooseStartAudio(resolved, prefs.audioLanguage, media.language).url;
       if (resolved.isFallbackEmbed || !isDownloadable(url)) {
         throw new Error('This title only has an embedded player right now, which can\'t be downloaded.');
       }

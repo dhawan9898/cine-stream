@@ -100,4 +100,26 @@ public class PlayerRulesTest {
         assertFalse(PlayerRules.languageCovered(null, tracks));
         assertFalse(PlayerRules.languageCovered("Tamil", null));
     }
+
+    @Test
+    public void audioTrackLanguageTrustsTheLabelOverAWrongCode() {
+        assertEquals("telugu", PlayerRules.trackLanguage("Telugu", "hin"));
+        assertEquals("hindi", PlayerRules.trackLanguage("aud-1", "hi"));
+        assertEquals("english", PlayerRules.trackLanguage(null, "eng"));
+        assertEquals("tamil", PlayerRules.trackLanguage("Tamil 5.1", "und"));
+        assertNull(PlayerRules.trackLanguage("Track 1", "und"));
+    }
+
+    @Test
+    public void startAudioTrackFollowsTheWantedLanguagesInOrder() {
+        String[] labels = {"Hindi", "Telugu", "English"};
+        String[] codes = {"hin", "hin", "eng"};
+        assertEquals(1, PlayerRules.preferredAudioTrack(labels, codes, "te,hi"));
+        assertEquals(2, PlayerRules.preferredAudioTrack(labels, codes, "ta,en"));
+        assertEquals(0, PlayerRules.preferredAudioTrack(labels, codes, "hi"));
+        assertEquals(-1, PlayerRules.preferredAudioTrack(labels, codes, "ml"));
+        assertEquals(-1, PlayerRules.preferredAudioTrack(labels, codes, ""));
+        assertEquals("Telugu", PlayerRules.audioTrackLabel("Telugu", "hin", 0));
+        assertEquals("Track 3", PlayerRules.audioTrackLabel("", "und", 2));
+    }
 }

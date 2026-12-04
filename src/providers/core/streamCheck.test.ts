@@ -91,3 +91,16 @@ test('a fast Movierulz answer does not end the race before the main providers an
   const out = await reg.resolveAllStreams({ id: 5, type: 'movie', fresh: true, allowSniff: false });
   assert.deepEqual(out.map(s => s.serverId).sort(), ['main', 'movierulz']);
 });
+
+test('playlist audio languages: a NAME that says Telugu wins over a LANGUAGE left at Hindi; default first', async () => {
+  const { playlistLanguages } = await import('./streamCheck.ts');
+  const master = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Hindi",LANGUAGE="hin",DEFAULT=NO,URI="hi.m3u8"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Telugu",LANGUAGE="hin",DEFAULT=YES,URI="te.m3u8"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="aud-3",LANGUAGE="eng",URI="en.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,AUDIO="aud"', '360.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,AUDIO="aud"', '1080.m3u8'
+  ].join('\n');
+  assert.deepEqual(playlistLanguages(master), ['Telugu', 'Hindi', 'English']);
+});

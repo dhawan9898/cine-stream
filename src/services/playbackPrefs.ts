@@ -36,15 +36,6 @@ export function audioLanguageFor(preferred: string | undefined, titleLanguage: s
 }
 
 /**
- * Whether the start language may come from another provider's release: when the viewer chose the
- * language, or for the Telugu default of a regional title. The English default of other titles never
- * swaps the elected (best quality) stream for another provider's copy.
- */
-export function mayUseOtherSourceAudio(preferred: string | undefined, titleLanguage: string | undefined): boolean {
-  return Boolean(preferred) || defaultAudioLanguage(titleLanguage) === 'te';
-}
-
-/**
  * The language file matching the preferred audio, or the stream as resolved.
  *
  * A file of the same provider is always fine (another language of the same release). Another
@@ -84,6 +75,45 @@ export function pickAudio(
   }
 
   return { url: stream.url, qualities: stream.qualities };
+}
+
+export interface StartAudio {
+  url: string;
+  qualities: ExtractedStream['qualities'];
+  headers?: Record<string, string>;
+  /**
+   * Language codes, best first, for the player to pick the file's own audio track by ("te,hi"): the
+   * player takes the first one a track has, else the stream's default track.
+   */
+  languages: string[];
+}
+
+/**
+ * What playback starts on, predictably:
+ *   1. the preferred language (Settings > Preferred Audio; on Auto, Telugu for Indian titles and
+ *      English for the rest) when the stream has it: a track of the file, or another file of the
+ *      same release;
+ *   2. else the title's original language, the same way;
+ *   3. else the stream as elected, on its default track.
+ * Another provider's file is only taken for the preferred language, and only when the viewer chose
+ * the language in Settings, or for the Telugu default when the elected stream is known to lack
+ * Telugu. An elected stream of unknown language is never swapped for another provider's copy on a
+ * guess: it is usually the title's own language, and the elected one is the best print.
+ */
+export function chooseStartAudio(stream: ExtractedStream, preferred: string | undefined, titleLanguage: string | undefined): StartAudio {
+  const first = audioLanguageFor(preferred, titleLanguage);
+  const original = (titleLanguage || '').toLowerCase().split('-')[0];
+  const order = [...new Set([first, original].filter(Boolean))];
+  const own = stream.languages ?? [];
+  for (let i = 0; i < order.length; i++) {
+    const name = LANGUAGE_NAMES[order[i]];
+    if (!name) continue;
+    if (own.includes(name)) return { url: stream.url, qualities: stream.qualities, languages: order.slice(i) };
+    const allowOther = i === 0 && (Boolean(preferred) || (first === 'te' && own.length > 0));
+    const picked = pickAudio(stream, order[i], { allowOtherSource: allowOther });
+    if (picked.url !== stream.url) return { ...picked, languages: order.slice(i) };
+  }
+  return { url: stream.url, qualities: stream.qualities, languages: order };
 }
 
 /** The rendition matching the "Default Quality" preference, when the stream offers it. */

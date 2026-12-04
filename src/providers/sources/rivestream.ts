@@ -7,7 +7,7 @@
 // Most services have nothing for a given title, so they are walked in batches until one plays.
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest } from '../core/types.ts';
-import { KUNAI_UA, firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
+import { KUNAI_UA, distinctRenditions, firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
 
 const API = 'https://scrapper.rivestream.app';
@@ -115,7 +115,8 @@ export class RivestreamExtractor extends BaseExtractor {
     if (!headers['User-Agent']) headers['User-Agent'] = KUNAI_UA;
     const streamUrl = unwrapProxyUrl(best.url!);
     const format = formatOf(streamUrl, best.format);
-    const qualities = format === 'mp4' && rows.length > 1 ? rows.map(r => ({ quality: String(r.quality ?? ''), url: unwrapProxyUrl(r.url!) })) : undefined;
+    // Every rendition the service listed (HLS ones too), when they are really different files.
+    const qualities = distinctRenditions(rows.map(r => ({ quality: String(r.quality ?? ''), url: unwrapProxyUrl(r.url!) })));
     const captions = Array.isArray(d) || !d ? [] : d.captions;
     const found: ExtractedStream = { url: streamUrl, format, quality: best.quality, headers, subtitles: toSubtitles(captions), qualities, serverId: this.id, serverName: `${this.name} ${service}` };
     return (await this.probe(found, signal)) ? found : null;

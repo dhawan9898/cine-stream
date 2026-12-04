@@ -4,7 +4,7 @@
 // Each lane is a different upstream scraper, so lanes are tried a few at a time and the first with a stream wins.
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest } from '../core/types.ts';
-import { KUNAI_UA, firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
+import { KUNAI_UA, distinctRenditions, firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
 import { HttpError, isRateLimited } from '../core/http.ts';
 import { decryptMovyPayload } from './movyCrypto.ts';
@@ -99,8 +99,8 @@ export class MovyExtractor extends BaseExtractor {
         rows.sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
         const best = rows[0];
         const headers = { Referer: REFERER, Origin: ORIGIN, 'User-Agent': KUNAI_UA };
-        const qualities = rows.length > 1 && formatOf(best.url!, best.type) === 'mp4'
-          ? rows.map(r => ({ quality: String(r.quality ?? ''), url: r.url! })) : undefined;
+        // Every rendition the lane listed (HLS ones too), when they are really different files.
+        const qualities = distinctRenditions(rows.map(r => ({ quality: String(r.quality ?? ''), url: r.url! })));
         const found: ExtractedStream = { url: best.url!, format: formatOf(best.url!, best.type), quality: best.quality, headers, subtitles: toSubtitles(payload.subtitles), qualities, serverId: this.id, serverName: `${this.name} ${lane}` };
         return (await this.probe(found, signal)) ? found : null;
       }));

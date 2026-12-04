@@ -354,6 +354,8 @@ public class ExoPlayerActivity extends AppCompatActivity {
     //    under several fake quality labels, which is not a real choice and
     //    must not be offered as one.
     private boolean useAdaptiveQualityMenu = false;
+    // The start audio track is chosen once per loaded stream; a pick in the Audio menu is never undone.
+    private boolean audioPreferenceApplied = false;
     private final java.util.List<VideoQualityOption> videoQualityOptions = new java.util.ArrayList<>();
     private int currentVideoTrackIndex = -1; // -1 == Auto (adaptive)
 
@@ -1601,12 +1603,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
                 if (group.getType() != C.TRACK_TYPE_AUDIO || group.length == 0) continue;
                 final Tracks.Group audioGroup = group;
                 Format format = group.getTrackFormat(0);
-                String label = format.label;
-                if (label == null || label.isEmpty()) {
-                    label = format.language != null && !format.language.isEmpty()
-                            ? new java.util.Locale(format.language).getDisplayLanguage()
-                            : "Track " + (audioIndex + 1);
-                }
+                String label = PlayerRules.audioTrackLabel(format.label, format.language, audioIndex);
                 audioIndex++;
                 if (format.channelCount > 2) label += " (5.1)";
                 audioRows.add(new MenuRow(label, group.isSelected(), () -> {
@@ -1991,6 +1988,32 @@ public class ExoPlayerActivity extends AppCompatActivity {
         }
         player.setTrackSelectionParameters(builder.build());
         updateQualityButtonText();
+    }
+
+    // Once the stream's audio tracks are known: start on the first wanted language a track has, read
+    // from the track's label before its language code (codes are often a wrong default in these files,
+    // so ExoPlayer's own preference alone picked the wrong track). No match: the default track stays.
+    private void maybeApplyAudioPreference(Tracks tracks) {
+        if (audioPreferenceApplied || player == null) return;
+        java.util.List<Tracks.Group> groups = new java.util.ArrayList<>();
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() == C.TRACK_TYPE_AUDIO && group.length > 0) groups.add(group);
+        }
+        if (groups.isEmpty()) return;
+        audioPreferenceApplied = true;
+        if (groups.size() < 2 || preferredAudioLanguage == null || preferredAudioLanguage.isEmpty()) return;
+        String[] labels = new String[groups.size()];
+        String[] codes = new String[groups.size()];
+        for (int i = 0; i < groups.size(); i++) {
+            Format format = groups.get(i).getTrackFormat(0);
+            labels[i] = format.label;
+            codes[i] = format.language;
+        }
+        int pick = PlayerRules.preferredAudioTrack(labels, codes, preferredAudioLanguage);
+        if (pick < 0 || groups.get(pick).isSelected()) return;
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setOverrideForType(new TrackSelectionOverride(groups.get(pick).getMediaTrackGroup(), 0))
+                .build());
     }
 
     // Checked on every onTracksChanged. Every distinct resolution ExoPlayer
@@ -2620,7 +2643,8 @@ public class ExoPlayerActivity extends AppCompatActivity {
         try {
             androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon();
             if (preferredAudioLanguage != null && !preferredAudioLanguage.isEmpty()) {
-                b.setPreferredAudioLanguage(preferredAudioLanguage);
+                // "te,hi": Telugu, else Hindi (the tracks' codes; maybeApplyAudioPreference also reads labels).
+                b.setPreferredAudioLanguages(preferredAudioLanguage.split(","));
             }
             // The lower of the data-saver cap (metered networks) and the Default Quality setting. A stream
             // whose renditions are all taller still plays its smallest one (ExoPlayer's default), and a
@@ -2666,6 +2690,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         if (!offlinePlayback) handler.postDelayed(startupWatchdog, STARTUP_STALL_MS);
         PlaybackTuner.prefetchDns(videoUrl);
         useAdaptiveQualityMenu = false;
+        audioPreferenceApplied = false;
         videoQualityOptions.clear();
         currentVideoTrackIndex = -1;
 
@@ -2783,6 +2808,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
             @Override
             public void onTracksChanged(Tracks tracks) {
                 applySubtitleSelection(tracks);
+                maybeApplyAudioPreference(tracks);
                 maybeResolveAdaptiveQuality(tracks);
             }
 

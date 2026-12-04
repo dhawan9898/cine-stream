@@ -1,6 +1,6 @@
 // kunaiCommon.ts - Small helpers shared by the extractors ported from Kunai (github.com/KitsuneKode/kunai, MIT).
 import { qualityHeight } from 'streamkit/core/quality.ts';
-import type { ExtractorSubtitle, StreamFormat } from '../core/types.ts';
+import type { ExtractorSubtitle, QualityVariant, StreamFormat } from '../core/types.ts';
 
 export const KUNAI_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -45,4 +45,15 @@ export function base64UrlToBytes(payload: string): Uint8Array {
   const b64 = payload.replace(/-/g, '+').replace(/_/g, '/');
   const pad = b64.length % 4 === 2 ? '==' : b64.length % 4 === 3 ? '=' : '';
   return Uint8Array.from(atob(b64 + pad), c => c.charCodeAt(0));
+}
+
+/**
+ * The renditions a source listed, as Quality choices: one per URL (first label wins), best first.
+ * Undefined when fewer than two different files are left - one file under several labels is no choice.
+ */
+export function distinctRenditions(rows: QualityVariant[]): QualityVariant[] | undefined {
+  const seen = new Set<string>();
+  const out = rows.filter(r => r.url && !seen.has(r.url) && Boolean(seen.add(r.url)))
+    .sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
+  return out.length > 1 ? out : undefined;
 }
