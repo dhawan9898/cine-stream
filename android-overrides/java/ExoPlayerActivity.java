@@ -727,47 +727,16 @@ public class ExoPlayerActivity extends AppCompatActivity {
     private int malformedResniffs = 0;
     private static final int MAX_MALFORMED_RESNIFFS = 1;
 
-    private static final String[] AD_HOSTS = new String[] {
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "adservice", "popads.net", "popcash.net", "adsterra.com",
-        "propellerads.com", "exoclick.com", "juicyads.com", "bet365",
-        "yandex.ru/ads", "histats.com", "pagead", "adsystem", "onclickads",
-        "clck.ru", "adtng.com", "trafficjunky", "syndication", "adk2",
-        "reklam", "popunder", "banner", "pushnotification", "coin-hive"
-    };
+    // The ad list, video-URL shapes and other pure rules live in PlayerRules (unit tested).
 
     private boolean isAdUrl(String url) {
         return isAdRequest(url);
     }
 
     // Shared with the stream sniffer in ExoPlayerPlugin.
-    static boolean isAdRequest(String url) {
-        if (url == null || url.isEmpty()) return false;
-        String lower = url.toLowerCase();
-        for (String host : AD_HOSTS) {
-            if (lower.contains(host)) return true;
-        }
-        return false;
-    }
+    static boolean isAdRequest(String url) { return PlayerRules.isAdRequest(url); }
 
-    private boolean isDirectVideoUrl(String url) {
-        if (url == null || url.isEmpty()) return false;
-        String lower = url.toLowerCase();
-        String path = lower.split("\\?")[0];
-        return path.endsWith(".m3u8") ||
-               path.endsWith(".mpd") ||
-               path.endsWith(".mp4") ||
-               path.endsWith(".webm") ||
-               path.endsWith(".mkv") ||
-               lower.contains(".m3u8") ||
-               lower.contains("master.m3u8") ||
-               lower.contains("index.m3u8") ||
-               lower.contains("playlist.m3u8") ||
-               lower.contains("manifest.m3u8") ||
-               lower.contains("stream.m3u8") ||
-               lower.contains("/hls/") ||
-               lower.contains("/m3u8/");
-    }
+    private boolean isDirectVideoUrl(String url) { return PlayerRules.isDirectVideoUrl(url); }
 
     private void startStreamSniffer(String embedUrl, String referer, String subtitlesJson, long startPositionMs, boolean playWhenReady) {
         stopStreamSniffer();
@@ -1044,15 +1013,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         showLoadingState();
     }
 
-    private static boolean episodeNumbersMatch(String a, String b) {
-        if (a == null || b == null) return false;
-        if (a.equals(b) || a.trim().equalsIgnoreCase(b.trim())) return true;
-        try {
-            return Double.parseDouble(a.trim()) == Double.parseDouble(b.trim());
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
+    private static boolean episodeNumbersMatch(String a, String b) { return PlayerRules.episodeNumbersMatch(a, b); }
 
     private String episodeIdFor(String number) {
         if (number == null) return null;
@@ -1849,9 +1810,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         label.setTypeface(null, active ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
     }
 
-    private static String formatSpeed(float speed) {
-        return (speed == Math.round(speed) ? String.valueOf(Math.round(speed)) : String.valueOf(speed)) + "x";
-    }
+    private static String formatSpeed(float speed) { return PlayerRules.formatSpeed(speed); }
 
     private void setPlaybackSpeed(float speed) {
         playbackSpeed = speed;
@@ -1932,16 +1891,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
 
     // A subtitle name fit to show: release tags ("[AMZN]", "([HIDI])") removed, and null for a name
     // that is only an id ("0:1/8219") so the language or a plain "Subtitles N" is used instead.
-    static String cleanTrackLabel(String raw) {
-        if (raw == null) return null;
-        String label = raw.replaceAll("\\(\\s*\\[[^\\]]*\\]\\s*\\)", "")
-                .replaceAll("\\[[^\\]]*\\]", "")
-                .replaceAll("\\(\\s*\\)", "")
-                .replaceAll("\\s{2,}", " ")
-                .trim();
-        if (label.isEmpty() || label.matches("[\\d\\s:/._#-]+")) return null;
-        return label;
-    }
+    static String cleanTrackLabel(String raw) { return PlayerRules.cleanTrackLabel(raw); }
 
     // Shows the track labelled currentSubtitleLabel and nothing else, or turns
     // captions off entirely when it is null ("Off").
@@ -2677,22 +2627,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
      * Height a "Default Quality" setting stands for ("1080p" -> 1080, "4K" -> 2160), or 0 for "Auto"
      * or anything unreadable. Same reading as streamkit/core/quality.ts on the web side.
      */
-    static int qualityHeight(String label) {
-        if (label == null) return 0;
-        String s = label.trim().toLowerCase(java.util.Locale.ROOT);
-        if (s.isEmpty() || s.equals("auto")) return 0;
-        if (s.matches(".*\\b8k\\b.*")) return 4320;
-        if (s.matches(".*\\b(4k|uhd)\\b.*")) return 2160;
-        if (s.matches(".*\\b2k\\b.*")) return 1440;
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d{3,4}").matcher(s);
-        if (m.find()) {
-            try { return Integer.parseInt(m.group()); } catch (NumberFormatException ignored) { return 0; }
-        }
-        if (s.contains("fhd") || s.contains("full hd")) return 1080;
-        if (s.matches(".*\\bhd\\b.*")) return 720;
-        if (s.matches(".*\\bsd\\b.*")) return 480;
-        return 0;
-    }
+    static int qualityHeight(String label) { return PlayerRules.qualityHeight(label); }
 
     private boolean isOnMeteredNetwork() {
         try {
@@ -3027,15 +2962,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
     // nothing ever renders, no error). Infer the real format from the file
     // extension instead, only defaulting to VTT when the extension doesn't
     // say otherwise.
-    private static String subtitleMimeType(String url) {
-        String lower = url.toLowerCase(java.util.Locale.US);
-        int query = lower.indexOf('?');
-        String path = query >= 0 ? lower.substring(0, query) : lower;
-        if (path.endsWith(".srt") || lower.contains("strem.io/")) return MimeTypes.APPLICATION_SUBRIP;
-        if (path.endsWith(".ssa") || path.endsWith(".ass")) return MimeTypes.TEXT_SSA;
-        if (path.endsWith(".ttml") || path.endsWith(".dfxp") || path.endsWith(".xml")) return MimeTypes.APPLICATION_TTML;
-        return MimeTypes.TEXT_VTT;
-    }
+    private static String subtitleMimeType(String url) { return PlayerRules.subtitleMimeType(url); }
 
     // Movies and series carry no chapter lookup service: markers are only
     // used when the app supplies them with the stream.

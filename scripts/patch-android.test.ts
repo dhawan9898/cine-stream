@@ -80,3 +80,11 @@ test('manifest registers the Continue watching widget once', () => {
   assert.ok(out.includes('android:resource="@xml/continue_watching_widget"'));
   assert.equal(patchManifest(out), out);
 });
+
+test('gradle gets JUnit for the player unit tests unless the template already has it', () => {
+  const out = patchGradle(gradle, '2.0.9', '9');
+  assert.equal(out.match(/testImplementation "junit:junit:/g)?.length, 1);
+  assert.equal(patchGradle(out, '2.0.9', '9'), out);
+  const template = gradle + 'dependencies {\n    testImplementation "junit:junit:$junitVersion"\n}\n';
+  assert.equal(patchGradle(template, '2.0.9', '9').match(/testImplementation/g)?.length, 1);
+});

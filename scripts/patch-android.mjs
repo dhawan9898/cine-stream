@@ -7,7 +7,7 @@
 // APK without the native player.
 //
 // Usage: node scripts/patch-android.mjs --version 2.0.17 --version-code 17
-import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { syncNative } from '../streamkit/android/sync-native.mjs';
 
@@ -99,6 +99,11 @@ export function patchGradle(gradle, version, versionCode) {
   if (!out.includes('androidx.webkit:webkit')) {
     out += `\n// CineStream stream sniffer\ndependencies {\n    implementation "androidx.webkit:webkit:$androidxWebkitVersion"\n}\n`;
   }
+  // JVM unit tests for the player's pure rules (android-overrides/test/java). Capacitor's template
+  // already asks for JUnit; this only covers a template that stops doing so.
+  if (!/testImplementation\s+["']junit:junit:/.test(out)) {
+    out += `\n// CineStream unit tests\ndependencies {\n    testImplementation "junit:junit:4.13.2"\n}\n`;
+  }
   return out;
 }
 
@@ -124,6 +129,14 @@ function main() {
   if (!overrideJava.length) throw new Error('No Java overrides found in android-overrides/java');
   for (const f of overrideJava) cpSync(join('android-overrides/java', f), join(javaDir, f));
   cpSync('android-overrides/res', join(root, 'app/src/main/res'), { recursive: true });
+  // JVM unit tests (./gradlew testReleaseUnitTest), in the same package as the code they test.
+  if (existsSync('android-overrides/test/java')) {
+    const testDir = join(root, 'app/src/test/java', PACKAGE_DIR);
+    mkdirSync(testDir, { recursive: true });
+    for (const f of readdirSync('android-overrides/test/java').filter(n => n.endsWith('.java'))) {
+      cpSync(join('android-overrides/test/java', f), join(testDir, f));
+    }
+  }
   // Native pieces shared with AniStream (player drawables, thumbnail sprites) live in streamkit.
   syncNative({ packageName: PACKAGE_DIR.replaceAll('/', '.'), javaDir, resDir: join(root, 'app/src/main/res') });
 

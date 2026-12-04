@@ -1,0 +1,92 @@
+package com.cinehype.stream;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/** JVM unit tests for the player's pure rules. Run in CI by ./gradlew testReleaseUnitTest. */
+public class PlayerRulesTest {
+
+    @Test
+    public void adRequestsAreRecognisedByUrlShape() {
+        assertTrue(PlayerRules.isAdRequest("https://securepubads.g.doubleclick.net/gampad/ads?x=1"));
+        assertTrue(PlayerRules.isAdRequest("https://cdn.POPADS.net/pop.js"));
+        assertFalse(PlayerRules.isAdRequest("https://cdn.example.com/hls/master.m3u8"));
+        assertFalse(PlayerRules.isAdRequest(null));
+        assertFalse(PlayerRules.isAdRequest(""));
+    }
+
+    @Test
+    public void directVideoUrls() {
+        assertTrue(PlayerRules.isDirectVideoUrl("https://x.test/a/master.m3u8?token=1"));
+        assertTrue(PlayerRules.isDirectVideoUrl("https://x.test/video.MP4"));
+        assertTrue(PlayerRules.isDirectVideoUrl("https://x.test/manifest.mpd"));
+        assertTrue(PlayerRules.isDirectVideoUrl("https://x.test/hls/abc"));
+        assertFalse(PlayerRules.isDirectVideoUrl("https://x.test/embed/123"));
+        assertFalse(PlayerRules.isDirectVideoUrl(null));
+    }
+
+    @Test
+    public void episodeNumbersMatchAcrossFormats() {
+        assertTrue(PlayerRules.episodeNumbersMatch("3", "3"));
+        assertTrue(PlayerRules.episodeNumbersMatch("3", " 3.0 "));
+        assertTrue(PlayerRules.episodeNumbersMatch("Special", "special"));
+        assertFalse(PlayerRules.episodeNumbersMatch("3", "4"));
+        assertFalse(PlayerRules.episodeNumbersMatch(null, "4"));
+    }
+
+    @Test
+    public void speedLabels() {
+        assertEquals("1x", PlayerRules.formatSpeed(1f));
+        assertEquals("2x", PlayerRules.formatSpeed(2f));
+        assertEquals("1.25x", PlayerRules.formatSpeed(1.25f));
+        assertEquals("0.5x", PlayerRules.formatSpeed(0.5f));
+    }
+
+    @Test
+    public void trackLabelsLoseReleaseTagsAndIds() {
+        assertEquals("English", PlayerRules.cleanTrackLabel("English [AMZN]"));
+        assertEquals("Hindi", PlayerRules.cleanTrackLabel("Hindi ([HIDI])"));
+        assertNull(PlayerRules.cleanTrackLabel("0:1/8219"));
+        assertNull(PlayerRules.cleanTrackLabel("[SDH]"));
+        assertNull(PlayerRules.cleanTrackLabel(null));
+    }
+
+    @Test
+    public void qualityHeightReadsLikeTheWebSide() {
+        assertEquals(0, PlayerRules.qualityHeight("Auto"));
+        assertEquals(0, PlayerRules.qualityHeight(null));
+        assertEquals(1080, PlayerRules.qualityHeight("1080p"));
+        assertEquals(720, PlayerRules.qualityHeight("720p HD"));
+        assertEquals(2160, PlayerRules.qualityHeight("4K"));
+        assertEquals(2160, PlayerRules.qualityHeight("UHD"));
+        assertEquals(4320, PlayerRules.qualityHeight("8K"));
+        assertEquals(1440, PlayerRules.qualityHeight("2K"));
+        assertEquals(1080, PlayerRules.qualityHeight("Full HD"));
+        assertEquals(720, PlayerRules.qualityHeight("HD"));
+        assertEquals(480, PlayerRules.qualityHeight("SD"));
+        assertEquals(0, PlayerRules.qualityHeight("best"));
+    }
+
+    @Test
+    public void subtitleMimeTypeFollowsTheExtension() {
+        assertEquals(PlayerRules.MIME_SUBRIP, PlayerRules.subtitleMimeType("https://x.test/en.srt?sig=1"));
+        assertEquals(PlayerRules.MIME_SUBRIP, PlayerRules.subtitleMimeType("https://subs.strem.io/abc"));
+        assertEquals(PlayerRules.MIME_SSA, PlayerRules.subtitleMimeType("https://x.test/en.ASS"));
+        assertEquals(PlayerRules.MIME_TTML, PlayerRules.subtitleMimeType("https://x.test/en.dfxp"));
+        assertEquals(PlayerRules.MIME_VTT, PlayerRules.subtitleMimeType("https://x.test/en.vtt"));
+        assertEquals(PlayerRules.MIME_VTT, PlayerRules.subtitleMimeType("https://x.test/subtitle?id=3"));
+    }
+
+    @Test
+    public void bufferBudgetStaysBetween24And192Mb() {
+        int mb = 1024 * 1024;
+        assertEquals(24 * mb, BufferBudget.forHeap(0));
+        assertEquals(24 * mb, BufferBudget.forHeap(64L * mb));
+        assertEquals((int) (256L * mb * 3 / 10), BufferBudget.forHeap(256L * mb));
+        assertEquals(192 * mb, BufferBudget.forHeap(4096L * mb));
+    }
+}

@@ -1,0 +1,119 @@
+package com.cinehype.stream;
+
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * The player's pure decisions: no Android, no ExoPlayer, no state. Kept out of ExoPlayerActivity so
+ * they can be unit tested on the JVM (android-overrides/test/java/PlayerRulesTest.java runs in CI).
+ */
+final class PlayerRules {
+    private PlayerRules() { }
+
+    private static final String[] AD_HOSTS = new String[] {
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+        "adservice", "popads.net", "popcash.net", "adsterra.com",
+        "propellerads.com", "exoclick.com", "juicyads.com", "bet365",
+        "yandex.ru/ads", "histats.com", "pagead", "adsystem", "onclickads",
+        "clck.ru", "adtng.com", "trafficjunky", "syndication", "adk2",
+        "reklam", "popunder", "banner", "pushnotification", "coin-hive"
+    };
+
+    // Same strings as androidx.media3.common.MimeTypes (PlayerRulesTest checks they still match).
+    static final String MIME_VTT = "text/vtt";
+    static final String MIME_SUBRIP = "application/x-subrip";
+    static final String MIME_SSA = "text/x-ssa";
+    static final String MIME_TTML = "application/ttml+xml";
+
+    /** An ad, tracker or pop-under request, by URL shape (the sniffer never takes one as the stream). */
+    static boolean isAdRequest(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String lower = url.toLowerCase(Locale.ROOT);
+        for (String host : AD_HOSTS) {
+            if (lower.contains(host)) return true;
+        }
+        return false;
+    }
+
+    /** A URL that is the video itself (HLS, DASH or a file) rather than a page. */
+    static boolean isDirectVideoUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String lower = url.toLowerCase(Locale.ROOT);
+        String path = lower.split("\\?")[0];
+        return path.endsWith(".m3u8") ||
+               path.endsWith(".mpd") ||
+               path.endsWith(".mp4") ||
+               path.endsWith(".webm") ||
+               path.endsWith(".mkv") ||
+               lower.contains(".m3u8") ||
+               lower.contains("/hls/") ||
+               lower.contains("/m3u8/");
+    }
+
+    /** "3" and "3.0" and " 3 " are the same episode. */
+    static boolean episodeNumbersMatch(String a, String b) {
+        if (a == null || b == null) return false;
+        if (a.equals(b) || a.trim().equalsIgnoreCase(b.trim())) return true;
+        try {
+            return Double.parseDouble(a.trim()) == Double.parseDouble(b.trim());
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /** 1.0 -> "1x", 1.25 -> "1.25x". */
+    static String formatSpeed(float speed) {
+        return (speed == Math.round(speed) ? String.valueOf(Math.round(speed)) : String.valueOf(speed)) + "x";
+    }
+
+    /**
+     * A subtitle name fit to show: release tags ("[AMZN]", "([HIDI])") removed, and null for a name
+     * that is only an id ("0:1/8219") so the language or a plain "Subtitles N" is used instead.
+     */
+    static String cleanTrackLabel(String raw) {
+        if (raw == null) return null;
+        String label = raw.replaceAll("\\(\\s*\\[[^\\]]*\\]\\s*\\)", "")
+                .replaceAll("\\[[^\\]]*\\]", "")
+                .replaceAll("\\(\\s*\\)", "")
+                .replaceAll("\\s{2,}", " ")
+                .trim();
+        if (label.isEmpty() || label.matches("[\\d\\s:/._#-]+")) return null;
+        return label;
+    }
+
+    /**
+     * Height a "Default Quality" setting stands for ("1080p" -> 1080, "4K" -> 2160), or 0 for "Auto"
+     * or anything unreadable. Same reading as streamkit/core/quality.ts on the web side.
+     */
+    static int qualityHeight(String label) {
+        if (label == null) return 0;
+        String s = label.trim().toLowerCase(Locale.ROOT);
+        if (s.isEmpty() || s.equals("auto")) return 0;
+        if (s.matches(".*\\b8k\\b.*")) return 4320;
+        if (s.matches(".*\\b(4k|uhd)\\b.*")) return 2160;
+        if (s.matches(".*\\b2k\\b.*")) return 1440;
+        Matcher m = Pattern.compile("\\d{3,4}").matcher(s);
+        if (m.find()) {
+            try { return Integer.parseInt(m.group()); } catch (NumberFormatException ignored) { return 0; }
+        }
+        if (s.contains("fhd") || s.contains("full hd")) return 1080;
+        if (s.matches(".*\\bhd\\b.*")) return 720;
+        if (s.matches(".*\\bsd\\b.*")) return 480;
+        return 0;
+    }
+
+    /**
+     * Subtitle format from the file name. A wrong MIME type makes ExoPlayer silently render nothing,
+     * so VTT is only the default when the extension does not say otherwise.
+     */
+    static String subtitleMimeType(String url) {
+        String lower = url == null ? "" : url.toLowerCase(Locale.US);
+        int query = lower.indexOf('?');
+        String path = query >= 0 ? lower.substring(0, query) : lower;
+        if (path.endsWith(".srt") || lower.contains("strem.io/")) return MIME_SUBRIP;
+        if (path.endsWith(".ssa") || path.endsWith(".ass")) return MIME_SSA;
+        if (path.endsWith(".ttml") || path.endsWith(".dfxp") || path.endsWith(".xml")) return MIME_TTML;
+        return MIME_VTT;
+    }
+}
