@@ -196,41 +196,33 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const activeTab = tabs.some(t => t.id === tab) ? tab : tabs[0].id;
 
   return (
-    <div className="screen-scroll" style={{ paddingBottom: '40px', position: 'relative' }}>
-      <div style={{ position: 'relative', width: '100%', height: '280px' }}>
-        <FadeImage src={shown.backdrop || shown.poster} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-        <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(9,9,15,0.55) 0%, rgba(9,9,15,0.82) 70%, var(--bg-main) 100%)' }} />
-        <div style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 'calc(var(--safe-top) + 12px) 20px 0 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', zIndex: 20 }}>
+    <div className="screen-scroll detail-screen">
+      <div className="detail-backdrop">
+        <FadeImage src={shown.backdrop || shown.poster} alt="" className="detail-backdrop-img" />
+        <div className="detail-backdrop-shade" />
+        <div className="detail-topbar">
           <button
             onClick={() => { hapticLight(); onBack(); }}
-            className="interactive glass-pill-dark"
+            className="interactive glass-pill-dark detail-icon-btn"
             aria-label="Back"
-            style={{ width: '42px', height: '42px', borderRadius: 'var(--radius-pill)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 14px rgba(0,0,0,0.45)' }}
           >
             <ArrowLeft size={20} />
           </button>
 
-          <div style={{ display: 'flex', gap: '10px' }}>
+          <div className="detail-topbar-actions">
             {trailer && (
               <button
                 onClick={() => { hapticLight(); setTrailerOpen(true); }}
-                className="interactive glass-pill-dark"
+                className="interactive glass-pill-dark detail-icon-btn"
                 aria-label="Watch trailer"
-                style={{ width: '42px', height: '42px', borderRadius: 'var(--radius-pill)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 14px rgba(0,0,0,0.45)' }}
               >
                 <Clapperboard size={20} />
               </button>
             )}
             <button
               onClick={() => { if (!saved) hapticSuccess(); else hapticLight(); toggleBookmark(media); }}
-              className="interactive glass-pill-dark"
+              className={`interactive glass-pill-dark detail-icon-btn detail-list-btn${saved ? ' saved' : ''}`}
               aria-label={saved ? 'In My List' : 'Add to My List'}
-              style={{
-                width: '42px', height: '42px', borderRadius: 'var(--radius-pill)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                boxShadow: saved ? '0 4px 16px var(--accent-shadow)' : '0 4px 14px rgba(0,0,0,0.45)',
-                background: saved ? 'linear-gradient(135deg, #ff3b45 0%, #e50914 100%)' : undefined,
-                color: saved ? '#ffffff' : 'var(--text-primary)'
-              }}
             >
               {saved ? <Check size={20} /> : <Plus size={20} />}
             </button>
@@ -238,18 +230,14 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         </div>
       </div>
 
-      <div style={{ padding: '0 20px', marginTop: '-74px', position: 'relative', zIndex: 10 }}>
-        <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-end', marginBottom: '16px' }}>
-          <div id="detail-poster-target" style={{ flexShrink: 0 }}>
-            <FadeImage
-              src={shown.poster}
-              alt={shown.title}
-              style={{ width: '108px', height: '154px', objectFit: 'cover', borderRadius: 'var(--radius-md)', boxShadow: 'var(--card-shadow-hover)', border: '1px solid rgba(255, 255, 255, 0.16)', display: 'block' }}
-            />
+      <div className="detail-body">
+        <div className="detail-heading">
+          <div id="detail-poster-target" className="detail-poster-slot">
+            <FadeImage src={shown.poster} alt={shown.title} className="detail-poster" />
           </div>
-          <div style={{ flex: 1, paddingBottom: '4px', minWidth: 0 }}>
-            <h1 style={{ fontSize: '22px', fontWeight: 800, color: 'var(--text-primary)', lineHeight: '1.25', letterSpacing: '-0.3px' }}>{shown.title}</h1>
-            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px', fontWeight: 600 }}>
+          <div className="detail-heading-text">
+            <h1 className="detail-title">{shown.title}</h1>
+            <div className="detail-meta">
               {metaParts.join('  •  ')}
             </div>
           </div>
@@ -259,8 +247,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
           // Announced, not out yet (Coming Soon): nothing can play; My List keeps it at hand.
           <div
             role="status"
-            className="glass-panel"
-            style={{ width: '100%', padding: '13px', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: 'var(--text-primary)', fontSize: '15px', fontWeight: 800, marginBottom: '12px', position: 'relative', zIndex: 2 }}
+            className="glass-panel detail-coming-soon"
           >
             <CalendarClock size={20} color="var(--accent-primary)" aria-hidden="true" />
             <span>Coming {shortDate(shown.releaseDate) || 'soon'}</span>
@@ -268,8 +255,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         ) : (
           <button
             onClick={() => { hapticMedium(); handlePlay(); }}
-            className="interactive"
-            style={{ width: '100%', padding: '13px', borderRadius: 'var(--radius-md)', background: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: '#000000', fontSize: '15px', fontWeight: 800, marginBottom: '12px', boxShadow: '0 8px 24px rgba(255, 255, 255, 0.18)', position: 'relative', zIndex: 2 }}
+            className="interactive detail-play"
           >
             <Play size={20} fill="#000" />
             <span>{playLabel}</span>
@@ -289,8 +275,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                 if (!rec || failed) startDownload(media).catch(err => console.warn('[downloads] start failed:', err));
                 else void removeDownload(rec.id);
               }}
-              className="interactive glass-panel"
-              style={{ position: 'relative', width: '100%', padding: '12px', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: 'var(--text-primary)', fontSize: '14px', fontWeight: 700, marginBottom: '12px', border: 'none', overflow: 'hidden' }}
+              className="interactive glass-panel detail-download"
             >
               {done ? <Check size={18} /> : failed ? <RotateCw size={17} /> : <Download size={18} />}
               <span>{label}</span>
