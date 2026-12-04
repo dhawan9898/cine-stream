@@ -146,3 +146,53 @@ test('a title removed while a sync is running stays removed (here and in the clo
   assert.deepEqual(state.history, [{ id: 2, at: 6 }]);
   assert.deepEqual(server.rows.get('history'), [{ id: 2, at: 6 }]);
 });
+
+// A device that signed in earlier and whose access token has run out.
+function expiredDevice(fetchImpl: typeof fetch) {
+  const store = new Map<string, string>([[
+    'cinestream_cloud_session',
+    JSON.stringify({ accessToken: 'old', refreshToken: 'ref', expiresAt: Date.now() - 1000, user: { id: 'u1', email: 'a@b.c' } })
+  ]]);
+  const state: Record<string, unknown> = { history: [{ id: 1, at: 5 }], bookmarks: [] };
+  const sync = createCloudSync({
+    app: 'cinestream', url: 'https://project.supabase.test', anonKey: 'k'.repeat(40),
+    collections: { history, bookmarks: list },
+    read: async () => structuredClone(state),
+    write: async next => { Object.assign(state, structuredClone(next)); },
+    fetchImpl,
+    storage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); }, removeItem: k => { store.delete(k); } }
+  });
+  return { sync, state, store };
+}
+
+test('an expired access token is refreshed before syncing, and the new session is kept', async () => {
+  const server = fakeSupabase();
+  const { sync, store } = expiredDevice(server.fetchImpl);
+  await sync.syncNow();
+  assert.ok(server.calls.indexOf('POST /auth/v1/token') >= 0, 'refreshed');
+  assert.ok(server.calls.indexOf('POST /auth/v1/token') < server.calls.findIndex(c => c.includes('user_data')), 'before touching data');
+  assert.equal(JSON.parse(store.get('cinestream_cloud_session')!).accessToken, 'tok');
+  assert.equal(sync.getStatus().user?.id, 'u1');
+});
+
+test('a revoked refresh token signs the device out instead of retrying forever', async () => {
+  const server = fakeSupabase();
+  const revoked = (async (input: RequestInfo | URL, init?: RequestInit) => (
+    String(input).includes('/auth/v1/token')
+      ? new Response(JSON.stringify({ error_description: 'Invalid Refresh Token' }), { status: 400 })
+      : server.fetchImpl(input, init)
+  )) as typeof fetch;
+  const { sync, store } = expiredDevice(revoked);
+  await sync.syncNow();
+  assert.equal(sync.getStatus().user, null);
+  assert.equal(store.get('cinestream_cloud_session') ?? null, null);
+  assert.ok(!server.calls.some(c => c.includes('user_data')), 'no data sent with a dead session');
+});
+
+test('no connection while refreshing keeps the device signed in for the next try', async () => {
+  const offline = (async () => { throw new TypeError('Failed to fetch'); }) as typeof fetch;
+  const { sync, store } = expiredDevice(offline);
+  await sync.syncNow();
+  assert.equal(sync.getStatus().user?.id, 'u1');
+  assert.ok(store.get('cinestream_cloud_session'));
+});
