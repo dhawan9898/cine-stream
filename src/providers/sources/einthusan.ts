@@ -74,14 +74,14 @@ export class EinthusanExtractor extends BaseExtractor {
     if (signal?.aborted) return null;
     const rawQuery = title || originalTitle;
     if (!rawQuery) return null;
-    const query = rawQuery.replace(/[:\-]/g, ' ').replace(/\s+/g, ' ').trim();
+    const query = rawQuery.replace(/[:-]/g, ' ').replace(/\s+/g, ' ').trim();
 
     const langCode = (language || '').toLowerCase().split('-')[0];
     const langSlug = LANG_MAP[langCode] || 'hindi';
     const langName = DISPLAY_LANGS[langSlug] || 'Hindi';
 
     const matched = await idMapper.map('einthusan', { tmdbId, type, title: query, originalTitle, year }, async (q: string) => {
-      const cleanQ = q.replace(/[:\-]/g, ' ').replace(/\s+/g, ' ').trim();
+      const cleanQ = q.replace(/[:-]/g, ' ').replace(/\s+/g, ' ').trim();
       return searchMirrors([this.mainUrl, ...this.mirrors], async base => {
         const searchUrl = `${base}/movie/results/?lang=${langSlug}&query=${encodeURIComponent(cleanQ)}`;
         const html = await this.httpGet(searchUrl, { Referer: `${base}/` }, { signal, timeoutMs: 3500 });

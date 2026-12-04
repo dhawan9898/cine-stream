@@ -50,10 +50,10 @@ export class DesiCinemasExtractor extends BaseExtractor {
     if (signal?.aborted) return null;
     const rawQuery = title || originalTitle;
     if (!rawQuery) return null;
-    const query = rawQuery.replace(/[:\-]/g, ' ').replace(/\s+/g, ' ').trim();
+    const query = rawQuery.replace(/[:-]/g, ' ').replace(/\s+/g, ' ').trim();
 
     const matched = await idMapper.map('desicinemas', { tmdbId, type, title: query, originalTitle, year }, async (q: string) => {
-      const cleanQ = q.replace(/[:\-]/g, ' ').replace(/\s+/g, ' ').trim();
+      const cleanQ = q.replace(/[:-]/g, ' ').replace(/\s+/g, ' ').trim();
       return searchMirrors([this.mainUrl, ...this.mirrors], async base => {
         const searchUrl = `${base}/?s=${encodeURIComponent(cleanQ)}`;
         const html = await this.httpGet(searchUrl, { Referer: `${base}/` }, { signal, timeoutMs: 3000 });

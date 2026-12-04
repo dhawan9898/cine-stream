@@ -1143,6 +1143,8 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
             bottomAction('episodes', <Layers size={22} />, 'Episodes', () => setShowEpisodeMenu(true))}
           {bottomAction('audio', <MessageSquareText size={22} />, 'Audio & Subtitles', () => setShowAudioPanel(true))}
           {hasNextEpisode && onNextEpisode &&
+            // bottomAction only calls playNextEpisode from the button's click handler, never during render.
+            // oxlint-disable-next-line react/refs
             bottomAction('next', <SkipForward size={22} />, 'Next Ep.', playNextEpisode)}
         </div>
       </div>

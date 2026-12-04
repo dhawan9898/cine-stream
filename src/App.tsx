@@ -1,7 +1,7 @@
 // App.tsx - CineStream shell: four tabs that stay mounted (state and scroll
 // position are kept), title/browse pages that slide over them, a floating
 // glass dock, and the player.
-import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, lazy, Suspense } from 'react';
 import { Home, Search, Library, Settings, DownloadCloud, Sparkles, X } from 'lucide-react';
 import { HomeScreen } from './pages/HomeScreen.tsx';
 import { checkForUpdate, fetchReleaseNotes, type UpdateInfo } from './services/updateService.ts';
@@ -97,9 +97,13 @@ export const App: React.FC = () => {
     if (getWatchHistory().length > 0) { markOnboardingDone(PICKED_GENRES_KEY); return false; }
     return true;
   });
-  const [showWhatsNew, setShowWhatsNew] = useState(false);
-  const [whatsNewNotes, setWhatsNewNotes] = useState<string | null>(null);
   const currentVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.0.1';
+  // Shown once after an update: the last version this device saw differs from this one.
+  const [showWhatsNew, setShowWhatsNew] = useState(() => {
+    const lastVersion = localStorage.getItem('cinestream_last_seen_version');
+    return lastVersion !== null && lastVersion !== currentVersion;
+  });
+  const [whatsNewNotes, setWhatsNewNotes] = useState<string | null>(null);
 
   useEffect(() => {
     // Quiet launch update check
@@ -107,12 +111,11 @@ export const App: React.FC = () => {
       if (info) setAvailableUpdate(info);
     }).catch(() => {});
 
-    // Check if new version installed
+    // First launch: remember this version. After an update: fetch the notes for the dialog.
     const lastVersion = localStorage.getItem('cinestream_last_seen_version');
     if (!lastVersion) {
       localStorage.setItem('cinestream_last_seen_version', currentVersion);
     } else if (lastVersion !== currentVersion) {
-      setShowWhatsNew(true);
       fetchReleaseNotes(currentVersion).then(setWhatsNewNotes);
     }
   }, [currentVersion]);
@@ -134,10 +137,14 @@ export const App: React.FC = () => {
 
   // History is the single source of truth for back: every in-app "back" calls
   // history.back() and popstate decides what stays on screen.
+  // Mirrors of state for event handlers (popstate, Android back), updated after each render and
+  // before the browser can deliver any event.
   const layersRef = useRef<Layer[]>([]);
-  layersRef.current = layers;
   const tabRef = useRef(tab);
-  tabRef.current = tab;
+  useLayoutEffect(() => {
+    layersRef.current = layers;
+    tabRef.current = tab;
+  });
 
   const dropLayers = useCallback((keep: number) => {
     const removed = layersRef.current.slice(keep);
@@ -250,13 +257,15 @@ export const App: React.FC = () => {
   // player, a title/browse page, or a tab -> Home) and returns true. Only on
   // Home (nothing left to close) does the app go to the background.
   const backStepRef = useRef<() => boolean>(() => false);
-  backStepRef.current = () => {
-    if (handleLayerBack()) return true;
-    if (activePlayer) { handleClosePlayer(); return true; }
-    if (layersRef.current.length > 0) { closeTopLayer(); return true; }
-    if (tab !== 'home') { switchTab('home'); return true; }
-    return false;
-  };
+  useLayoutEffect(() => {
+    backStepRef.current = () => {
+      if (handleLayerBack()) return true;
+      if (activePlayer) { handleClosePlayer(); return true; }
+      if (layersRef.current.length > 0) { closeTopLayer(); return true; }
+      if (tab !== 'home') { switchTab('home'); return true; }
+      return false;
+    };
+  });
   useEffect(() => {
     const w = window as unknown as { __cinestreamBack?: () => boolean };
     w.__cinestreamBack = () => backStepRef.current();

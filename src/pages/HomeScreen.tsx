@@ -190,15 +190,17 @@ const ItemRail: React.FC<{
 
 // "Because you watched X": TMDB recommendations for the latest title in history.
 const BecauseYouWatched: React.FC<{ seed: WatchHistoryItem; watched: Set<string>; filter: TypeFilter; onSelectMedia: (m: MediaItem) => void; onPreview: (m: MediaItem) => void }> = ({ seed, watched, filter, onSelectMedia, onPreview }) => {
-  const [items, setItems] = useState<MediaItem[]>([]);
+  // Kept with the seed they belong to, so a new seed shows nothing until its own list arrives.
+  const seedKey = `${seed.type}-${seed.id}`;
+  const [loaded, setLoaded] = useState<{ key: string; items: MediaItem[] }>({ key: '', items: [] });
   useEffect(() => {
     let cancelled = false;
-    setItems([]);
     getRecommendations(seed.id, seed.type)
-      .then(list => { if (!cancelled) { setItems(list); warmStreams(list, 3); } })
+      .then(list => { if (!cancelled) { setLoaded({ key: `${seed.type}-${seed.id}`, items: list }); warmStreams(list, 3); } })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [seed.id, seed.type]);
+  const items = loaded.key === seedKey ? loaded.items : [];
   // Titles already watched, or marked "Not interested", are not suggestions.
   useSyncExternalStore(subscribeDismissed, dismissedVersion);
   const out = getDismissed(NOT_INTERESTED_KEY);
