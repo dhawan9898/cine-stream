@@ -116,4 +116,20 @@ final class PlayerRules {
         if (path.endsWith(".ttml") || path.endsWith(".dfxp") || path.endsWith(".xml")) return MIME_TTML;
         return MIME_VTT;
     }
+
+    /**
+     * Whether a language variant ("Telugu", "Hindi + Telugu") is already among the audio tracks the
+     * playing file carries ("Telugu", "English (5.1)"): then the Audio menu does not list it twice.
+     */
+    static boolean languageCovered(String variantLabel, java.util.Collection<String> trackLabels) {
+        if (variantLabel == null || trackLabels == null) return false;
+        java.util.Set<String> have = new java.util.HashSet<>();
+        for (String t : trackLabels) {
+            if (t != null) have.add(t.replace("(5.1)", "").trim().toLowerCase(Locale.US));
+        }
+        for (String part : variantLabel.toLowerCase(Locale.US).split("\\s*[+/,&]\\s*")) {
+            if (!part.trim().isEmpty() && have.contains(part.trim())) return true;
+        }
+        return false;
+    }
 }

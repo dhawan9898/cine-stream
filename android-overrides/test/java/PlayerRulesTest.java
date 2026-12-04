@@ -89,4 +89,15 @@ public class PlayerRulesTest {
         assertEquals((int) (256L * mb * 3 / 10), BufferBudget.forHeap(256L * mb));
         assertEquals(192 * mb, BufferBudget.forHeap(4096L * mb));
     }
+
+    @Test
+    public void audioVariantsAlreadyInTheFileAreNotListedTwice() {
+        java.util.List<String> tracks = java.util.Arrays.asList("Telugu", "English (5.1)");
+        assertTrue(PlayerRules.languageCovered("Telugu", tracks));
+        assertTrue(PlayerRules.languageCovered("english", tracks));
+        assertTrue(PlayerRules.languageCovered("Hindi + Telugu", tracks));
+        assertFalse(PlayerRules.languageCovered("Tamil", tracks));
+        assertFalse(PlayerRules.languageCovered(null, tracks));
+        assertFalse(PlayerRules.languageCovered("Tamil", null));
+    }
 }

@@ -1619,7 +1619,19 @@ public class ExoPlayerActivity extends AppCompatActivity {
                 }));
             }
         }
-        if (audioRows.size() <= 1 && audioVariants.size() > 1) {
+        if (audioRows.size() > 1) {
+            // The file carries several languages: also list other releases' languages it lacks (e.g. a
+            // Telugu release from another source next to an English + Hindi file).
+            java.util.List<String> trackLabels = new java.util.ArrayList<>();
+            for (MenuRow row : audioRows) trackLabels.add(row.label);
+            for (AudioVariant variant : audioVariants) {
+                if (variant.url.equals(currentAudioUrl) || PlayerRules.languageCovered(variant.label, trackLabels)) continue;
+                audioRows.add(new MenuRow(variant.label, false, () -> {
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    switchAudioVariant(variant);
+                }));
+            }
+        } else if (audioVariants.size() > 1) {
             audioRows.clear();
             for (AudioVariant variant : audioVariants) {
                 audioRows.add(new MenuRow(variant.label, variant.url.equals(currentAudioUrl), () -> {
