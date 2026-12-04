@@ -71,3 +71,8 @@ test('a failed update check throws with the HTTP status', async () => {
   const failing = (async () => new Response('', { status: 403 })) as unknown as typeof fetch;
   await assert.rejects(checkForUpdate('x/y', '3.0.47', 'stable', failing), /HTTP 403/);
 });
+
+test('the update card gets the changes as plain bullet lines, not the raw release body', () => {
+  const info = pickUpdate([rel('v3.0.50', { body: "## CineStream v3.0.50\n\n### What's changed\n#### Faster start\n\nDetails.\n\n### Install\nDownload it." })], '3.0.47', 'x/y');
+  assert.equal(info?.releaseNotes, '• Faster start');
+});

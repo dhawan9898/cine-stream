@@ -1,6 +1,13 @@
 // updateService.ts - In-app APK updates from GitHub releases
 import { Capacitor } from '@capacitor/core';
 import { DownloadsPlugin } from '../plugins/downloadsPlugin.ts';
+import { userFacingNotes } from './releaseNotes.ts';
+
+/** The release's changes as "• " lines for the update card in Settings. */
+function notesForUpdateCard(body: string | undefined): string {
+  const { items, more } = userFacingNotes(body);
+  return [...items.map(i => `• ${i}`), ...(more ? [`…and ${more} more`] : [])].join('\n');
+}
 
 export interface UpdateInfo {
   version: string;
@@ -96,7 +103,7 @@ export function pickUpdate(releases: GitHubRelease[], currentVersion: string, re
     version: versionOf(best),
     tagName,
     releaseName: best.name || tagName,
-    releaseNotes: best.body || '',
+    releaseNotes: notesForUpdateCard(best.body),
     apkUrl: apk.browser_download_url!,
     size: apk.size,
     publishedAt: best.published_at || '',

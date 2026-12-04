@@ -157,8 +157,8 @@ await step('search result opens its title page', async () => {
 
 await step('hero Info opens a title page', async () => {
   await goTab('Home');
-  // The hero carousel advances on a timer, so the button never holds still for Playwright's stability check.
-  await page.getByText('Info', { exact: true }).first().click({ force: true });
+  // The carousel holds still while the pointer is over it, so the Info button is stable to click.
+  await page.getByText('Info', { exact: true }).first().click();
   await titlePage().waitFor();
 });
 
@@ -178,6 +178,8 @@ await step('"What\'s new" shows once after an update', async () => {
   await page.evaluate(() => localStorage.setItem('cinestream_last_seen_version', '0.0.1'));
   await page.reload({ waitUntil: 'load' });
   await page.getByText(/What's New in v/).waitFor();
+  await page.getByRole('dialog').getByText('Faster start', { exact: true }).waitFor();
+  if (await page.getByRole('dialog').getByText(/#|What's changed/).count()) throw new Error('raw release notes shown');
   await page.getByText('Got It', { exact: true }).click();
   await page.getByText(/What's New in v/).waitFor({ state: 'hidden' });
   await page.reload({ waitUntil: 'load' });

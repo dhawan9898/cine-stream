@@ -2,7 +2,8 @@
 // position are kept), title/browse pages that slide over them, a floating
 // glass dock, and the player.
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, lazy, Suspense } from 'react';
-import { Home, Search, Library, Settings, DownloadCloud, Sparkles, X } from 'lucide-react';
+import { Home, Search, Library, Settings, DownloadCloud, X } from 'lucide-react';
+import { WhatsNewDialog } from './components/WhatsNewDialog.tsx';
 import { HomeScreen } from './pages/HomeScreen.tsx';
 import { checkForUpdate, fetchReleaseNotes, type UpdateInfo } from './services/updateService.ts';
 import { ErrorBoundary, ScreenBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
@@ -404,48 +405,8 @@ export const App: React.FC = () => {
           </ScreenBoundary>
         )}
 
-        {/* What's new dialog once after update */}
-        {showWhatsNew && (
-          <div style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 200,
-            background: 'rgba(0,0,0,0.8)',
-            backdropFilter: 'blur(8px)',
-            WebkitBackdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '24px'
-          }}>
-            <div className="glass-panel animate-pop-in" style={{
-              maxWidth: '380px',
-              width: '100%',
-              borderRadius: '16px',
-              padding: '22px',
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border-subtle)',
-              boxShadow: '0 12px 36px rgba(0,0,0,0.7)'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
-                <Sparkles size={22} color="var(--accent-primary)" />
-                <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>
-                  What's New in v{currentVersion}
-                </h3>
-              </div>
-              <p style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: '18px', whiteSpace: 'pre-wrap', maxHeight: '45vh', overflowY: 'auto' }}>
-                {whatsNewNotes ?? 'This version includes fixes and improvements.'}
-              </p>
-              <button
-                onClick={dismissWhatsNew}
-                className="interactive btn-primary"
-                style={{ width: '100%', padding: '12px', borderRadius: '10px', fontSize: '14px', fontWeight: 700 }}
-              >
-                Got It
-              </button>
-            </div>
-          </div>
-        )}
+        {/* What's new: once after an update. */}
+        <WhatsNewDialog open={showWhatsNew} version={currentVersion} notes={whatsNewNotes} onClose={dismissWhatsNew} />
       </div>
     </ErrorBoundary>
   );

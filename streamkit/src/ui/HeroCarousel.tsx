@@ -1,16 +1,20 @@
 // HeroCarousel.tsx - Netflix-style featured banner: swipe between the top
 // titles (native scroll-snap, so it tracks the finger 1:1), with page dots and
-// an auto-advance that steps aside while the user is touching it or a screen
-// covers it. Each slide is its own card, so a swipe moves the whole tile.
+// an auto-advance that steps aside while the user is touching, hovering or focusing it, when a
+// screen covers it, and when Reduce Motion is on. A press that lands while an auto-advance is
+// sliding brings back the slide the user saw, so a button never acts on the next title. Each slide is its own card, so a swipe moves the whole tile.
 // Data-agnostic: each app maps its own items to HeroSlide.
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, Plus, Check, Info } from 'lucide-react';
 import { FadeImage } from './FadeImage.tsx';
+import { prefersReducedMotion } from '../core/motion.ts';
 
 const AUTO_ADVANCE_MS = 6000;
 // After a manual swipe, wait this long before auto-advancing again.
 const USER_IDLE_MS = 10000;
 const HERO_HEIGHT = 400;
+// Longer than a smooth scroll to the next slide takes.
+const ADVANCE_SLIDE_MS = 700;
 
 export interface HeroSlide {
   key: string;
@@ -50,6 +54,10 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const lastTouchRef = useRef<number>(0);
+  // Pointer over the carousel, or focus inside it (keyboard, TV remote, screen reader).
+  const holdRef = useRef(false);
+  // While an auto-advance slides: the slide it left, and until when.
+  const advancingRef = useRef<{ from: number; until: number } | null>(null);
   const [index, setIndex] = useState<number>(0);
 
   // Current slide follows the scroll position (rAF-throttled).
@@ -81,16 +89,27 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
   useEffect(() => {
     if (slides.length < 2 || paused) return;
     const timer = window.setInterval(() => {
-      if (document.hidden || Date.now() - lastTouchRef.current < USER_IDLE_MS) return;
+      if (document.hidden || holdRef.current || prefersReducedMotion() || Date.now() - lastTouchRef.current < USER_IDLE_MS) return;
       const track = trackRef.current;
       if (!track) return;
       const current = Math.round(track.scrollLeft / slideStep(track));
+      advancingRef.current = { from: current, until: Date.now() + ADVANCE_SLIDE_MS };
       goTo((current + 1) % slides.length);
     }, AUTO_ADVANCE_MS);
     return () => window.clearInterval(timer);
   }, [slides.length, paused]);
 
   const markTouched = () => { lastTouchRef.current = Date.now(); };
+
+  // A press during an auto-advance: put back the slide that was on screen when the finger came down.
+  const onPress = () => {
+    markTouched();
+    const advancing = advancingRef.current;
+    advancingRef.current = null;
+    const track = trackRef.current;
+    if (!advancing || !track || Date.now() > advancing.until) return;
+    track.scrollTo({ left: advancing.from * slideStep(track), behavior: 'instant' });
+  };
 
   if (slides.length === 0) {
     return <div className="skeleton hero-carousel-container" style={{ height: `${HERO_HEIGHT}px` }} />;
@@ -103,9 +122,13 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
       <div
         ref={trackRef}
         className="hero-track"
-        onTouchStart={markTouched}
-        onPointerDown={markTouched}
+        onTouchStart={onPress}
+        onPointerDown={onPress}
         onWheel={markTouched}
+        onPointerEnter={e => { if (e.pointerType === 'mouse') holdRef.current = true; }}
+        onPointerLeave={e => { if (e.pointerType === 'mouse') holdRef.current = false; }}
+        onFocus={() => { holdRef.current = true; }}
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) holdRef.current = false; }}
       >
         {slides.map((slide, i) => (
           <div key={slide.key} className="hero-slide" style={{ height: `${HERO_HEIGHT}px` }}>
