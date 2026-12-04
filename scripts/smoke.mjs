@@ -143,6 +143,17 @@ await step('Settings: Get Beta Updates switches on and off', async () => {
   if (await page.evaluate(() => localStorage.getItem('cinestream_update_channel')) !== null) throw new Error('stable not saved');
 });
 
+await step('Settings: Default Quality offers 360p up to 4K and saves the pick', async () => {
+  const pane = activePane();
+  const pill = pane.getByRole('button', { name: '360p', exact: true });
+  await pill.scrollIntoViewIfNeeded();
+  for (const q of ['Auto', '4K', '1440p', '1080p', '720p', '480p']) await pane.getByRole('button', { name: q, exact: true }).first().waitFor();
+  await pill.click();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('cinestream_preferences') || '{}').defaultQuality);
+  if (saved !== '360p') throw new Error(`saved ${saved}`);
+  await pane.getByRole('button', { name: 'Auto', exact: true }).first().click();
+});
+
 await step('search finds titles', async () => {
   await goTab('Search');
   await activePane().locator('input').first().fill('movie');

@@ -30,7 +30,8 @@ const THEMES: { id: Theme; label: string }[] = [
 ];
 
 const QUALITIES = [
-  { id: 'Auto', label: 'Auto' }, { id: '1080p', label: '1080p' }, { id: '720p', label: '720p' }, { id: '480p', label: '480p' }
+  { id: 'Auto', label: 'Auto' }, { id: '2160p', label: '4K' }, { id: '1440p', label: '1440p' }, { id: '1080p', label: '1080p' },
+  { id: '720p', label: '720p' }, { id: '480p', label: '480p' }, { id: '360p', label: '360p' }
 ] as const;
 const DOWNLOAD_QUALITIES = [{ id: '1080', label: '1080p' }, { id: '720', label: '720p' }, { id: '480', label: '480p' }] as const;
 const HAPTIC_LEVELS: readonly { id: HapticIntensity; label: string }[] = [
@@ -243,6 +244,7 @@ export const SettingsScreen: React.FC = () => {
           <ChoiceRow
             first
             title="Default Quality"
+            hint="The highest quality a video starts in. Lower saves data; you can still change it while watching"
             options={QUALITIES}
             value={prefs.defaultQuality}
             onSelect={(q: string) => { hapticSelection(); update({ defaultQuality: q }); }}

@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { getUserPreferences } from '../services/historyService.ts';
+import { audioChoices, capLevelIndex, levelChoices, preferredAudioTrack, type AudioChoice, type QualityChoice } from '../services/trackMenus.ts';
 import './WebPlayer.css';
 
 export interface SubtitleTrack {
@@ -34,6 +35,10 @@ export interface StreamSource {
   intro?: SkipInterval;
   outro?: SkipInterval;
   spriteVtt?: string;
+  /** Language code ("te", "en") of the in-stream audio track to start on, when the stream has several. */
+  preferredAudio?: string;
+  /** Tallest rendition adaptive playback may pick (Default Quality / Data Saver); 0 or absent: no cap. */
+  maxHeight?: number;
 }
 
 // One entry of the in-player episode list (the current season, for a series).
@@ -147,6 +152,11 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
   const [selectedAudio, setSelectedAudio] = useState<string | null>(() =>
     (streamSource.audios?.find(a => a.url === streamSource.streamUrl) ?? streamSource.audios?.[0])?.label ?? null);
   const [showAudioPanel, setShowAudioPanel] = useState<boolean>(false);
+  // Renditions and languages inside the HLS playlist itself (when the source gave one URL for all).
+  const [hlsLevels, setHlsLevels] = useState<QualityChoice[]>([]);
+  const [hlsLevel, setHlsLevel] = useState<number>(-1);
+  const [hlsAudios, setHlsAudios] = useState<AudioChoice[]>([]);
+  const [hlsAudio, setHlsAudio] = useState<number>(-1);
   const [showSpeedPanel, setShowSpeedPanel] = useState<boolean>(false);
   const [showEpisodeMenu, setShowEpisodeMenu] = useState<boolean>(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -277,6 +287,10 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     || resetFor.subtitles !== streamSource.subtitles || resetFor.intro !== streamSource.intro
     || resetFor.outro !== streamSource.outro) {
     setResetFor(streamSource);
+    setHlsLevels([]);
+    setHlsLevel(-1);
+    setHlsAudios([]);
+    setHlsAudio(-1);
     setDuration(0);
     setCurrentTime(0);
     setBuffered(0);
@@ -409,7 +423,23 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
         if (data.levels.length > 0 && data.levels.every(l => !l.videoCodec && !l.width)) {
           setVideoTrackWarning('No video track in this stream (audio only or unsupported codec).');
         }
+        // Default Quality / Data Saver: adaptive playback stays at or under the allowed height.
+        hls.autoLevelCapping = capLevelIndex(data.levels, streamSource.maxHeight ?? 0);
+        setHlsLevels(levelChoices(data.levels));
+        setHlsLevel(-1);
         startPlayback();
+      });
+
+      // Languages carried inside the playlist: start on the preferred one, list them under Audio.
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
+        if (disposed) return;
+        setHlsAudios(audioChoices(data.audioTracks));
+        const wanted = preferredAudioTrack(data.audioTracks, streamSource.preferredAudio);
+        if (wanted >= 0 && wanted !== hls.audioTrack) hls.audioTrack = wanted;
+        setHlsAudio(wanted >= 0 ? wanted : hls.audioTrack);
+      });
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_event, data) => {
+        if (!disposed) setHlsAudio(data.id);
       });
 
       // Healthy again - a later hiccup gets the full retry budget.
@@ -468,7 +498,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
       video.removeAttribute('src');
       video.load();
     };
-  }, [streamSource.streamUrl, streamSource.referer, initialTime, reloadToken]);
+  }, [streamSource.streamUrl, streamSource.referer, streamSource.maxHeight, streamSource.preferredAudio, initialTime, reloadToken]);
 
   const retryStream = () => {
     advancedRef.current = false;
@@ -643,6 +673,22 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
       video.src = newUrl;
       video.addEventListener('loadedmetadata', resume, { once: true });
     }
+  };
+
+  // A rendition of the playing HLS stream (-1: adaptive, under the Default Quality cap). A picked one
+  // plays as is, like a pick in the native player's menu.
+  const selectHlsLevel = (level: number) => {
+    const hls = hlsRef.current;
+    if (!hls) return;
+    hls.currentLevel = level;
+    setHlsLevel(level);
+  };
+
+  const selectHlsAudio = (index: number) => {
+    const hls = hlsRef.current;
+    if (!hls) return;
+    hls.audioTrack = index;
+    setHlsAudio(index);
   };
 
   const switchAudio = (audioItem: { label: string; url: string; qualities?: { quality: string; url: string }[] }) => {
@@ -1265,6 +1311,21 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
                 </button>
               ))}
             </div>
+            {!(streamSource.audios && streamSource.audios.length > 1) && hlsAudios.length > 1 && (
+              <div className="nf-column">
+                <h3>Audio Track</h3>
+                {hlsAudios.map((item) => (
+                  <button
+                    key={item.index}
+                    onClick={() => selectHlsAudio(item.index)}
+                    className={`nf-option ${hlsAudio === item.index ? 'active' : ''}`}
+                  >
+                    <span className="nf-check">{hlsAudio === item.index && <Check size={18} />}</span>
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {streamSource.audios && streamSource.audios.length > 1 && (
               <div className="nf-column">
                 <h3>Audio Track</h3>
@@ -1291,6 +1352,28 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
                   >
                     <span className="nf-check">{selectedQuality === item.quality && <Check size={18} />}</span>
                     {item.quality}
+                  </button>
+                ))}
+              </div>
+            )}
+            {!hasQualityChoice && hlsLevels.length > 1 && (
+              <div className="nf-column">
+                <h3>Video Quality</h3>
+                <button
+                  onClick={() => selectHlsLevel(-1)}
+                  className={`nf-option ${hlsLevel === -1 ? 'active' : ''}`}
+                >
+                  <span className="nf-check">{hlsLevel === -1 && <Check size={18} />}</span>
+                  Auto
+                </button>
+                {hlsLevels.map((item) => (
+                  <button
+                    key={item.height}
+                    onClick={() => selectHlsLevel(item.level)}
+                    className={`nf-option ${hlsLevel === item.level ? 'active' : ''}`}
+                  >
+                    <span className="nf-check">{hlsLevel === item.level && <Check size={18} />}</span>
+                    {item.label}
                   </button>
                 ))}
               </div>

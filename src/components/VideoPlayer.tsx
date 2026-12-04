@@ -5,6 +5,7 @@ import { ArrowLeft, WifiOff, PlayCircle } from 'lucide-react';
 import { StreamLoading } from './StreamLoading.tsx';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { getTVSeasonEpisodes, type MediaItem, type EpisodeItem } from '../providers/cineHypeCore.ts';
+import { isMeteredConnection, maxHeightFor } from '../services/trackMenus.ts';
 import { subtitlesForPlayer, pickAudio, applyPreferredQuality, audioLanguageFor, mayUseOtherSourceAudio } from '../services/playbackPrefs.ts';
 import { getResumePositionMs, getUserPreferences, saveWatchProgress } from '../services/historyService.ts';
 import { openNativeExoPlayer } from '../services/nativePlayer.ts';
@@ -532,7 +533,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       audios: source.audios,
       referer: source.headers?.Referer ?? '',
       headers: source.headers,
-      subtitles: subtitlesForPlayer(source.subtitles, prefs.subtitleLanguage)
+      subtitles: subtitlesForPlayer(source.subtitles, prefs.subtitleLanguage),
+      preferredAudio: targetAudioLang,
+      maxHeight: maxHeightFor(prefs.defaultQuality, prefs.dataSaver, isMeteredConnection())
     };
   }, [source, media.language]);
 

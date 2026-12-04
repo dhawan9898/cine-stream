@@ -23,7 +23,7 @@ export { setStreamPlaying, startStreamRevalidator } from './service/revalidator.
 export { initSpeculation } from './service/speculation.ts';
 export { clearTimings, formatTimingReport, getTimings, summarize } from './service/timings.ts';
 export { loadProviderConfig } from './core/providerConfig.ts';
-export { LANGUAGE_NAMES } from './core/language.ts';
+export { LANGUAGE_NAMES, languageName } from './core/language.ts';
 export type { ExtractedStream, ExtractorSubtitle } from './core/types.ts';
 
 /**
