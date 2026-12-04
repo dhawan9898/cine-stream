@@ -84,6 +84,8 @@ function tryBase64(value: string): string | null {
   try {
     const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
     const decoded = atob(normalized);
+    // Printable ASCII plus tab and newlines: a decoded value with other bytes was not text.
+    // oxlint-disable-next-line no-control-regex
     return /^[\x09\x0a\x0d\x20-\x7e]+$/.test(decoded) ? decoded : null;
   } catch {
     return null;

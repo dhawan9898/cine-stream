@@ -4,5 +4,14 @@
   "rules": {
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+  },
+  "overrides": [
+    {
+      "files": ["streamkit/src/ui/ErrorBoundary.tsx", "streamkit/src/ui/OfflineBanner.tsx"],
+      "rules": {
+        "react/only-export-components": "off",
+        "react/no-did-update-set-state": "off"
+      }
+    }
+  ]
 }

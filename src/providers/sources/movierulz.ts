@@ -165,7 +165,7 @@ export class MovierulzExtractor extends BaseExtractor {
     if (!origin || signal?.aborted) return [];
 
     // Clean search title (remove colons, dashes, extra spaces)
-    const cleanTitle = title.replace(/[:\-]/g, ' ').replace(/\s+/g, ' ').trim();
+    const cleanTitle = title.replace(/[:-]/g, ' ').replace(/\s+/g, ' ').trim();
 
     // The site's own search lists every language at once, when it lets a plain request through.
     let search = await this.get(`${origin}/search_movies?s=${encodeURIComponent(cleanTitle)}`, `${origin}/`, signal, 3500);

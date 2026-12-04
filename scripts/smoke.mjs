@@ -1,26 +1,26 @@
-// smoke.mjs - Walks the built web app in a headless browser and fails on any crash.
+// smoke.mjs - Walks the built web app in a headless browser and fails on any crash or blank screen.
 //
-//   npm run build            (needs VITE_TMDB_API_KEY set to anything)
-//   npm i --no-save playwright-core
-//   CHROME_PATH=/path/to/chrome node scripts/smoke.mjs
+//   VITE_TMDB_API_KEY=x npm run build
+//   CHROME_PATH=/path/to/chrome npm run smoke      (CHROME_PATH is optional where Playwright's own
+//                                                   Chromium is installed)
 //
-// TMDB, images and every streaming host are stubbed, so it runs offline and deterministically. It
-// opens each tab, searches, opens a title page and presses Play, and exits non-zero when the page
-// throws an uncaught error or a screen renders nothing. Screenshots land in ./smoke-shots.
+// TMDB, images, GitHub and every streaming host are stubbed, so it runs offline and deterministically.
+// It walks first launch, every tab, Library's sections, search, a movie and a series title page, Play,
+// and the "What's new" dialog after an update. Each step prints as it finishes; the run exits non-zero
+// when a step fails, the page throws an uncaught error, or a screen renders nothing. Screenshots land in
+// ./smoke-shots (CI uploads them when a run fails).
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 
 let chromium;
 try { ({ chromium } = await import('playwright-core')); } catch {
-  console.error('playwright-core is not installed: run `npm i --no-save playwright-core` first.');
+  console.error('playwright-core is not installed: run `npm ci` first.');
   process.exit(2);
 }
-const executablePath = process.env.CHROME_PATH;
-if (!executablePath) { console.error('Set CHROME_PATH to a Chrome/Chromium binary.'); process.exit(2); }
 
 const DIST = join(process.cwd(), 'dist');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 const server = createServer(async (req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
   try {
@@ -29,70 +29,164 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(body);
   } catch { res.writeHead(404).end(); }
 });
+try { await readFile(join(DIST, 'index.html')); } catch {
+  console.error('dist/index.html not found: run `VITE_TMDB_API_KEY=x npm run build` first.');
+  process.exit(2);
+}
 await new Promise(r => server.listen(0, r));
 const origin = `http://localhost:${server.address().port}/`;
 
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
-const item = i => ({ id: 1000 + i, title: `Movie ${i}`, name: `Show ${i}`, poster_path: `/p${i}.jpg`, backdrop_path: `/b${i}.jpg`, overview: `Overview ${i}`, release_date: '2024-01-01', first_air_date: '2024-02-01', vote_average: 7.5, genre_ids: [28, 12], media_type: i % 2 ? 'tv' : 'movie', original_language: 'en' });
-const list = Array.from({ length: 20 }, (_, i) => item(i));
-const tmdb = () => ({
-  page: 1, total_pages: 5, total_results: 100, results: list, ...item(1),
-  genres: [{ id: 28, name: 'Action' }], runtime: 120, number_of_seasons: 2,
-  seasons: [{ season_number: 1, name: 'Season 1', episode_count: 3 }],
-  episodes: [1, 2, 3].map(n => ({ id: n, episode_number: n, season_number: 1, name: `Episode ${n}`, overview: 'x', runtime: 45 })),
-  credits: { cast: list.slice(0, 4).map(c => ({ id: c.id, name: `Actor ${c.id}`, character: 'Role' })) },
-  videos: { results: [] }, recommendations: { results: list.slice(0, 8) }, similar: { results: list.slice(0, 8) }
-});
+// ---- stubbed network ----------------------------------------------------------------------------
 
-const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+const item = i => ({
+  id: 1000 + i, title: `Movie ${i}`, name: `Show ${i}`, poster_path: `/p${i}.jpg`, backdrop_path: `/b${i}.jpg`,
+  overview: `Overview ${i}`, release_date: '2024-01-01', first_air_date: '2024-02-01', vote_average: 7.5,
+  genre_ids: [28, 12], media_type: i % 2 ? 'tv' : 'movie', original_language: 'en'
+});
+const list = Array.from({ length: 20 }, (_, i) => item(i));
+const details = id => ({
+  ...item(id - 1000), id,
+  genres: [{ id: 28, name: 'Action' }], runtime: 120, episode_run_time: [45], number_of_seasons: 2,
+  seasons: [1, 2].map(n => ({ season_number: n, name: `Season ${n}`, episode_count: 3 })),
+  credits: { cast: list.slice(0, 4).map(c => ({ id: c.id, name: `Actor ${c.id}`, character: 'Role' })) },
+  videos: { results: [] }, recommendations: { results: list.slice(0, 8) }, similar: { results: list.slice(0, 8) },
+  external_ids: { imdb_id: 'tt0000001' }
+});
+const tmdb = pathname => {
+  const p = pathname.replace(/^\/3/, '');
+  let m;
+  if (/\/season\/\d+/.test(p)) {
+    return { episodes: [1, 2, 3].map(n => ({ id: n, episode_number: n, season_number: 1, name: `Episode ${n}`, overview: 'x', runtime: 45, still_path: `/s${n}.jpg` })) };
+  }
+  if ((m = p.match(/^\/(movie|tv)\/(\d+)$/))) return details(Number(m[2]));
+  return { page: 1, total_pages: 5, total_results: 100, results: list, genres: [{ id: 28, name: 'Action' }] };
+};
+const RELEASE_NOTES = '## CineStream v0.0.2\n\n### What\'s changed\n#### Faster start\n\nPlay starts sooner.';
+
+// ---- browser ------------------------------------------------------------------------------------
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
 const page = await ctx.newPage();
+// One action never waits longer than this: a step that cannot act fails fast instead of hanging.
+page.setDefaultTimeout(10_000);
 const problems = [];
 page.on('pageerror', e => problems.push(`uncaught: ${e.message.split('\n')[0]}`));
 // Playwright tries the most recently added route first: the catch-all must be added first.
 await page.route(/^https?:\/\/(?!localhost)/, r => r.abort());
-await page.route(/api\.themoviedb\.org/, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(tmdb()) }));
+await page.route(/api\.themoviedb\.org/, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(tmdb(new URL(r.request().url()).pathname)) }));
 await page.route(/image\.tmdb\.org/, r => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
+await page.route(/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/tags\//, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ body: RELEASE_NOTES }) }));
+await page.route(/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/latest/, r => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
 await mkdir('smoke-shots', { recursive: true });
 
-const results = [];
+let failed = 0;
+let shotNo = 0;
 async function step(name, fn) {
   const before = problems.length;
-  try { await fn(); await page.waitForTimeout(800); results.push(`ok    ${name}`); }
-  catch (e) { problems.push(`${name}: ${e.message.split('\n')[0]}`); results.push(`FAIL  ${name}`); }
-  if (problems.length > before) results[results.length - 1] += `  (+${problems.length - before} problems)`;
+  let error = null;
+  try { await fn(); await page.waitForTimeout(500); } catch (e) { error = e; }
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  await page.screenshot({ path: `smoke-shots/${String(++shotNo).padStart(2, '0')}-${slug}.png` }).catch(() => undefined);
+  if (error) problems.push(`${name}: ${error.message.split('\n')[0]}`);
+  const added = problems.length - before;
+  if (added) failed++;
+  console.log(`${added ? 'FAIL' : 'ok  '}  ${name}${added ? `  (${problems.slice(before).join('; ')})` : ''}`);
 }
 const visibleText = async () => (await page.evaluate(() => document.body.innerText)).trim().length;
+const expectNotBlank = async () => { if ((await visibleText()) < 20) throw new Error('screen is blank'); };
+const tab = name => page.locator('nav[aria-label="Main"]').getByRole('button', { name, exact: true });
+const goTab = async name => { await tab(name).click(); await page.waitForTimeout(900); await expectNotBlank(); };
+// Tabs stay mounted (hidden) when left, so look only inside the visible one.
+const activePane = () => page.locator('.tab-pane[data-active="true"]');
+// Title and browse pages slide over the tabs as overlays.
+const titlePage = () => page.locator('.overlay:not(.leaving)').last().getByText(/Overview \d/).first();
+const back = async () => { await page.goBack(); await page.waitForTimeout(700); };
 
-await step('home renders', async () => { await page.goto(origin, { waitUntil: 'load' }); await page.waitForSelector('img', { timeout: 10000 }); await page.screenshot({ path: 'smoke-shots/home.png' }); });
-for (const tab of ['Search', 'Library', 'Settings', 'Home']) {
-  await step(`tab ${tab}`, async () => {
-    await page.getByText(tab, { exact: true }).last().click();
-    await page.waitForTimeout(1200);
-    if ((await visibleText()) < 20) throw new Error('screen is blank');
-    await page.screenshot({ path: `smoke-shots/${tab.toLowerCase()}.png` });
-  });
+await step('first launch shows the genre picker', async () => {
+  await page.goto(origin, { waitUntil: 'load' });
+  await page.getByText('Skip', { exact: true }).waitFor();
+});
+await step('skipping the genre picker reaches Home', async () => {
+  await page.getByText('Skip', { exact: true }).click();
+  await page.locator('img').first().waitFor();
+  await page.getByText('Skip', { exact: true }).waitFor({ state: 'hidden' });
+  await expectNotBlank();
+});
+
+for (const name of ['Search', 'Library', 'Settings', 'Home']) {
+  await step(`tab ${name}`, () => goTab(name));
 }
+
+await step('Library sections: History, My List, Downloads', async () => {
+  await goTab('Library');
+  for (const section of ['My List', 'Downloads', 'History']) {
+    await page.getByRole('button', { name: new RegExp(`^${section}`) }).first().click();
+    await page.waitForTimeout(400);
+    await expectNotBlank();
+  }
+});
+
+await step('Settings scrolls to the About section', async () => {
+  await goTab('Settings');
+  await page.getByText('Check for updates').scrollIntoViewIfNeeded();
+  await page.getByText('Check for updates').waitFor();
+});
+
+await step('Settings: Get Beta Updates switches on and off', async () => {
+  const row = page.getByText('Get Beta Updates', { exact: true }).first();
+  await row.scrollIntoViewIfNeeded();
+  await row.click();
+  if (await page.evaluate(() => localStorage.getItem('cinestream_update_channel')) !== 'beta') throw new Error('beta not saved');
+  await row.click();
+  if (await page.evaluate(() => localStorage.getItem('cinestream_update_channel')) !== null) throw new Error('stable not saved');
+});
+
 await step('search finds titles', async () => {
-  await page.getByText('Search', { exact: true }).last().click();
-  await page.locator('input').first().fill('movie');
-  await page.waitForTimeout(1500);
-  if (!(await page.getByText(/Movie \d|Show \d/).count())) throw new Error('no results shown');
+  await goTab('Search');
+  await activePane().locator('input').first().fill('movie');
+  await activePane().getByText(/Movie \d|Show \d/).first().waitFor();
 });
-await step('title page opens', async () => {
-  await page.getByText('Home', { exact: true }).last().click();
-  await page.getByText('Info', { exact: true }).first().click();
-  await page.waitForTimeout(1200);
-  if (!(await page.getByText(/Overview/).count())) throw new Error('title page empty');
+
+await step('search result opens its title page', async () => {
+  await activePane().getByText(/Movie \d|Show \d/).first().click();
+  await titlePage().waitFor();
+  await back();
 });
+
+await step('hero Info opens a title page', async () => {
+  await goTab('Home');
+  // The hero carousel advances on a timer, so the button never holds still for Playwright's stability check.
+  await page.getByText('Info', { exact: true }).first().click({ force: true });
+  await titlePage().waitFor();
+});
+
 await step('Play ends in a player or a clear error, never a blank page', async () => {
   await page.getByText(/^(Play|Resume|Rewatch)/).last().click();
   await page.waitForTimeout(5000);
   if ((await visibleText()) < 10) throw new Error('blank after Play');
 });
 
-console.log(results.join('\n'));
-if (problems.length) console.log('\nProblems:\n' + [...new Set(problems)].map(p => `  - ${p}`).join('\n'));
+await step('leaving the player returns to the title page', async () => {
+  await back();
+  await titlePage().waitFor();
+  await back();
+});
+
+await step('"What\'s new" shows once after an update', async () => {
+  await page.evaluate(() => localStorage.setItem('cinestream_last_seen_version', '0.0.1'));
+  await page.reload({ waitUntil: 'load' });
+  await page.getByText(/What's New in v/).waitFor();
+  await page.getByText('Got It', { exact: true }).click();
+  await page.getByText(/What's New in v/).waitFor({ state: 'hidden' });
+  await page.reload({ waitUntil: 'load' });
+  await page.locator('img').first().waitFor();
+  if (await page.getByText(/What's New in v/).count()) throw new Error('shown again after dismissing');
+});
+
 await browser.close();
 server.close();
+if (problems.length) console.log('\nProblems:\n' + [...new Set(problems)].map(p => `  - ${p}`).join('\n'));
+console.log(failed ? `\n${failed} step(s) failed` : '\nAll smoke steps passed');
 process.exit(problems.length ? 1 : 0);

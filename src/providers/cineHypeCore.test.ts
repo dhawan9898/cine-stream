@@ -23,7 +23,7 @@ let respondWith: () => Promise<Response>;
 
 beforeEach(() => {
   urls = [];
-  for (const k of [...store.keys()]) ls.removeItem && (ls.removeItem as (k: string) => void)(k);
+  for (const k of [...store.keys()]) (ls.removeItem as ((k: string) => void) | undefined)?.(k);
   globalThis.fetch = ((url: string) => { urls.push(String(url)); return respondWith(); }) as typeof fetch;
 });
 

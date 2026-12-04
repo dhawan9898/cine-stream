@@ -1,7 +1,7 @@
 // SettingsScreen.tsx - Laid out like AniStream's and Mangapill's: Appearance, Playback, Sources,
 // Downloads, Haptic Feedback, Data, About (with updates and stream diagnostics).
 import React, { useState, useEffect, useRef } from 'react';
-import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, KeyRound, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle } from 'lucide-react';
+import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, KeyRound, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical } from 'lucide-react';
 import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows } from 'streamkit/ui/Settings.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, saveUserPreferences, getWatchHistory, getEpisodeLogCount, exportBackup, importBackup, subscribeLibraryChanges } from '../services/historyService.ts';
@@ -13,7 +13,7 @@ import { clearAllCaches } from '../services/cacheService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
 import { getGlassStyle, setGlassStyle } from '../services/glassService.ts';
 import { getHapticSettings, saveHapticSettings, hapticLight, hapticMedium, hapticSelection, hapticToggle, type HapticIntensity } from '../services/hapticsService.ts';
-import { checkForUpdate, installUpdate } from '../services/updateService.ts';
+import { checkForUpdate, getUpdateChannel, installUpdate, setUpdateChannel } from '../services/updateService.ts';
 import { testJellyfinConnection, streamStoreSize, clearTimings, formatTimingReport, summarize } from '../providers/index.ts';
 import { getReduceMotion, setReduceMotion } from 'streamkit/core/motion.ts';
 import { clearDismissed, getDismissed } from 'streamkit/core/dismissed.ts';
@@ -202,6 +202,7 @@ export const SettingsScreen: React.FC = () => {
 
   const toggle = (on: boolean, change: () => void) => () => { hapticToggle(!on); change(); };
   const [reduceMotion, setReduceMotionState] = useState(getReduceMotion);
+  const [betaUpdates, setBetaUpdates] = useState(() => getUpdateChannel() === 'beta');
   const [notInterested, setNotInterested] = useState(() => getDismissed(NOT_INTERESTED_KEY).size);
   const [showSources, setShowSources] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
@@ -450,7 +451,15 @@ export const SettingsScreen: React.FC = () => {
             hint="Movies and TV from many sources at once"
             trailing={<RowValue>v{__APP_VERSION__}</RowValue>}
           />
+          <SettingsRow
+            icon={<FlaskConical size={18} />}
+            title="Get Beta Updates"
+            hint="Try new versions before everyone else. They may have more bugs."
+            onClick={toggle(betaUpdates, () => { const next = !betaUpdates; setBetaUpdates(next); setUpdateChannel(next ? 'beta' : 'stable'); })}
+            trailing={<Switch on={betaUpdates} label="Get Beta Updates" />}
+          />
           <UpdateRows
+            key={betaUpdates ? 'beta' : 'stable'}
             appName="CineStream"
             version={__APP_VERSION__}
             icon={<RefreshCw size={18} />}
