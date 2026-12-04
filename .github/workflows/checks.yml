@@ -43,6 +43,9 @@ jobs:
         env:
           VITE_TMDB_API_KEY: smoke-test
 
+      - name: Bundle size budget
+        run: npm run size
+
       # Walks every screen of the built app in headless Chrome (preinstalled on the runner).
       - name: Smoke test
         run: npm run smoke

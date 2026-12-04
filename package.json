@@ -10,7 +10,8 @@
     "lint": "oxlint --deny-warnings",
     "test": "node scripts/run-tests.mjs",
     "typecheck": "tsc -b",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "size": "node scripts/check-bundle-size.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",
