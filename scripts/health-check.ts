@@ -5,7 +5,7 @@
 // healthy when at least one title gives one; an embed-only provider when it answers at all. The run
 // fails (and GitHub mails the repository owner) when a provider that should give direct streams
 // gives none - usually the site has moved or changed, which provider-config.json or a release fixes.
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { MovierulzExtractor } from '../src/providers/sources/movierulz.ts';
 import { FlixeoExtractor } from '../src/providers/sources/flixeo.ts';
 import { VidLinkExtractor } from '../src/providers/sources/vidlink.ts';
@@ -88,8 +88,12 @@ for (const { extractor, direct, titles } of providers) {
   rows.push(`| ${ok ? '✅' : isBlocked ? '🚧' : '❌'} | ${extractor.id} | ${direct ? `${directs}/${titles.length} direct` : `${answers}/${titles.length} answered`} | ${notes.join('<br>')} |`);
 }
 
-if (process.env.GITHUB_STEP_SUMMARY) {
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## CineStream providers\n\n| | Provider | Result | Details |\n|---|---|---|---|\n${rows.join('\n')}\n`);
+const report = `## CineStream providers\n\n| | Provider | Result | Details |\n|---|---|---|---|\n${rows.join('\n')}\n`;
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
+// The workflow puts this in the "Provider health" issue when something is broken.
+if (process.env.HEALTH_REPORT) {
+  const brokenIds = rows.filter(r => r.startsWith('| ❌')).map(r => r.split('|')[2].trim());
+  writeFileSync(process.env.HEALTH_REPORT, `${brokenIds.length ? `**Not giving streams:** ${brokenIds.join(', ')}\n\n` : ''}${report}`);
 }
 if (blocked) console.log(`\n${blocked} provider(s) refused this network at the firewall (not counted as broken)`);
 console.log(broken ? `\n${broken} provider(s) are not giving streams` : '\nNo provider is broken');

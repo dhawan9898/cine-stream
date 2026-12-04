@@ -1,0 +1,60 @@
+name: Weekly error report
+
+# What went wrong for viewers this week, from the error reports the app sends to Supabase.
+# Needs two settings (Settings > Secrets and variables > Actions):
+#   variable SUPABASE_URL                (already used by the release build)
+#   secret   SUPABASE_SERVICE_ROLE_KEY   (Supabase > Project settings > API > service_role)
+# Without the secret the job only says so. The report goes to the run's summary and, as a comment, to
+# one open "Weekly error report" issue.
+on:
+  schedule:
+    - cron: '0 7 * * 1'   # Mondays 07:00 UTC
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'How many days to cover'
+        required: false
+        default: '7'
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Build the report
+        id: report
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ERROR_REPORT: ${{ runner.temp }}/error-report.md
+        run: |
+          if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ] || [ -z "$SUPABASE_URL" ]; then
+            echo "::notice::Add the SUPABASE_SERVICE_ROLE_KEY secret (and SUPABASE_URL variable) to get the weekly error report."
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node scripts/error-report.mjs "${{ inputs.days || '7' }}"
+          cat "$ERROR_REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post to the Weekly error report issue
+        if: steps.report.outputs.skipped != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORT: ${{ runner.temp }}/error-report.md
+        run: |
+          gh label create error-report --color 5319e7 --description "Weekly summary of errors viewers hit" 2>/dev/null || true
+          NUM=$(gh issue list --label error-report --state open --json number --jq '.[0].number // empty')
+          if [ -n "$NUM" ]; then
+            gh issue comment "$NUM" --body-file "$REPORT"
+          else
+            gh issue create --title "Weekly error report" --label error-report --body-file "$REPORT"
+          fi

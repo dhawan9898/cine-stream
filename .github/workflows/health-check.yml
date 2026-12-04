@@ -6,6 +6,10 @@ on:
     - cron: '0 6 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   health-check:
     name: Check Providers Health
@@ -24,6 +28,43 @@ jobs:
         run: npm ci
 
       # Live requests to the real sites (the unit tests are offline and cannot notice a site
-      # moving). A failure here mails the repository owner; the job summary says what broke.
+      # moving). The job summary says what broke.
       - name: Check every stream provider
+        id: check
         run: npx tsx scripts/health-check.ts
+        env:
+          HEALTH_REPORT: ${{ runner.temp }}/health-report.md
+
+      # One open "Provider health" issue while something is broken: opened on the first failure,
+      # updated on each failing day, closed on the first day everything works again. A provider can
+      # then be switched off without a release in provider-config.json.
+      - name: Open or update the Provider health issue
+        if: failure() && steps.check.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORT: ${{ runner.temp }}/health-report.md
+        run: |
+          gh label create provider-health --color d93f0b --description "A stream provider stopped working" 2>/dev/null || true
+          {
+            echo "The daily health check found providers that give no streams ($(date -u +'%Y-%m-%d'), [run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}))."
+            echo
+            cat "$REPORT" 2>/dev/null || echo "See the run for details."
+            echo
+            echo "To switch a provider off without a release, set \`\"enabled\": false\` for it in \`provider-config.json\` on main."
+          } > body.md
+          NUM=$(gh issue list --label provider-health --state open --json number --jq '.[0].number // empty')
+          if [ -n "$NUM" ]; then
+            gh issue comment "$NUM" --body-file body.md
+          else
+            gh issue create --title "Provider health: a stream provider stopped working" --label provider-health --body-file body.md
+          fi
+
+      - name: Close the Provider health issue when everything works
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NUM=$(gh issue list --label provider-health --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
+          if [ -n "$NUM" ]; then
+            gh issue close "$NUM" --comment "Every provider gave streams again on $(date -u +'%Y-%m-%d')."
+          fi
