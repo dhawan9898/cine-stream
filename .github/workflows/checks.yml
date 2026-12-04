@@ -1,0 +1,103 @@
+name: Checks
+
+# Runs on every pull request (main has its own release workflow, which runs the same checks before it
+# publishes). Nothing here signs or publishes anything.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request replaces the run still going.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Lint, types, tests, build, smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      # Any key works here: the smoke test stubs TMDB, so no real key is needed (or exposed) on pull requests.
+      - name: Build web bundle
+        run: npx vite build
+        env:
+          VITE_TMDB_API_KEY: smoke-test
+
+      # Walks every screen of the built app in headless Chrome (preinstalled on the runner).
+      - name: Smoke test
+        run: npm run smoke
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
+      - name: Upload smoke screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-shots
+          path: smoke-shots/
+          retention-days: 7
+
+  android:
+    name: Android build (unsigned, not published)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - run: npm ci
+
+      - name: Build web bundle
+        run: npx vite build
+        env:
+          VITE_TMDB_API_KEY: ci-build
+
+      # Same steps as the release: catches a Capacitor, Gradle or patch-android.mjs break before it reaches main.
+      - name: Generate and sync Android project
+        run: |
+          npx cap add android
+          npx cap sync android
+          node scripts/patch-android.mjs --version "0.0.${GITHUB_RUN_NUMBER}" --version-code "${GITHUB_RUN_NUMBER}"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Build release APK (unsigned)
+        working-directory: android
+        run: ./gradlew assembleRelease --stacktrace

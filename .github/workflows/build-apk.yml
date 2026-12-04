@@ -63,6 +63,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Unit tests
         run: npm test
 
@@ -96,6 +99,13 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           VITE_PROVIDER_CONFIG_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/provider-config.json
+
+      # Walks every screen of the built app in headless Chrome with stubbed data; a crash or blank
+      # screen stops the release here.
+      - name: Smoke test
+        run: npm run smoke
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
 
       # The android/ project is not committed: generate it, sync the web
       # assets, then apply the version and the native Jetpack Media3 ExoPlayer
