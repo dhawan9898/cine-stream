@@ -435,8 +435,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
   const seed = history.find(h => h.progressPercent > 5);
   // Seeds for Top Picks: the history titles that say most about taste (not the one Because You
   // Watched already covers), then My List. Saved titles are not suggested back.
+  // Recency is measured from when Home opened (render must stay pure; a few hours' drift is harmless).
+  const [openedAt] = useState(() => Date.now());
   const pickSeeds = useMemo<PickSeed[]>(() => {
-    const now = Date.now();
+    const now = openedAt;
     const fromHistory = history
       .filter(h => !seed || h.id !== seed.id || h.type !== seed.type)
       .slice(0, 12)
@@ -445,7 +447,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
       .slice(0, 4);
     const fromList = myList.slice(0, 2).map(m => ({ id: m.id, type: m.mediaType, weight: 0.8 }));
     return [...fromHistory, ...fromList];
-  }, [history, myList, seed]);
+  }, [history, myList, seed, openedAt]);
   const notSuggested = useMemo(() => new Set([...watched, ...myList.map(m => `${m.mediaType}-${m.id}`)]), [watched, myList]);
   const top10Source = TRENDING_ALL;
   const suggested = useMemo(() => effectiveTaste.genres, [effectiveTaste]);

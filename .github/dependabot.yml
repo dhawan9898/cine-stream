@@ -6,6 +6,11 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # Capacitor packages must move together (core, cli, android and the plugins share a major), so
+    # they arrive as one pull request instead of one per package, each failing on its own.
+    groups:
+      capacitor:
+        patterns: ["@capacitor/*"]
     ignore:
       # Node's types follow the Node version CI runs (22); a new major of @types/node describes APIs
       # the runtime does not have. Bump it by hand together with node-version in the workflows.
