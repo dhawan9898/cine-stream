@@ -127,6 +127,37 @@ export interface MediaDetails extends MediaItem {
     backdrop: string;
     parts?: MediaItem[];
   };
+  /** Official services that carry the title in the viewer's region (TMDB / JustWatch data). */
+  watchProviders?: WatchProviders;
+}
+
+export interface WatchProvider { name: string; logo: string; kind: 'stream' | 'free' | 'ads' | 'rent' | 'buy' }
+export interface WatchProviders { region: string; link: string; providers: WatchProvider[] }
+interface TmdbWatchEntry { provider_name?: string; logo_path?: string | null; display_priority?: number }
+interface TmdbWatchRegion { link?: string; flatrate?: TmdbWatchEntry[]; free?: TmdbWatchEntry[]; ads?: TmdbWatchEntry[]; rent?: TmdbWatchEntry[]; buy?: TmdbWatchEntry[] }
+
+/** The device's region ("IN" from "te-IN"), India when the language tag names none. */
+export function deviceRegion(locale: string | undefined = globalThis.navigator?.language): string {
+  return locale?.match(/[-_]([A-Za-z]{2})\b/)?.[1]?.toUpperCase() ?? 'IN';
+}
+
+/**
+ * Where the title can be watched officially in `region`: subscription first, then free and with-ads,
+ * then rent and buy; each service once, in TMDB's display order. Undefined when none carries it.
+ */
+export function watchProvidersFor(raw: { results?: Record<string, TmdbWatchRegion> } | undefined, region: string): WatchProviders | undefined {
+  const r = raw?.results?.[region];
+  if (!r) return undefined;
+  const seen = new Set<string>();
+  const providers: WatchProvider[] = [];
+  for (const [kind, list] of [['stream', r.flatrate], ['free', r.free], ['ads', r.ads], ['rent', r.rent], ['buy', r.buy]] as const) {
+    for (const p of [...(list ?? [])].sort((a, b) => (a.display_priority ?? 99) - (b.display_priority ?? 99))) {
+      if (!p.provider_name || seen.has(p.provider_name)) continue;
+      seen.add(p.provider_name);
+      providers.push({ name: p.provider_name, logo: p.logo_path ? `${TMDB_IMAGE_BASE}/w92${p.logo_path}` : '', kind });
+    }
+  }
+  return providers.length ? { region, link: r.link ?? '', providers } : undefined;
 }
 
 // Image URL Formatters
@@ -324,6 +355,7 @@ interface TmdbDetails extends TmdbRawMedia {
   belongs_to_collection?: TmdbCollection | null;
   last_episode_to_air?: TmdbEpisodeRef | null;
   next_episode_to_air?: TmdbEpisodeRef | null;
+  'watch/providers'?: { results?: Record<string, TmdbWatchRegion> };
 }
 interface TmdbEpisodeRef { season_number?: number; episode_number?: number; air_date?: string | null; name?: string }
 interface TmdbList { results: TmdbRawMedia[] }
@@ -512,14 +544,14 @@ async function buildRegionalSuggestions(
 }
 
 export async function getMediaDetails(id: number, type: MediaType): Promise<MediaDetails> {
-  // v3: carries lastEpisode / nextEpisode.
-  const cacheKey = `details3_${type}_${id}`;
+  // v4: carries watchProviders.
+  const cacheKey = `details4_${type}_${id}`;
   const cached = await getCached<MediaDetails>(cacheKey);
   if (cached) return withReleasedOnly(cached);
 
   const endpoint = type === 'movie' ? `/movie/${id}` : `/tv/${id}`;
   const data = await tmdbFetch<TmdbDetails>(endpoint, {
-    append_to_response: 'videos,credits,recommendations,similar,belongs_to_collection'
+    append_to_response: 'videos,credits,recommendations,similar,belongs_to_collection,watch/providers'
   });
 
   const base = mapRawToMedia(data, type);
@@ -590,7 +622,8 @@ export async function getMediaDetails(id: number, type: MediaType): Promise<Medi
     seasons,
     collection,
     lastEpisode: episodeRef(data.last_episode_to_air),
-    nextEpisode: episodeRef(data.next_episode_to_air)
+    nextEpisode: episodeRef(data.next_episode_to_air),
+    watchProviders: watchProvidersFor(data['watch/providers'], deviceRegion())
   };
 
   writePersisted(cacheKey, details, 30 * 60 * 1000);

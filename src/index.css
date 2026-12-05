@@ -1154,3 +1154,12 @@ body {
 .search-screen .search-empty-title { font-size: 16px; font-weight: 600; margin-bottom: 6px; color: var(--text-primary); }
 .search-screen .search-empty-text { font-size: 13px; }
 .search-screen .search-empty-text-gap { margin-bottom: 16px; }
+
+/* Title page: Where to watch (official services) */
+.detail-where { margin: 4px 0 16px; }
+.detail-where-title { font-size: 15px; font-weight: 700; color: var(--text-primary); margin-bottom: 8px; }
+.detail-where-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.detail-where-item { flex: 0 0 auto; width: 84px; display: flex; flex-direction: column; align-items: center; gap: 4px; text-decoration: none; text-align: center; }
+.detail-where-logo { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; }
+.detail-where-name { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.2; }
+.detail-where-kind { font-size: 11px; color: var(--text-muted); }

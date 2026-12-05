@@ -25,7 +25,9 @@ import { useDownloads } from '../services/useDownloads.ts';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '../services/hapticsService.ts';
 import { Priority, prefetchStream, resolveStream } from '../providers/index.ts';
 import { CalendarClock } from 'lucide-react';
-import { isReleased } from '../providers/cineHypeCore.ts';
+import { isReleased, type WatchProvider } from '../providers/cineHypeCore.ts';
+
+const WATCH_KIND: Record<WatchProvider['kind'], string> = { stream: 'Subscription', free: 'Free', ads: 'Free with ads', rent: 'Rent', buy: 'Buy' };
 import { shortDate } from '../services/following.ts';
 import { Download as DownloadIcon } from 'lucide-react';
 import { EpisodeSkeleton } from 'streamkit/ui/EpisodeSkeleton.tsx';
@@ -290,6 +292,29 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
           <div style={{ height: '3px', backgroundColor: 'rgba(127,127,127,0.35)', borderRadius: '2px', marginBottom: '12px' }}>
             <div style={{ width: `${history.progressPercent}%`, height: '100%', backgroundColor: 'var(--accent-primary)', borderRadius: '2px' }} />
           </div>
+        )}
+
+        {details?.watchProviders && (
+          // Official services that carry the title here: full quality and every audio track, legally.
+          <section className="detail-where" aria-label="Where to watch">
+            <h2 className="detail-where-title">Where to watch</h2>
+            <div className="detail-where-row">
+              {details.watchProviders.providers.slice(0, 8).map(p => (
+                <a
+                  key={p.name}
+                  href={details.watchProviders!.link}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="interactive detail-where-item"
+                  onClick={() => hapticSelection()}
+                >
+                  {p.logo && <img src={p.logo} alt="" className="detail-where-logo" />}
+                  <span className="detail-where-name">{p.name}</span>
+                  <span className="detail-where-kind">{WATCH_KIND[p.kind]}</span>
+                </a>
+              ))}
+            </div>
+          </section>
         )}
 
         {detailsError && (

@@ -168,3 +168,25 @@ test('lists keep only what can be watched now: no unreleased titles, no films st
   assert.equal(inTheatricalWindow({ mediaType: 'movie', releaseDate: daysAgo(0) }), true);
   assert.equal(inTheatricalWindow({ mediaType: 'tv', releaseDate: daysAgo(0) }), false);
 });
+
+test('Where to watch: official services in the viewer region, subscription first, each once', async () => {
+  const { watchProvidersFor, deviceRegion } = await import('./cineHypeCore.ts');
+  const raw = { results: {
+    IN: {
+      link: 'https://www.themoviedb.org/movie/1/watch?locale=IN',
+      rent: [{ provider_name: 'Apple TV', logo_path: '/apple.jpg', display_priority: 2 }, { provider_name: 'Amazon Video', logo_path: '/amz.jpg', display_priority: 1 }],
+      flatrate: [{ provider_name: 'aha', logo_path: '/aha.jpg', display_priority: 5 }, { provider_name: 'Netflix', logo_path: '/nf.jpg', display_priority: 1 }],
+      buy: [{ provider_name: 'Apple TV', logo_path: '/apple.jpg', display_priority: 2 }]
+    },
+    US: { flatrate: [{ provider_name: 'Hulu', logo_path: '/hulu.jpg' }] }
+  } };
+  const w = watchProvidersFor(raw, 'IN');
+  assert.deepEqual(w?.providers.map(p => `${p.name}:${p.kind}`), ['Netflix:stream', 'aha:stream', 'Amazon Video:rent', 'Apple TV:rent']);
+  assert.equal(w?.link, 'https://www.themoviedb.org/movie/1/watch?locale=IN');
+  assert.match(w!.providers[0].logo, /\/w92\/nf\.jpg$/);
+  assert.equal(watchProvidersFor(raw, 'GB'), undefined);
+  assert.equal(watchProvidersFor(undefined, 'IN'), undefined);
+  assert.equal(deviceRegion('te-IN'), 'IN');
+  assert.equal(deviceRegion('en-US'), 'US');
+  assert.equal(deviceRegion('en'), 'IN');
+});

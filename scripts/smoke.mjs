@@ -51,7 +51,8 @@ const details = id => ({
   seasons: [1, 2].map(n => ({ season_number: n, name: `Season ${n}`, episode_count: 3 })),
   credits: { cast: list.slice(0, 4).map(c => ({ id: c.id, name: `Actor ${c.id}`, character: 'Role' })) },
   videos: { results: [] }, recommendations: { results: list.slice(0, 8) }, similar: { results: list.slice(0, 8) },
-  external_ids: { imdb_id: 'tt0000001' }
+  external_ids: { imdb_id: 'tt0000001' },
+  'watch/providers': { results: Object.fromEntries(['IN', 'US'].map(r => [r, { link: 'https://www.themoviedb.org/watch', flatrate: [{ provider_name: 'Netflix', logo_path: '/nf.jpg', display_priority: 1 }] }])) }
 });
 const tmdb = pathname => {
   const p = pathname.replace(/^\/3/, '');
@@ -171,6 +172,11 @@ await step('hero Info opens a title page', async () => {
   // The carousel holds still while the pointer is over it, so the Info button is stable to click.
   await page.getByText('Info', { exact: true }).first().click();
   await titlePage().waitFor();
+});
+
+await step('title page shows Where to watch with the official service', async () => {
+  const where = page.locator('.overlay:not(.leaving)').last().getByRole('region', { name: 'Where to watch' });
+  await where.getByText('Netflix', { exact: true }).waitFor();
 });
 
 await step('Play ends in a player or a clear error, never a blank page', async () => {
