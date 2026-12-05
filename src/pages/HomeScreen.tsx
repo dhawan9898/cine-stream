@@ -4,7 +4,7 @@
 import React, { useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown, X, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
-import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverUpcoming, discoverMedia, type MediaItem, imageSrcSet } from '../providers/cineHypeCore.ts';
+import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverMedia, type MediaItem, imageSrcSet } from '../providers/cineHypeCore.ts';
 import { getWatchHistory, getBookmarks, removeWatchHistory, subscribeLibraryChanges, type WatchHistoryItem } from '../services/historyService.ts';
 import {
   ON_THE_AIR,
@@ -37,7 +37,7 @@ import { Priority, prefetchStream, warmStreams } from '../providers/index.ts';
 import { dismissedVersion, getDismissed, subscribeDismissed } from 'streamkit/core/dismissed.ts';
 import { getPickedGenres, PICKED_GENRES_EVENT } from 'streamkit/core/onboarding.ts';
 import { NOT_INTERESTED_KEY, PICKED_GENRES_KEY } from '../services/suggestionPrefs.ts';
-import { daypart, newEpisodeFor, shortDate, type Daypart } from '../services/following.ts';
+import { daypart, newEpisodeFor, type Daypart } from '../services/following.ts';
 import { Clock as ClockIcon } from 'lucide-react';
 
 interface HomeScreenProps {
@@ -276,23 +276,6 @@ const NewEpisodes: React.FC<{ history: WatchHistoryItem[]; onSelectMedia: (m: Me
   }, [key]);
   if (items.length === 0) return null;
   return <BadgeRail title="New Episodes" items={items} onSelectMedia={onSelectMedia} onPreview={onPreview} />;
-};
-
-// Coming Soon: popular films out in the next months, in the viewer's favourite genre when known.
-const ComingSoon: React.FC<{ genre?: Category; onSelectMedia: (m: MediaItem) => void; onPreview: (m: MediaItem) => void }> = ({ genre, onSelectMedia, onPreview }) => {
-  const [items, setItems] = useState<{ media: MediaItem; badge: string }[]>([]);
-  useSyncExternalStore(subscribeDismissed, dismissedVersion);
-  useEffect(() => {
-    let cancelled = false;
-    discoverUpcoming('movie', genre?.movie).then(list => {
-      if (!cancelled) setItems(list.slice(0, 15).map(m => ({ media: m, badge: shortDate(m.releaseDate) })));
-    }).catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [genre?.movie]);
-  const out = getDismissed(NOT_INTERESTED_KEY);
-  const shown = items.filter(i => !out.has(`${i.media.mediaType}-${i.media.id}`));
-  if (shown.length < 4) return null;
-  return <BadgeRail title={genre ? `Coming Soon in ${genre.name}` : 'Coming Soon'} items={shown} onSelectMedia={onSelectMedia} onPreview={onPreview} />;
 };
 
 // "I have ... minutes": opens a browse page of titles that fit the time.
@@ -632,7 +615,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
 
       {/* Its shortcuts open catalogue pages: nothing to offer while the catalogue cannot load. */}
       {!trendingError && <TimePicker onOpenSource={onOpenSource} />}
-      <ComingSoon key={`soon-${refreshKey}`} genre={effectiveTaste.genres.find(g => g.movie)} onSelectMedia={onSelectMedia} onPreview={setPreview} />
 
       {rails.map(source => (
         <LazyRail

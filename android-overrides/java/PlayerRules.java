@@ -189,4 +189,30 @@ final class PlayerRules {
         if (label != null && !label.trim().isEmpty()) return label.trim();
         return "Track " + (index + 1);
     }
+
+    /**
+     * What the playing stream really carries, for the Quality panel's "Stream details": the
+     * renditions (tallest first) and audio tracks the player found, so a source that sends a single
+     * quality or a single language says so instead of the menus looking broken.
+     */
+    static String streamSummary(java.util.Collection<Integer> heights, java.util.List<String> audioLabels, String source) {
+        java.util.TreeSet<Integer> h = new java.util.TreeSet<>(java.util.Collections.reverseOrder());
+        if (heights != null) for (Integer x : heights) if (x != null && x > 0) h.add(x);
+        StringBuilder b = new StringBuilder();
+        if (h.isEmpty()) b.append("Video: quality not reported by the stream");
+        else if (h.size() == 1) b.append("Video: one quality only (").append(h.first()).append("p)");
+        else {
+            b.append("Video: ").append(h.size()).append(" qualities (");
+            boolean first = true;
+            for (Integer x : h) { if (!first) b.append(", "); b.append(x).append("p"); first = false; }
+            b.append(")");
+        }
+        b.append("\n");
+        int n = audioLabels == null ? 0 : audioLabels.size();
+        if (n == 0) b.append("Audio: no track reported yet");
+        else if (n == 1) b.append("Audio: one track only (").append(audioLabels.get(0)).append(")");
+        else b.append("Audio: ").append(n).append(" tracks (").append(String.join(", ", audioLabels)).append(")");
+        if (source != null && !source.isEmpty()) b.append("\nSource: ").append(source);
+        return b.toString();
+    }
 }

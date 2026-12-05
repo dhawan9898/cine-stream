@@ -1728,7 +1728,36 @@ public class ExoPlayerActivity extends AppCompatActivity {
         }
 
         columns.addView(buildOptionColumn("Video Quality", qualityRows), new LinearLayout.LayoutParams(dp(240), LinearLayout.LayoutParams.MATCH_PARENT));
+        columns.addView(buildStreamDetails(), new LinearLayout.LayoutParams(dp(280), LinearLayout.LayoutParams.WRAP_CONTENT));
         dialogRef[0] = showPanel(columns, false);
+    }
+
+    // "Stream details": the renditions and audio tracks the player really found in this stream (or
+    // the source's separate quality files), so a one-quality or one-language source is plain to see.
+    private View buildStreamDetails() {
+        java.util.List<Integer> heights = new java.util.ArrayList<>();
+        java.util.List<String> audio = new java.util.ArrayList<>();
+        if (player != null) {
+            int audioIndex = 0;
+            for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+                if (group.getType() == C.TRACK_TYPE_VIDEO) {
+                    for (int i = 0; i < group.length; i++) heights.add(group.getTrackFormat(i).height);
+                } else if (group.getType() == C.TRACK_TYPE_AUDIO && group.length > 0) {
+                    Format f = group.getTrackFormat(0);
+                    audio.add(PlayerRules.audioTrackLabel(f.label, f.language, audioIndex++));
+                }
+            }
+        }
+        if (heights.size() <= 1) {
+            for (QualityOption option : qualityOptions) heights.add(PlayerRules.qualityHeight(option.label));
+        }
+        TextView details = new TextView(this);
+        details.setText("Stream details\n" + PlayerRules.streamSummary(heights, audio, currentServerId));
+        details.setTextColor(0xFFB3B3B3);
+        details.setTextSize(13);
+        details.setLineSpacing(dp(3), 1f);
+        details.setPadding(dp(24), dp(4), 0, 0);
+        return details;
     }
 
     // Netflix "Playback Speed": five stops on a line, the active one a big

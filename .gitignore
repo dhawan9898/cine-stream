@@ -44,3 +44,5 @@ smoke-shots/
 
 # Smoke test screenshots (scripts/smoke.mjs)
 smoke-shots
+playback-fixture/
+playback-shots/

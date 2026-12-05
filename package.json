@@ -11,6 +11,7 @@
     "test": "node scripts/run-tests.mjs",
     "typecheck": "tsc -b",
     "smoke": "node scripts/smoke.mjs",
+    "playback-e2e": "node scripts/playback-e2e.mjs",
     "size": "node scripts/check-bundle-size.mjs"
   },
   "dependencies": {

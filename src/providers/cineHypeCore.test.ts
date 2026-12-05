@@ -153,3 +153,18 @@ test('imageSrcSet: backdrops offer 300/780/1280, posters keep poster sizes, othe
   assert.deepEqual(imageSrcSet('https://example.com/x.jpg', '96px'), { src: 'https://example.com/x.jpg' });
   assert.deepEqual(imageSrcSet('', '96px'), { src: '' });
 });
+
+test('lists keep only what can be watched now: no unreleased titles, no films still in theatres', async () => {
+  const { onlyReleased, inTheatricalWindow, todayISO, THEATRICAL_WINDOW_DAYS } = await import('./cineHypeCore.ts');
+  const daysAgo = (n: number) => todayISO(new Date(Date.now() - n * 24 * 3600 * 1000));
+  const items = [
+    { id: 1, mediaType: 'movie', releaseDate: daysAgo(-10) },                          // not out yet
+    { id: 2, mediaType: 'movie', releaseDate: daysAgo(5) },                            // in theatres
+    { id: 3, mediaType: 'movie', releaseDate: daysAgo(THEATRICAL_WINDOW_DAYS + 1) },   // out of theatres
+    { id: 4, mediaType: 'tv', releaseDate: daysAgo(5) },                               // a new show airs at home
+    { id: 5, mediaType: 'movie', releaseDate: '' }                                     // unannounced
+  ];
+  assert.deepEqual(onlyReleased(items).map(i => i.id), [3, 4]);
+  assert.equal(inTheatricalWindow({ mediaType: 'movie', releaseDate: daysAgo(0) }), true);
+  assert.equal(inTheatricalWindow({ mediaType: 'tv', releaseDate: daysAgo(0) }), false);
+});

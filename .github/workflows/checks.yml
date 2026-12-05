@@ -52,12 +52,22 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
 
+      # Plays a generated 3-quality, 3-language HLS stream through the app: menus, start language, switching.
+      - name: Playback test
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+          npm run playback-e2e
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
       - name: Upload smoke screenshots
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: smoke-shots
-          path: smoke-shots/
+          path: |
+            smoke-shots/
+            playback-shots/
           retention-days: 7
 
   android:

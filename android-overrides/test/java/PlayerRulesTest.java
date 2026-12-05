@@ -122,4 +122,14 @@ public class PlayerRulesTest {
         assertEquals("Telugu", PlayerRules.audioTrackLabel("Telugu", "hin", 0));
         assertEquals("Track 3", PlayerRules.audioTrackLabel("", "und", 2));
     }
+
+    @Test
+    public void streamSummarySaysWhatTheStreamCarries() {
+        assertEquals("Video: 3 qualities (1080p, 720p, 360p)\nAudio: 2 tracks (Telugu, Hindi)\nSource: vidrock",
+                PlayerRules.streamSummary(java.util.Arrays.asList(720, 1080, 360, 720), java.util.Arrays.asList("Telugu", "Hindi"), "vidrock"));
+        assertEquals("Video: one quality only (720p)\nAudio: one track only (Track 1)",
+                PlayerRules.streamSummary(java.util.Arrays.asList(720), java.util.Arrays.asList("Track 1"), null));
+        assertEquals("Video: quality not reported by the stream\nAudio: no track reported yet",
+                PlayerRules.streamSummary(null, null, ""));
+    }
 }

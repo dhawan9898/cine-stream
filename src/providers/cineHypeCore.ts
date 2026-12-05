@@ -372,10 +372,27 @@ export function isReleased(date: string | undefined | null, today: string = toda
   return !!date && /^\d{4}-\d{2}-\d{2}/.test(date) && date.slice(0, 10) <= today;
 }
 
-/** Keeps released titles only. Also applied to cached lists, which may predate this filter. */
-export function onlyReleased<T extends { releaseDate?: string }>(items: T[]): T[] {
-  const today = todayISO();
-  return items.filter(i => isReleased(i.releaseDate, today));
+/**
+ * Days after a film's release during which it is treated as still in theatres: only camera copies
+ * (CAM/TS) exist then, and the app never plays those, so such films are kept out of lists.
+ */
+export const THEATRICAL_WINDOW_DAYS = 35;
+
+/** A film released less than THEATRICAL_WINDOW_DAYS ago (TV is never in theatres). */
+export function inTheatricalWindow(item: { releaseDate?: string; mediaType?: string }, now: Date = new Date()): boolean {
+  if (item.mediaType !== 'movie' || !item.releaseDate) return false;
+  const cutoff = todayISO(new Date(now.getTime() - THEATRICAL_WINDOW_DAYS * 24 * 3600 * 1000));
+  return item.releaseDate.slice(0, 10) > cutoff;
+}
+
+/**
+ * Keeps titles that can be watched now: released, and (films) out of their theatrical window. Also
+ * applied to cached lists, which may predate this filter.
+ */
+export function onlyReleased<T extends { releaseDate?: string; mediaType?: string }>(items: T[]): T[] {
+  const now = new Date();
+  const today = todayISO(now);
+  return items.filter(i => isReleased(i.releaseDate, today) && !inTheatricalWindow(i, now));
 }
 
 // ================= API Functions =================
