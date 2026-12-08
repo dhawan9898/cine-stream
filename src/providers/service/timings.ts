@@ -36,7 +36,9 @@ function load(): TimingEvent[] {
   if (events) return events;
   try {
     const parsed = JSON.parse(localStorage.getItem(KEY) || '[]');
-    events = Array.isArray(parsed) ? parsed : [];
+    events = Array.isArray(parsed)
+      ? parsed.filter((e): e is TimingEvent => !!e && typeof e === 'object' && typeof e.ms === 'number')
+      : [];
   } catch {
     events = [];
   }

@@ -93,6 +93,11 @@ const ALL = '*';
 export type RemovedLog = Record<string, number>;
 let cachedRemoved: RemovedLog | null = null;
 
+/** True for a plain `{}` object, false for null, arrays and primitives. */
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
 function readRemoved(): RemovedLog {
   if (cachedRemoved) return cachedRemoved;
   try {
@@ -221,7 +226,7 @@ function readEpisodeLog(): EpisodeLog {
   if (cachedEpisodeLog) return cachedEpisodeLog;
   try {
     const parsed = JSON.parse(localStorage.getItem(EPISODE_LOG_KEY) || '{}');
-    cachedEpisodeLog = parsed && typeof parsed === 'object' ? parsed : {};
+    cachedEpisodeLog = isPlainObject(parsed) ? (parsed as EpisodeLog) : {};
   } catch {
     cachedEpisodeLog = {};
   }
@@ -348,7 +353,8 @@ export function getUserPreferences(): UserPreferences {
   if (cachedPrefs !== null) return cachedPrefs;
   try {
     const raw = localStorage.getItem(PREFS_KEY);
-    cachedPrefs = raw ? { ...DEFAULT_PREFS, ...JSON.parse(raw) } : DEFAULT_PREFS;
+    const saved: unknown = raw ? JSON.parse(raw) : null;
+    cachedPrefs = isPlainObject(saved) ? { ...DEFAULT_PREFS, ...saved } : DEFAULT_PREFS;
     return cachedPrefs!;
   } catch {
     cachedPrefs = DEFAULT_PREFS;
@@ -412,7 +418,7 @@ export function applySyncedState(data: Partial<BackupData>): void {
   writeRemoved(log);
   const kept = withoutRemoved(
     Array.isArray(data.history) ? data.history : getWatchHistory(),
-    data.episodeLog && typeof data.episodeLog === 'object' ? data.episodeLog : readEpisodeLog(),
+    isPlainObject(data.episodeLog) ? (data.episodeLog as EpisodeLog) : readEpisodeLog(),
     log
   );
   importBackup(JSON.stringify({ app: 'CineStream', ...data, history: kept.history, episodeLog: kept.episodeLog, historyRemoved: undefined }), { keepRemovals: true });
@@ -421,7 +427,7 @@ export function applySyncedState(data: Partial<BackupData>): void {
 export function importBackup(jsonStr: string, options: { keepRemovals?: boolean } = {}): boolean {
   try {
     const data = JSON.parse(jsonStr) as Partial<BackupData>;
-    if (!data || typeof data !== 'object') return false;
+    if (!isPlainObject(data)) return false;
     if (data.app && data.app !== 'CineStream') {
       throw new Error(`Invalid backup file: created by ${data.app}`);
     }
@@ -441,15 +447,15 @@ export function importBackup(jsonStr: string, options: { keepRemovals?: boolean 
       localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(valid));
     }
 
-    if (data.preferences && typeof data.preferences === 'object') {
+    if (isPlainObject(data.preferences)) {
       const current = getUserPreferences();
       const updated = { ...current, ...data.preferences };
       cachedPrefs = updated;
       localStorage.setItem(PREFS_KEY, JSON.stringify(updated));
     }
 
-    if (data.episodeLog && typeof data.episodeLog === 'object') {
-      cachedEpisodeLog = data.episodeLog;
+    if (isPlainObject(data.episodeLog)) {
+      cachedEpisodeLog = data.episodeLog as EpisodeLog;
       localStorage.setItem(EPISODE_LOG_KEY, JSON.stringify(data.episodeLog));
     }
 
