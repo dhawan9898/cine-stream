@@ -123,7 +123,7 @@ for (const name of ['Search', 'Library', 'Settings', 'Home']) {
 await step('Library sections: History, My List, Downloads', async () => {
   await goTab('Library');
   for (const section of ['My List', 'Downloads', 'History']) {
-    await page.getByRole('button', { name: new RegExp(`^${section}`) }).first().click();
+    await page.getByRole('tab', { name: new RegExp(`^${section}`) }).first().click();
     await page.waitForTimeout(400);
     await expectNotBlank();
   }
