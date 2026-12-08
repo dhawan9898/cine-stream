@@ -91,18 +91,18 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
       />
 
       <div style={{ padding: '16px 20px 8px 20px' }}>
-        <div className="seg-track">
-          <button onClick={() => { hapticLight(); setTab('history'); }} className={`interactive seg-pill ${tab === 'history' ? 'active' : ''}`}>
+        <div className="seg-track" role="tablist" aria-label="Library sections">
+          <button onClick={() => { hapticLight(); setTab('history'); }} role="tab" id="lib-tab-history" aria-selected={tab === 'history'} aria-controls="lib-panel" className={`interactive seg-pill ${tab === 'history' ? 'active' : ''}`}>
             <Clock size={16} />
             <span className="seg-label">History</span>
             {history.length > 0 && <span className="seg-count">{history.length}</span>}
           </button>
-          <button onClick={() => { hapticLight(); setTab('list'); }} className={`interactive seg-pill ${tab === 'list' ? 'active' : ''}`}>
+          <button onClick={() => { hapticLight(); setTab('list'); }} role="tab" id="lib-tab-list" aria-selected={tab === 'list'} aria-controls="lib-panel" className={`interactive seg-pill ${tab === 'list' ? 'active' : ''}`}>
             <Bookmark size={16} />
             <span className="seg-label">My List</span>
             {list.length > 0 && <span className="seg-count">{list.length}</span>}
           </button>
-          <button onClick={() => { hapticLight(); setTab('downloads'); }} className={`interactive seg-pill ${tab === 'downloads' ? 'active' : ''}`}>
+          <button onClick={() => { hapticLight(); setTab('downloads'); }} role="tab" id="lib-tab-downloads" aria-selected={tab === 'downloads'} aria-controls="lib-panel" className={`interactive seg-pill ${tab === 'downloads' ? 'active' : ''}`}>
             <Download size={16} />
             <span className="seg-label">Downloads</span>
             {downloadedCount > 0 && <span className="seg-count">{downloadedCount}</span>}
@@ -110,7 +110,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
         </div>
       </div>
 
-      <div style={{ padding: '12px 20px' }}>
+      <div style={{ padding: '12px 20px' }} role="tabpanel" id="lib-panel" aria-labelledby={`lib-tab-${tab}`}>
         {tab === 'downloads' ? (
           <DownloadsList onPlay={onPlayDownload} />
         ) : tab === 'history' ? (
@@ -121,12 +121,16 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
               {history.map(item => (
                 <div
                   key={`${item.type}-${item.id}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Resume ${item.title}${item.type === 'tv' && item.season ? `, season ${item.season} episode ${item.episode}` : ''}, ${Math.round(item.progressPercent)}% watched`}
                   onClick={() => { hapticMedium(); onPlayMedia(historyToMedia(item), item.season, item.episode); }}
-                  className="interactive glass-panel"
+                  onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); hapticMedium(); onPlayMedia(historyToMedia(item), item.season, item.episode); } }}
+                  className="interactive glass-panel history-row"
                   style={{ borderRadius: 'var(--radius-md)', overflow: 'hidden', display: 'flex', gap: '14px', padding: '12px', alignItems: 'center' }}
                 >
                   <div style={{ position: 'relative', width: '96px', height: '62px', borderRadius: 'var(--radius-sm)', overflow: 'hidden', flexShrink: 0 }}>
-                    <FadeImage {...imageSrcSet(item.backdrop || item.poster, '96px')} alt={item.title} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <FadeImage {...imageSrcSet(item.backdrop || item.poster, '96px')} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <div style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <Play size={13} fill="#fff" color="#fff" style={{ marginLeft: '1px' }} />
