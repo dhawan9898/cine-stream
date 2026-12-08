@@ -330,8 +330,8 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
       </div>
 
       {loading && items.length > 0 && (
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '20px', color: 'var(--text-secondary)' }}>
-          <Loader2 size={22} className="animate-spin" />
+        <div role="status" aria-label="Loading more" style={{ display: 'flex', justifyContent: 'center', padding: '20px', color: 'var(--text-secondary)' }}>
+          <Loader2 size={22} className="animate-spin" aria-hidden="true" />
         </div>
       )}
 

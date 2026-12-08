@@ -1195,3 +1195,7 @@ button, [role="button"], [role="tab"] { -webkit-tap-highlight-color: transparent
 .search-input { -webkit-appearance: none; appearance: none; }
 .search-input::-webkit-search-cancel-button,
 .search-input::-webkit-search-decoration { -webkit-appearance: none; display: none; }
+
+/* Touch targets: small chips and the search clear/back buttons reach at least 40px. */
+.search-screen .chip { min-height: 36px; }
+.search-screen .search-clear { min-width: 40px; min-height: 40px; align-items: center; justify-content: center; }

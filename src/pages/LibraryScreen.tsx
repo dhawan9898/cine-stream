@@ -71,7 +71,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
           <button
             onClick={() => { hapticWarning(); setConfirming(true); }}
             className="interactive"
-            style={{ background: 'none', border: 'none', color: 'var(--accent-danger)', fontSize: '13px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}
+            aria-label="Clear watch history"
+            style={{ minHeight: '44px', background: 'none', border: 'none', color: 'var(--accent-danger)', fontSize: '13px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}
           >
             <Trash2 size={16} />
             <span>Clear</span>
