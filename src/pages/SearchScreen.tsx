@@ -84,11 +84,14 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
           <ArrowLeft size={20} />
         </button>
         <div className="glass-panel search-field">
-          <SearchIcon size={18} color="var(--text-muted)" />
+          <SearchIcon size={18} color="var(--text-muted)" aria-hidden="true" />
           <input
             ref={inputRef}
-            type="text"
+            type="search"
             value={query}
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
             placeholder="Search for a show, movie, genre…"
             aria-label="Search movies and shows"
             enterKeyHint="search"
@@ -114,11 +117,12 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
 
       {query && !loading && !error && results.length > 0 && (
         <div style={{ padding: '14px 20px 12px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div role="group" aria-label="Filter results" style={{ display: 'flex', gap: '8px' }}>
             {([['all', 'All'], ['movie', 'Movies'], ['tv', 'TV']] as const).map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => { hapticSelection(); setFilter(id); }}
+                aria-pressed={filter === id}
                 className={`interactive glass-pill chip ${filter === id ? 'active' : ''}`}
                 style={{ padding: '5px 12px', borderRadius: 'var(--radius-full)', color: filter === id ? undefined : 'var(--text-secondary)', fontSize: '12px', fontWeight: 700 }}
               >
@@ -126,12 +130,12 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
               </button>
             ))}
           </div>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{shown.length} results</span>
+          <span role="status" aria-live="polite" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{shown.length} {shown.length === 1 ? 'result' : 'results'}</span>
         </div>
       )}
 
       {loading || (query && typing) ? (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '60px 0', gap: '10px', color: 'var(--text-secondary)' }}>
+        <div role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '60px 0', gap: '10px', color: 'var(--text-secondary)' }}>
           <Loader2 size={24} className="animate-spin" />
           <span style={{ fontSize: '14px' }}>Searching…</span>
         </div>
@@ -171,7 +175,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
           </button>}
         </div>
       ) : shown.length === 0 ? (
-        <div className="search-empty search-empty-wide">
+        <div className="search-empty search-empty-wide" role="status">
           <p className="search-empty-title">No results for "{query}"</p>
           <p className="search-empty-text">Try searching for another title, actor or genre.</p>
         </div>

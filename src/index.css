@@ -1163,3 +1163,50 @@ body {
 .detail-where-logo { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; }
 .detail-where-name { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.2; }
 .detail-where-kind { font-size: 11px; color: var(--text-muted); }
+
+/* ---- Accessibility and polish pass ---- */
+
+/* Visible keyboard / D-pad focus on every control. Mouse and touch taps never show it. */
+:where(button, [role="button"], [role="tab"], a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+.search-input:focus-visible { outline: none; }
+.search-field:focus-within { box-shadow: 0 0 0 2px var(--accent-secondary); }
+
+/* No grey flash on tap, no accidental text selection on controls. */
+button, [role="button"], [role="tab"] { -webkit-tap-highlight-color: transparent; }
+
+/* Respect the system setting for hover lift and card bounce as well. */
+@media (prefers-reduced-motion: reduce) {
+  .interactive:hover, .card-bouncy:hover { transform: none !important; }
+}
+
+/* Library: history rows are real keyboard targets, with a clear pressed state. */
+.history-row { cursor: pointer; text-align: left; }
+.history-row:focus-visible { outline-offset: 2px; border-radius: var(--radius-md); }
+
+/* Search: wide screens keep results readable instead of stretching edge to edge. */
+@media (min-width: 900px) {
+  .search-screen > * { max-width: 960px; margin-left: auto; margin-right: auto; }
+}
+/* type="search" brings a native clear button; the app draws its own. */
+.search-input { -webkit-appearance: none; appearance: none; }
+.search-input::-webkit-search-cancel-button,
+.search-input::-webkit-search-decoration { -webkit-appearance: none; display: none; }
+
+/* Touch targets: small chips and the search clear/back buttons reach at least 40px. */
+.search-screen .chip { min-height: 36px; }
+.search-screen .search-clear { min-width: 40px; min-height: 40px; align-items: center; justify-content: center; }
+
+/* ---- Wide screens: sheets become centered dialogs, not bottom-pinned strips (same as AniStream) ---- */
+@media (min-width: 700px) {
+  .onboarding-scrim { align-items: center !important; padding: 24px; }
+  .onboarding-sheet {
+    border: 1px solid var(--border-subtle) !important;
+    border-radius: var(--radius-xl) !important;
+    padding-bottom: 24px !important;
+    max-height: 88vh !important;
+  }
+}
