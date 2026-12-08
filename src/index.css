@@ -1199,3 +1199,14 @@ button, [role="button"], [role="tab"] { -webkit-tap-highlight-color: transparent
 /* Touch targets: small chips and the search clear/back buttons reach at least 40px. */
 .search-screen .chip { min-height: 36px; }
 .search-screen .search-clear { min-width: 40px; min-height: 40px; align-items: center; justify-content: center; }
+
+/* ---- Wide screens: sheets become centered dialogs, not bottom-pinned strips (same as AniStream) ---- */
+@media (min-width: 700px) {
+  .onboarding-scrim { align-items: center !important; padding: 24px; }
+  .onboarding-sheet {
+    border: 1px solid var(--border-subtle) !important;
+    border-radius: var(--radius-xl) !important;
+    padding-bottom: 24px !important;
+    max-height: 88vh !important;
+  }
+}
