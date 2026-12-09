@@ -12,7 +12,7 @@
 import { Capacitor } from '@capacitor/core';
 import { getMediaDetails, type MediaType } from '../cineHypeCore.ts';
 import {
-  dropRecordsWithout, getStreamRecord, markLinkChecked, markStreamDead, putStream, streamStoreReady, updateStreamValue,
+  addLinks, dropRecordsWithout, getStreamRecord, markLinkChecked, markStreamDead, putStream, streamStoreReady, updateStreamValue,
   type StreamRecord
 } from './streamStore.ts';
 import { extractorRegistry } from '../engine/registry.ts';
@@ -158,6 +158,67 @@ export function serverOptionsFor(params: StreamParams, playingServerId?: string)
   const rates: Record<string, number> = {};
   for (const [id, st] of Object.entries(extractorRegistry.providerStats())) if (st.samples > 0) rates[id] = st.rate;
   return buildServerOptions(liveLinks(record), playingServerId ?? record.value.serverId, rates);
+}
+
+// ---- more servers, found while the stream plays --------------------------------------------
+
+type ServersListener = () => void;
+const serverListeners = new Map<string, Set<ServersListener>>();
+const discovering = new Map<string, AbortController>();
+/** When each title last had its other providers searched: a title is searched once in a while, not on every open. */
+const discoveredAt = new Map<string, number>();
+const DISCOVER_AGAIN_MS = 10 * 60_000;
+
+/** Told whenever the server list of this title gains a server. Returns the way to stop listening. */
+export function onServersChanged(params: StreamParams, listener: ServersListener): () => void {
+  const key = storeKey(params);
+  let set = serverListeners.get(key);
+  if (!set) serverListeners.set(key, set = new Set());
+  set.add(listener);
+  return () => { set.delete(listener); if (set.size === 0) serverListeners.delete(key); };
+}
+
+/**
+ * While the stream plays: asks the providers that have not shown a stream for this title yet and adds
+ * what they find to its saved links (the Servers tile updates through onServersChanged). It waits for
+ * every provider instead of ending soon after the first stream, never changes what plays, and yields to
+ * the viewer's own requests like any background lookup. Embed pages are sniffed only where a
+ * speculative lookup may be (native, Faster Start on, no Data Saver). Cancelled by `signal`.
+ */
+export async function discoverMoreServers(params: StreamParams, signal?: AbortSignal): Promise<void> {
+  const key = storeKey(params);
+  if (discovering.has(key)) return;
+  if (Date.now() - (discoveredAt.get(key) ?? 0) < DISCOVER_AGAIN_MS) return;
+  const record = getStreamRecord<ResolvedStream>(key);
+  if (!record) return;
+  const known = new Set(liveLinks(record).map(l => l.serverId).filter((id): id is string => Boolean(id)));
+  if (record.value.serverId) known.add(record.value.serverId);
+  if (extractorRegistry.getAllExtractors().every(e => known.has(e.id))) return;
+
+  const ctl = new AbortController();
+  discovering.set(key, ctl);
+  const stop = () => ctl.abort();
+  signal?.addEventListener('abort', stop);
+  try {
+    const found = await extractorRegistry.resolveAllStreams({
+      id: params.id, type: params.type, season: params.season, episode: params.episode,
+      title: params.title, originalTitle: params.originalTitle, year: params.year, language: params.language,
+      allowSniff: speculationAllowed({ nextEpisode: true }),
+      sniffBackground: true,
+      gatherAll: true,
+      fresh: true,
+      exclude: [...known, ...(params.exclude ?? [])],
+      signal: ctl.signal
+    });
+    if (ctl.signal.aborted) return;
+    discoveredAt.set(key, Date.now());
+    if (addLinks(key, found) > 0) serverListeners.get(key)?.forEach(fn => fn());
+  } catch (err) {
+    if (!ctl.signal.aborted) console.warn('[resolver] server discovery error:', err);
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    discovering.delete(key);
+  }
 }
 
 // ---- failure ------------------------------------------------------------------------------

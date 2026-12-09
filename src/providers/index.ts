@@ -15,7 +15,7 @@ import { clearStreamStore } from './service/streamStore.ts';
 import { JellyfinSource } from './sources/jellyfin.ts';
 
 export {
-  Priority, forgetStream, prefetchStream, prefetchUpcomingEpisodes, refreshSavedStream, resolveStream, serverOptionsFor, warmStreams,
+  Priority, discoverMoreServers, forgetStream, onServersChanged, prefetchStream, prefetchUpcomingEpisodes, refreshSavedStream, resolveStream, serverOptionsFor, warmStreams,
   type ResolvedStream, type StreamParams
 } from './service/resolver.ts';
 export { healthLabel, type ServerOption } from './service/serverOptions.ts';

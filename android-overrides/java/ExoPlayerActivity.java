@@ -355,6 +355,11 @@ public class ExoPlayerActivity extends AppCompatActivity {
         if (btnServers != null) btnServers.setVisibility(serverRows.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
+    /** A newer server list from the app (more providers found while this stream plays). */
+    void setServers(String json) {
+        parseServers(json);
+    }
+
     private static String healthWord(int health) {
         return health >= 80 ? "Excellent" : health >= 60 ? "Good" : health >= 35 ? "Fair" : "Slow";
     }

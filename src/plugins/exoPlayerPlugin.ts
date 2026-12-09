@@ -159,6 +159,9 @@ export interface ExoPlayerPluginInterface {
     timing?: { pooled: boolean; acquireMs: number; pageMs: number; streamMs: number; totalMs: number };
   }>;
 
+  // A longer server list, found while the stream plays (missing on older native builds).
+  updateServers(options: { servers: PlayerServer[] }): Promise<void>;
+
   // Stops a sniff started with the same id and frees its WebView (another server already won).
   cancelSniff(options: { id: string }): Promise<void>;
 

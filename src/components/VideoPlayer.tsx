@@ -15,7 +15,7 @@ import type { StreamSource, EpisodeItem as PlayerEpisode } from './WebPlayer.tsx
 // The web player (and hls.js, ~600 kB) loads only when a stream plays in the WebView: on the phone the
 // native player plays it, and parsing hls.js there cost memory and time on every first open.
 const WebPlayer = React.lazy(() => import('./WebPlayer.tsx').then(m => ({ default: m.WebPlayer })));
-import { getTimings, resolveStream, forgetStream, prefetchUpcomingEpisodes, serverOptionsFor, type ResolvedStream, type ServerOption } from '../providers/index.ts';
+import { getTimings, resolveStream, forgetStream, prefetchUpcomingEpisodes, serverOptionsFor, discoverMoreServers, onServersChanged, type ResolvedStream, type ServerOption } from '../providers/index.ts';
 
 interface VideoPlayerProps {
   media: MediaItem;
@@ -78,6 +78,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<number>(0);
+  // Bumped when the background search finds another server for this title (the Servers tile re-reads the list).
+  const [serversVersion, setServersVersion] = useState<number>(0);
   const [langMode] = useState<string>('sub');
   const [selectedServerId, setSelectedServerId] = useState<string | undefined>(undefined);
   // Where the stream now loaded should start (the web player reads it; native gets it with play()).
@@ -440,6 +442,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         sourceRef.current = res;
         setLoading(false);
 
+        // The stream is on its way: keep asking the other providers in the background, so the Servers
+        // tile gains every server that has this title (it never changes what plays).
+        void discoverMoreServers(
+          { id: media.id, type: media.mediaType, season, episode, languageMode: langMode, language: media.language, title: media.title, ...searchKeys },
+          lookup.signal
+        );
+
         // Quietly resolve the next two episodes so they are cached before needed.
         if (isSeries) {
           prefetchUpcomingEpisodes(
@@ -558,9 +567,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // The Servers tile: everything the lookup found for this title (saved with it), the playing one marked.
   // `source` changes whenever a lookup saves new links, so it is a dependency although only its server is read.
   const webServers = useMemo(
-    () => (source ? serversFor(media.id, media.mediaType, media.language, season, episode, langMode, source.serverId) : []),
-    [source, media.id, media.mediaType, media.language, season, episode, langMode]
+    () => (source && serversVersion >= 0 ? serversFor(media.id, media.mediaType, media.language, season, episode, langMode, source.serverId) : []),
+    [source, serversVersion, media.id, media.mediaType, media.language, season, episode, langMode]
   );
+
+  // Servers found while the stream plays: the web tile re-reads its list, the native player is sent it.
+  useEffect(() => {
+    return onServersChanged({ id: media.id, type: media.mediaType, season, episode, languageMode: langMode, language: media.language }, () => {
+      setServersVersion(v => v + 1);
+      if (isNative) {
+        const servers = serversFor(media.id, media.mediaType, media.language, season, episode, langMode, sourceRef.current?.serverId);
+        ExoPlayerPlugin.updateServers({ servers }).catch(() => {});
+      }
+    });
+  }, [media.id, media.mediaType, media.language, season, episode, langMode]);
 
   const webEpisodes = useMemo<PlayerEpisode[]>(
     () => episodes.map(e => ({ id: String(e.id), number: String(e.episodeNumber), title: e.name })),

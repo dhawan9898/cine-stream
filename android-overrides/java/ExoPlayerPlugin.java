@@ -96,6 +96,19 @@ public class ExoPlayerPlugin extends Plugin {
         call.resolve();
     }
 
+    // Servers found after playback started (the app keeps searching providers in the background):
+    // the Servers tile shows them the next time it is opened.
+    @PluginMethod
+    public void updateServers(PluginCall call) {
+        JSArray servers = call.getArray("servers");
+        ExoPlayerActivity activity = ExoPlayerActivity.current();
+        if (servers != null && activity != null) {
+            final String json = servers.toString();
+            activity.runOnUiThread(() -> activity.setServers(json));
+        }
+        call.resolve();
+    }
+
     // Same extras for play() and setNextEpisode(); null when there's no URL.
     private Intent buildPlayIntent(PluginCall call) {
         String url = call.getString("url");

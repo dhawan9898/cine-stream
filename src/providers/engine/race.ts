@@ -44,6 +44,8 @@ export interface RaceParams extends ExtractParams {
   onEmbed?: (embed: ExtractedStream) => void;
   /** Nobody is waiting (a speculative lookup): requests and sniffs yield to the user's own. */
   sniffBackground?: boolean;
+  /** Wait for every provider (or the deadline) instead of ending soon after a good stream: a search for more servers, not for what to play. */
+  gatherAll?: boolean;
 }
 
 export interface RaceDeps {
@@ -160,6 +162,7 @@ export class Race {
 
   /** A stream is in hand: decide how much longer the race is worth. */
   private finishSoon(): void {
+    if (this.params.gatherAll) return;
     const { preferredServerId } = this.params;
     if (preferredServerId && !this.found.some(s => s.serverId === preferredServerId)) return;
     const { election } = this.deps;
