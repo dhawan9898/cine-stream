@@ -4,11 +4,12 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from
 import Hls from 'hls.js';
 import {
   Play, Pause, RotateCcw, RotateCw, ArrowLeft, Maximize, Minimize, SkipForward, PictureInPicture2,
-  Volume2, VolumeX, Check, Loader2, X, Gauge, Lock, LockOpen, Layers, MessageSquareText
+  Volume2, VolumeX, Check, Loader2, X, Gauge, Lock, LockOpen, Layers, MessageSquareText, Server
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { getUserPreferences } from '../services/historyService.ts';
 import { audioChoices, capLevelIndex, levelChoices, preferredAudioTrack, type AudioChoice, type QualityChoice } from '../services/trackMenus.ts';
+import { healthLabel, type ServerOption } from '../providers/index.ts';
 import './WebPlayer.css';
 
 export interface SubtitleTrack {
@@ -112,6 +113,10 @@ interface WebPlayerProps {
   episodeList?: EpisodeItem[];
   onSelectEpisode?: (ep: EpisodeItem) => void;
   onFailover?: () => void;
+  /** Servers that returned a stream for this title (omitted or empty: no Servers tile). */
+  servers?: ServerOption[];
+  /** The viewer picked a server; the second argument is where playback was, in seconds. */
+  onSelectServer?: (serverId: string, positionSec: number) => void;
 }
 
 const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
@@ -133,7 +138,9 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
   initialTime = 0,
   episodeList,
   onSelectEpisode,
-  onFailover
+  onFailover,
+  servers,
+  onSelectServer
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -159,6 +166,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
   const [hlsAudio, setHlsAudio] = useState<number>(-1);
   const [showSpeedPanel, setShowSpeedPanel] = useState<boolean>(false);
   const [showEpisodeMenu, setShowEpisodeMenu] = useState<boolean>(false);
+  const [showServerMenu, setShowServerMenu] = useState<boolean>(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [showUnlock, setShowUnlock] = useState<boolean>(false);
@@ -557,6 +565,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     setIsLocked(true);
     setShowControls(false);
     setShowEpisodeMenu(false);
+    setShowServerMenu(false);
   };
 
   const unlockScreen = () => {
@@ -961,7 +970,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
       : `E${episode.number}`;
   const progressPct = duration > 0 ? (currentTime / duration) * 100 : 0;
   const bufferedPct = duration > 0 ? (buffered / duration) * 100 : 0;
-  const anyPanelOpen = showAudioPanel || showSpeedPanel || showEpisodeMenu;
+  const anyPanelOpen = showAudioPanel || showSpeedPanel || showEpisodeMenu || showServerMenu;
   // Paused always shows the controls (Netflix behaviour); while playing they
   // follow the auto-hide timer / taps.
   const controlsVisible = (showControls || !isPlaying) && !isLocked && !anyPanelOpen;
@@ -1187,6 +1196,8 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
           {bottomAction('lock', <Lock size={22} />, 'Lock', lockScreen)}
           {episodeList && episodeList.length > 1 && onSelectEpisode &&
             bottomAction('episodes', <Layers size={22} />, 'Episodes', () => setShowEpisodeMenu(true))}
+          {servers && servers.length > 0 && onSelectServer &&
+            bottomAction('servers', <Server size={22} />, 'Servers', () => setShowServerMenu(true))}
           {bottomAction('audio', <MessageSquareText size={22} />, 'Audio & Subtitles', () => setShowAudioPanel(true))}
           {hasNextEpisode && onNextEpisode &&
             // bottomAction only calls playNextEpisode from the button's click handler, never during render.
@@ -1378,6 +1389,63 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ---------- Servers: who has a stream for this title, and how fast it was found ---------- */}
+      {showServerMenu && servers && onSelectServer && (
+        <div
+          className="nf-panel nf-panel-center"
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowServerMenu(false);
+          }}
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
+        >
+          <div className="nf-episodes animate-pop-in" role="dialog" aria-label="Servers" onClick={(e) => e.stopPropagation()}>
+            <div className="nf-episodes-head">
+              <div>
+                <div style={{ fontSize: '16px', fontWeight: 800 }}>Servers</div>
+                <div style={{ fontSize: '12px', color: '#b3b3b3', marginTop: '2px' }}>
+                  {servers.length === 1 ? 'Only one server has this title' : `${servers.length} servers have this title`}
+                </div>
+              </div>
+              <button onClick={() => setShowServerMenu(false)} className="interactive nf-icon-btn" aria-label="Close servers">
+                <X size={24} />
+              </button>
+            </div>
+            <div className="nf-servers">
+              {servers.map((srv) => (
+                <button
+                  key={srv.serverId}
+                  disabled={srv.playing}
+                  onClick={() => {
+                    setShowServerMenu(false);
+                    if (!srv.playing) onSelectServer(srv.serverId, videoRef.current?.currentTime ?? currentTime);
+                  }}
+                  className={`interactive nf-server ${srv.playing ? 'active' : ''}`}
+                >
+                  <span className="nf-server-main">
+                    <span className="nf-server-name">
+                      {srv.serverName}
+                      {srv.playing && <span className="nf-server-tag">Playing</span>}
+                      {!srv.playing && srv.recommended && <span className="nf-server-tag best">Fastest</span>}
+                    </span>
+                    <span className="nf-server-meta">
+                      {srv.audioTracks} audio {srv.audioTracks === 1 ? 'track' : 'tracks'}
+                      {' · '}
+                      {srv.qualities.length > 0 ? srv.qualities.join(' / ') : 'Quality unknown'}
+                    </span>
+                  </span>
+                  <span className="nf-server-health" title={srv.resolveMs !== undefined ? `Found in ${(srv.resolveMs / 1000).toFixed(1)} s` : 'Speed not measured yet'}>
+                    <span className="nf-health-bar"><span className={`nf-health-fill ${healthLabel(srv.health).toLowerCase()}`} style={{ width: `${srv.health}%` }} /></span>
+                    <span className="nf-health-text">{srv.health} · {healthLabel(srv.health)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

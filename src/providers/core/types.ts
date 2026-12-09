@@ -51,6 +51,8 @@ export interface ExtractedStream {
   revalidateAfterMs?: number;
   serverId?: string;
   serverName?: string;
+  /** Ms from the start of the lookup to this stream (the provider's answer, or its embed page sniffed): the server list's health. */
+  resolveMs?: number;
 }
 
 /**

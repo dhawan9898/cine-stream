@@ -15,9 +15,10 @@ import { clearStreamStore } from './service/streamStore.ts';
 import { JellyfinSource } from './sources/jellyfin.ts';
 
 export {
-  Priority, forgetStream, prefetchStream, prefetchUpcomingEpisodes, refreshSavedStream, resolveStream, warmStreams,
+  Priority, forgetStream, prefetchStream, prefetchUpcomingEpisodes, refreshSavedStream, resolveStream, serverOptionsFor, warmStreams,
   type ResolvedStream, type StreamParams
 } from './service/resolver.ts';
+export { healthLabel, type ServerOption } from './service/serverOptions.ts';
 export { streamStoreSize } from './service/streamStore.ts';
 export { setStreamPlaying, startStreamRevalidator } from './service/revalidator.ts';
 export { initSpeculation } from './service/speculation.ts';

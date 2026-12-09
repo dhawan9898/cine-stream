@@ -25,6 +25,7 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 | | `scheduler.ts`, `priorityQueue.ts` | Background lookups in priority order; they yield while the user waits on one |
 | | `speculation.ts` | Whether a background lookup may use the WebView sniffer (data saver, battery, visibility) |
 | | `revalidator.ts` | While the app is idle, re-checks saved links; a dead one is queued for a fresh lookup |
+| | `serverOptions.ts` | **Pure.** The player's Servers tile: one row per provider with a playable stream (audio tracks, qualities, health index from how fast its stream was found and the provider's learned success rate) |
 | | `subtitles.ts`, `timings.ts` | External subtitles (OpenSubtitles), per-phase timings for Settings |
 | engine | `registry.ts` | The provider list (built-in + remote config), learned health, last-good provider; plans, runs, checks and elects |
 | | `planner.ts` | **Pure.** Who starts at once, who after a head start, who is waited for, which pages are blocked |

@@ -23,6 +23,7 @@ import { recordTiming } from './timings.ts';
 import { checkLink } from './revalidator.ts';
 import { speculationAllowed } from './speculation.ts';
 import { FailureMemo, LookupCache, abortError } from './lookupCache.ts';
+import { buildServerOptions, type ServerOption } from './serverOptions.ts';
 
 // The film's runtime lets the registry tell a stream of another title by its length. The details are
 // usually cached already (the title page loaded them).
@@ -145,6 +146,18 @@ function savedFor(params: StreamParams): { record: StreamRecord<ResolvedStream>;
   }
   const saved = record.links?.find(l => l.stream.serverId === params.preferredServerId && l.status !== 'dead');
   return saved ? { record, link: saved.stream, checkedAt: saved.checkedAt } : null;
+}
+
+/**
+ * The servers that returned a playable stream for this title (what the player's Servers tile lists),
+ * from the title's saved links: audio tracks, qualities and a health index each. Empty before a lookup.
+ */
+export function serverOptionsFor(params: StreamParams, playingServerId?: string): ServerOption[] {
+  const record = getStreamRecord<ResolvedStream>(storeKey(params));
+  if (!record) return [];
+  const rates: Record<string, number> = {};
+  for (const [id, st] of Object.entries(extractorRegistry.providerStats())) if (st.samples > 0) rates[id] = st.rate;
+  return buildServerOptions(liveLinks(record), playingServerId ?? record.value.serverId, rates);
 }
 
 // ---- failure ------------------------------------------------------------------------------

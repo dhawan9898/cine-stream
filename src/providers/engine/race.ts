@@ -214,7 +214,7 @@ export class Race {
     recordTiming({ phase: 'sniff', ms, serverId: embed.serverId, titleId: params.id, title: params.title, outcome: stream ? 'sniffed' : 'failed' });
     // A speculative sniff that was refused or cut short says nothing about the provider.
     if (stream || !params.sniffBackground) this.deps.recordResult(embed.serverId ?? 'unknown', Boolean(stream), Date.now() - this.startedAt);
-    if (stream) this.accept({ ...stream, serverId: embed.serverId, serverName: embed.serverName });
+    if (stream) this.accept({ ...stream, serverId: embed.serverId, serverName: embed.serverName, resolveMs: Date.now() - this.startedAt });
     this.maybeFinish();
   }
 
@@ -275,6 +275,7 @@ export class Race {
             ...stream,
             serverId: stream.serverId || provider.id,
             serverName: stream.serverName || provider.name,
+            resolveMs: elapsed,
             ...(ttl !== undefined && stream.revalidateAfterMs === undefined ? { revalidateAfterMs: ttl } : {})
           };
           if (!tagged.isFallbackEmbed) this.accept(tagged);
