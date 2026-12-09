@@ -15,7 +15,7 @@ import type { StreamSource, EpisodeItem as PlayerEpisode } from './WebPlayer.tsx
 // The web player (and hls.js, ~600 kB) loads only when a stream plays in the WebView: on the phone the
 // native player plays it, and parsing hls.js there cost memory and time on every first open.
 const WebPlayer = React.lazy(() => import('./WebPlayer.tsx').then(m => ({ default: m.WebPlayer })));
-import { getTimings, resolveStream, forgetStream, prefetchUpcomingEpisodes, type ResolvedStream } from '../providers/index.ts';
+import { getTimings, resolveStream, forgetStream, prefetchUpcomingEpisodes, serverOptionsFor, discoverMoreServers, onServersChanged, type ResolvedStream, type ServerOption } from '../providers/index.ts';
 
 interface VideoPlayerProps {
   media: MediaItem;
@@ -57,6 +57,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   });
 }
 
+/** The servers that returned a stream for this title, as the players' Servers tile lists them. */
+function serversFor(id: number, type: MediaItem['mediaType'], language: string | undefined, season: number, episode: number, langMode: string, playingServerId?: string): ServerOption[] {
+  return serverOptionsFor({
+    // The same fields the lookup was asked with: they make up the saved record's key.
+    id, type, season, episode, languageMode: langMode, language
+  }, playingServerId);
+}
+
 export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   media,
   season = 1,
@@ -70,6 +78,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<number>(0);
+  // Bumped when the background search finds another server for this title (the Servers tile re-reads the list).
+  const [serversVersion, setServersVersion] = useState<number>(0);
   const [langMode] = useState<string>('sub');
   const [selectedServerId, setSelectedServerId] = useState<string | undefined>(undefined);
   // Where the stream now loaded should start (the web player reads it; native gets it with play()).
@@ -286,11 +296,18 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           markServerFailed(e.failedServerId, L.contentKey);
           if (sourceRef.current) sourceRef.current = { ...sourceRef.current, url: e.url, serverId: e.serverId };
         });
+        // The viewer picked a server in the player's Servers tile: look the title up on that one
+        // (its link is already saved) and carry on from the same position.
+        const h8 = await ExoPlayerPlugin.addListener('serverSelected', (e) => {
+          reloadResumeMsRef.current = e.positionMs > 0 ? e.positionMs : null;
+          nativePrefetchStartedEpRef.current = null;
+          setSelectedServerId(e.serverId);
+        });
         if (disposed) {
-          [h1, h2, h3, h4, h5, h6, h7].forEach(h => h.remove());
+          [h1, h2, h3, h4, h5, h6, h7, h8].forEach(h => h.remove());
           return;
         }
-        handles = [h1, h2, h3, h4, h5, h6, h7];
+        handles = [h1, h2, h3, h4, h5, h6, h7, h8];
       } catch (err) {
         console.warn('[VideoPlayer] Error setting up ExoPlayer listeners:', err);
       }
@@ -425,6 +442,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         sourceRef.current = res;
         setLoading(false);
 
+        // The stream is on its way: keep asking the other providers in the background, so the Servers
+        // tile gains every server that has this title (it never changes what plays).
+        void discoverMoreServers(
+          { id: media.id, type: media.mediaType, season, episode, languageMode: langMode, language: media.language, title: media.title, ...searchKeys },
+          lookup.signal
+        );
+
         // Quietly resolve the next two episodes so they are cached before needed.
         if (isSeries) {
           prefetchUpcomingEpisodes(
@@ -467,7 +491,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             isFallback: false,
             autoPlayNext: prefs.autoplayNext && list.hasNextEpisode,
             serverId: res.serverId,
-            alternates: res.alternates
+            alternates: res.alternates,
+            servers: serversFor(media.id, media.mediaType, media.language, season, episode, langMode, res.serverId)
           });
           if (list.hasNextEpisode) {
             prefetchNativeNextEpisode(episode);
@@ -538,6 +563,24 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       maxHeight: maxHeightFor(prefs.defaultQuality, prefs.dataSaver, isMeteredConnection())
     };
   }, [source, media.language]);
+
+  // The Servers tile: everything the lookup found for this title (saved with it), the playing one marked.
+  // `source` changes whenever a lookup saves new links, so it is a dependency although only its server is read.
+  const webServers = useMemo(
+    () => (source && serversVersion >= 0 ? serversFor(media.id, media.mediaType, media.language, season, episode, langMode, source.serverId) : []),
+    [source, serversVersion, media.id, media.mediaType, media.language, season, episode, langMode]
+  );
+
+  // Servers found while the stream plays: the web tile re-reads its list, the native player is sent it.
+  useEffect(() => {
+    return onServersChanged({ id: media.id, type: media.mediaType, season, episode, languageMode: langMode, language: media.language }, () => {
+      setServersVersion(v => v + 1);
+      if (isNative) {
+        const servers = serversFor(media.id, media.mediaType, media.language, season, episode, langMode, sourceRef.current?.serverId);
+        ExoPlayerPlugin.updateServers({ servers }).catch(() => {});
+      }
+    });
+  }, [media.id, media.mediaType, media.language, season, episode, langMode]);
 
   const webEpisodes = useMemo<PlayerEpisode[]>(
     () => episodes.map(e => ({ id: String(e.id), number: String(e.episodeNumber), title: e.name })),
@@ -695,6 +738,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           if (target) onSelectEpisode?.(target);
         }}
         onProgressUpdate={(time, dur) => saveProgress(time * 1000, dur * 1000)}
+        servers={webServers}
+        onSelectServer={(serverId, positionSec) => {
+          if (serverId === source?.serverId) return;
+          reloadResumeMsRef.current = positionSec > 0 ? Math.round(positionSec * 1000) : null;
+          setSelectedServerId(serverId);
+        }}
         onFailover={() => {
           if (source?.serverId) markServerFailed(source.serverId);
           setAttempt(n => n + 1);

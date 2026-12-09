@@ -243,8 +243,11 @@ export class ExtractorRegistry {
     // Remembered: the stream the election picks, not whichever arrived first.
     // Theatre prints are dropped here, so they are not even kept as failover alternates.
     const kept = filterBestPrintStreams(sorted);
-    const winner = this.electMain(kept, params);
-    if (winner) this.rememberGood(params, winner.serverId);
+    // A search for more servers must not change which provider is tried first next time.
+    if (!params.gatherAll) {
+      const winner = this.electMain(kept, params);
+      if (winner) this.rememberGood(params, winner.serverId);
+    }
     return kept;
   }
 

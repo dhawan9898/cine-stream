@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { allStreamRecords, getLiveStream, getStreamRecord, markStreamChecked, markStreamDead, putStream, streamStoreReady } from './streamStore.ts';
+import { addLinks, allStreamRecords, getLiveStream, getStreamRecord, markStreamChecked, markStreamDead, putStream, streamStoreReady } from './streamStore.ts';
 import { checkLink, dueRecords, runRevalidationCycle, setStreamPlaying } from './revalidator.ts';
 
 await streamStoreReady;
@@ -88,4 +88,16 @@ test('over the cap, dead links go first, then the least recently checked', async
   assert.equal(getStreamRecord('cap-dead'), undefined);
   assert.equal(getStreamRecord('cap-old') === undefined || getStreamRecord('cap-new') !== undefined, true);
   assert.ok(getStreamRecord('cap-new'));
+});
+
+test('addLinks adds other providers\' streams, keeps the played one, skips known servers and embeds', () => {
+  const link = (serverId: string, n = serverId) => ({ url: `https://${n}/s.m3u8`, format: 'hls' as const, serverId });
+  putStream('k-add', link('a'), [], undefined, [link('a')]);
+  const added = addLinks('k-add', [link('a', 'a2'), link('b'), link('b', 'b2'), { ...link('c'), isFallbackEmbed: true }]);
+  assert.equal(added, 1);
+  const r = getStreamRecord('k-add')!;
+  assert.equal(r.value.url, 'https://a/s.m3u8');
+  assert.deepEqual(r.links?.map(l => l.stream.serverId), ['a', 'b']);
+  assert.equal(addLinks('k-add', [link('b', 'b3')]), 0);
+  assert.equal(addLinks('missing', [link('z')]), 0);
 });

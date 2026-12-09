@@ -96,6 +96,19 @@ public class ExoPlayerPlugin extends Plugin {
         call.resolve();
     }
 
+    // Servers found after playback started (the app keeps searching providers in the background):
+    // the Servers tile shows them the next time it is opened.
+    @PluginMethod
+    public void updateServers(PluginCall call) {
+        JSArray servers = call.getArray("servers");
+        ExoPlayerActivity activity = ExoPlayerActivity.current();
+        if (servers != null && activity != null) {
+            final String json = servers.toString();
+            activity.runOnUiThread(() -> activity.setServers(json));
+        }
+        call.resolve();
+    }
+
     // Same extras for play() and setNextEpisode(); null when there's no URL.
     private Intent buildPlayIntent(PluginCall call) {
         String url = call.getString("url");
@@ -120,6 +133,7 @@ public class ExoPlayerPlugin extends Plugin {
         String spriteVtt = call.getString("spriteVtt");
         boolean offline = call.getBoolean("offline", false);
         JSArray alternates = call.getArray("alternates");
+        JSArray servers = call.getArray("servers");
         String serverId = call.getString("serverId");
 
         Intent intent = new Intent(getContext(), ExoPlayerActivity.class);
@@ -142,6 +156,8 @@ public class ExoPlayerPlugin extends Plugin {
         // Backups on other servers: the player fails over to them by itself (see ExoPlayerActivity).
         intent.putExtra("alternates", alternates != null ? alternates.toString() : null);
         intent.putExtra("serverId", serverId);
+        // Every server that has a stream for this title, for the player's Servers tile.
+        intent.putExtra("servers", servers != null ? servers.toString() : null);
         intent.putExtra("autoSkipIntro", autoSkipIntro);
         intent.putExtra("autoPlayNext", autoPlayNext);
         intent.putExtra("hasDub", hasDub);
@@ -811,6 +827,19 @@ public class ExoPlayerPlugin extends Plugin {
     // The native player is the only place playback position actually lives -
     // JS (and its watch-history storage) only finds out by being told,
     // periodically, the same way the other in-player actions are reported.
+    // The viewer picked another server in the Servers tile; the app plays that server's stream from positionMs.
+    static boolean notifyServerSelected(String title, String episode, String mode, String serverId, long positionMs) {
+        if (activeInstance == null) return false;
+        JSObject data = new JSObject();
+        data.put("title", title);
+        data.put("episode", episode);
+        data.put("mode", mode);
+        data.put("serverId", serverId);
+        data.put("positionMs", positionMs);
+        activeInstance.notifyListeners("serverSelected", data);
+        return true;
+    }
+
     // The player switched to an alternate stream by itself; the app records which server failed.
     static void notifyServerSwitched(String title, String episode, String failedServerId, String serverId, String url) {
         if (activeInstance == null) return;
