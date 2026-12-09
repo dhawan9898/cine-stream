@@ -131,6 +131,9 @@ export function withoutRemoved(history: WatchHistoryItem[], episodeLog: EpisodeL
   return { history: keptHistory, episodeLog: keptLog };
 }
 
+// NaN and Infinity serialise to null, which would make a saved entry fail validation on the next start.
+const finiteOr0 = (n: number): number => (Number.isFinite(n) ? n : 0);
+
 // 1. Watch History
 export function getWatchHistory(): WatchHistoryItem[] {
   if (cachedHistory !== null) return cachedHistory;
@@ -190,9 +193,9 @@ export function saveWatchProgress(item: {
       season: item.season,
       episode: item.episode,
       episodeName: item.episodeName,
-      progressPercent: Math.min(100, Math.max(0, item.progressPercent)),
-      positionMs: item.positionMs !== undefined ? Math.max(0, Math.round(item.positionMs)) : undefined,
-      durationMs: item.durationMs !== undefined ? Math.max(0, Math.round(item.durationMs)) : undefined,
+      progressPercent: Math.min(100, Math.max(0, finiteOr0(item.progressPercent))),
+      positionMs: Number.isFinite(item.positionMs) ? Math.max(0, Math.round(item.positionMs!)) : undefined,
+      durationMs: Number.isFinite(item.durationMs) ? Math.max(0, Math.round(item.durationMs!)) : undefined,
       lastWatchedAt: Date.now()
     };
 
@@ -222,11 +225,23 @@ type EpisodeLog = Record<string, EpisodeProgress & { at: number }>;
 let cachedEpisodeLog: EpisodeLog | null = null;
 const episodeKey = (id: number, season: number, episode: number) => `${id}|${season}|${episode}`;
 
+/** Keeps only well-formed episode entries (a null or odd entry from an old build or a bad backup is dropped). */
+function cleanEpisodeLog(v: unknown): EpisodeLog {
+  const out: EpisodeLog = {};
+  if (!isPlainObject(v)) return out;
+  for (const [k, e] of Object.entries(v)) {
+    if (!isPlainObject(e)) continue;
+    const { positionMs, durationMs, at } = e as Record<string, unknown>;
+    if (typeof positionMs !== 'number' || typeof durationMs !== 'number' || !Number.isFinite(positionMs) || !Number.isFinite(durationMs)) continue;
+    out[k] = { positionMs, durationMs, at: typeof at === 'number' && Number.isFinite(at) ? at : 0 };
+  }
+  return out;
+}
+
 function readEpisodeLog(): EpisodeLog {
   if (cachedEpisodeLog) return cachedEpisodeLog;
   try {
-    const parsed = JSON.parse(localStorage.getItem(EPISODE_LOG_KEY) || '{}');
-    cachedEpisodeLog = isPlainObject(parsed) ? (parsed as EpisodeLog) : {};
+    cachedEpisodeLog = cleanEpisodeLog(JSON.parse(localStorage.getItem(EPISODE_LOG_KEY) || '{}'));
   } catch {
     cachedEpisodeLog = {};
   }
@@ -349,12 +364,24 @@ export function toggleBookmark(media: MediaItem): boolean {
 }
 
 // 3. User Preferences
+/** Saved settings of the wrong type (an old build, a hand-edited backup) fall back to the defaults. */
+function cleanPrefs(v: Record<string, unknown>): Partial<UserPreferences> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(DEFAULT_PREFS) as (keyof UserPreferences)[]) {
+    const val = v[key];
+    if (val === undefined || typeof val !== typeof DEFAULT_PREFS[key]) continue;
+    if (key === 'downloadQuality' && !['1080', '720', '480'].includes(val as string)) continue;
+    out[key] = val;
+  }
+  return out as Partial<UserPreferences>;
+}
+
 export function getUserPreferences(): UserPreferences {
   if (cachedPrefs !== null) return cachedPrefs;
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     const saved: unknown = raw ? JSON.parse(raw) : null;
-    cachedPrefs = isPlainObject(saved) ? { ...DEFAULT_PREFS, ...saved } : DEFAULT_PREFS;
+    cachedPrefs = isPlainObject(saved) ? { ...DEFAULT_PREFS, ...cleanPrefs(saved) } : DEFAULT_PREFS;
     return cachedPrefs!;
   } catch {
     cachedPrefs = DEFAULT_PREFS;
@@ -449,14 +476,15 @@ export function importBackup(jsonStr: string, options: { keepRemovals?: boolean 
 
     if (isPlainObject(data.preferences)) {
       const current = getUserPreferences();
-      const updated = { ...current, ...data.preferences };
+      const updated = { ...current, ...cleanPrefs(data.preferences) };
       cachedPrefs = updated;
       localStorage.setItem(PREFS_KEY, JSON.stringify(updated));
     }
 
     if (isPlainObject(data.episodeLog)) {
-      cachedEpisodeLog = data.episodeLog as EpisodeLog;
-      localStorage.setItem(EPISODE_LOG_KEY, JSON.stringify(data.episodeLog));
+      const clean = cleanEpisodeLog(data.episodeLog);
+      cachedEpisodeLog = clean;
+      localStorage.setItem(EPISODE_LOG_KEY, JSON.stringify(clean));
     }
 
     notify();
