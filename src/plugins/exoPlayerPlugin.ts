@@ -94,6 +94,12 @@ export interface PlayerServer {
   recommended: boolean;
 }
 
+// The viewer picked an audio track or a subtitle (label absent: subtitles off).
+export interface TrackChoiceEvent {
+  kind: 'audio' | 'subtitle';
+  label?: string;
+}
+
 // The viewer picked another server in the player's Servers tile.
 export interface ServerSelectedEvent extends EpisodeEvent {
   serverId: string;
@@ -181,6 +187,7 @@ export interface ExoPlayerPluginInterface {
   addListener(eventName: 'nextEpisodeStarted', fn: (e: NextEpisodeStartedEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'progressUpdate', fn: (e: ProgressUpdateEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'serverSwitched', fn: (e: ServerSwitchedEvent) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'trackChoice', fn: (e: TrackChoiceEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'serverSelected', fn: (e: ServerSelectedEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'playbackError', fn: (e: PlaybackErrorEvent) => void): Promise<PluginListenerHandle>;
 }

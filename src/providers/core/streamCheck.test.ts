@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dashMinutes, heightOf, hlsMinutes, isWrongLength, tallestRendition } from './streamCheck.ts';
-import { ExtractorRegistry, withExtraLanguages } from '../engine/registry.ts';
+import { ExtractorRegistry } from '../engine/registry.ts';
 import type { ExtractedStream, StreamExtractor } from './types.ts';
 
 test('playlist length: HLS segments add up, DASH reads its duration', () => {
@@ -30,26 +30,7 @@ test('a stream far off the film\'s runtime is another title; small cut differenc
 
 const stream = (serverId: string, extra: Partial<ExtractedStream> = {}): ExtractedStream => ({ url: `https://${serverId}.test/a.m3u8`, format: 'hls', serverId, ...extra });
 
-test('Movierulz languages are added to the main stream with their own headers, without duplicates', () => {
-  const main = stream('vidrock', { audios: [{ label: 'Telugu', language: 'Telugu', url: 'https://vidrock.test/te.m3u8' }, { label: 'Hindi', language: 'Hindi', url: 'https://vidrock.test/hi.m3u8' }] });
-  const mr = stream('movierulz', {
-    headers: { Referer: 'https://player.test/' },
-    audios: ['Telugu', 'Hindi', 'Tamil', 'Malayalam'].map(l => ({ label: l, language: l, url: `https://mr.test/${l}.m3u8` }))
-  });
-  const out = withExtraLanguages(main, [mr]);
-  assert.deepEqual(out.audios!.map(a => a.label), ['Telugu', 'Hindi', 'Tamil', 'Malayalam']);
-  assert.equal(out.url, main.url);
-  assert.deepEqual(out.audios![2].headers, { Referer: 'https://player.test/' });
-  assert.equal(out.audios![0].headers, undefined);
-});
 
-test('a main stream of unknown language is "Default" (never guessed); a known one says its language', () => {
-  const mr = stream('movierulz', { audios: ['Telugu', 'Hindi'].map(l => ({ label: l, language: l, url: `https://mr.test/${l}.m3u8` })) });
-  assert.deepEqual(withExtraLanguages(stream('movy'), [mr]).audios!.map(a => a.label), ['Default', 'Telugu', 'Hindi']);
-  assert.deepEqual(withExtraLanguages(stream('movy', { languages: ['English'] }), [mr]).audios!.map(a => a.label), ['English', 'Telugu', 'Hindi']);
-  // A language the main stream already has is not added again.
-  assert.deepEqual(withExtraLanguages(stream('movy', { languages: ['Telugu'] }), [mr]).audios!.map(a => a.label), ['Telugu', 'Hindi']);
-});
 
 test('a sharp stream beats a blurry one that would answer a little sooner', async () => {
   const reg = new ExtractorRegistry(true);
@@ -77,19 +58,6 @@ test('requested language audio track is selected when available', async () => {
   const mr = stream('movierulz', { audios: [{ label: 'Tamil', language: 'Tamil', url: 'https://mr.test/ta.m3u8' }] });
   const best = await reg.resolveBestStream({ id: 78, type: 'movie', language: 'te' }, [mr, dubbed, stream('movy', { height: 1080 })]);
   assert.equal(best?.serverId, 'vidrock', 'Telugu matching stream selected');
-
-  const { pickAudio } = await import('../../services/playbackPrefs.ts');
-  const main = withExtraLanguages(stream('movy', { height: 1080 }), [stream('movierulz', { audios: [{ label: 'Telugu', language: 'Telugu', url: 'https://mr.test/te.m3u8' }] })]);
-  assert.equal(pickAudio(main, 'te').url, 'https://mr.test/te.m3u8');
-});
-
-test('a fast Movierulz answer does not end the race before the main providers answer', async () => {
-  const reg = new ExtractorRegistry(false);
-  const delay = <T,>(ms: number, v: T) => new Promise<T>(r => setTimeout(() => r(v), ms));
-  reg.register({ id: 'movierulz', name: 'mr', mainUrl: 'https://mr', manifest: { idKind: 'search', costHint: 'api', priorMs: 100, languagesOnly: true }, extract: async () => ({ url: 'https://mr.test/a.m3u8', format: 'hls' }) });
-  reg.register({ id: 'main', name: 'main', mainUrl: 'https://main', manifest: { idKind: 'tmdb', costHint: 'api', priorMs: 100 }, extract: () => delay(600, { url: 'https://main.test/a.m3u8', format: 'hls' as const }) });
-  const out = await reg.resolveAllStreams({ id: 5, type: 'movie', fresh: true, allowSniff: false });
-  assert.deepEqual(out.map(s => s.serverId).sort(), ['main', 'movierulz']);
 });
 
 test('playlist audio languages: a NAME that says Telugu wins over a LANGUAGE left at Hindi; default first', async () => {

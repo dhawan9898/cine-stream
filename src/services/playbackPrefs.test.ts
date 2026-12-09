@@ -21,7 +21,6 @@ test('the viewer\'s Preferred Audio wins over the default', () => {
 });
 
 const hls = (url: string, extra: Record<string, unknown> = {}) => ({ url, format: 'hls' as const, ...extra });
-const other = (language: string, url: string) => ({ label: language, language, url, otherSource: true });
 const same = (language: string, url: string) => ({ label: language, language, url });
 
 test('Hollywood title on a multi-audio file: stays on the file and asks the player for its English track', () => {
@@ -31,16 +30,10 @@ test('Hollywood title on a multi-audio file: stays on the file and asks the play
   assert.deepEqual(start.languages, ['en']);
 });
 
-test('Telugu film whose elected stream has no language label is not swapped for another source on a guess', () => {
-  const s = hls('https://a.test/best.m3u8', { audios: [same('', 'https://a.test/best.m3u8'), other('Telugu', 'https://mr.test/te.m3u8')] });
-  const start = chooseStartAudio(s, '', 'te');
-  assert.equal(start.url, s.url);
-  assert.deepEqual(start.languages, ['te']);
-});
 
 test('Telugu film whose elected stream is known to be Hindi switches to the Telugu release', () => {
-  const s = hls('https://a.test/hi.m3u8', { languages: ['Hindi'], audios: [same('Hindi', 'https://a.test/hi.m3u8'), other('Telugu', 'https://mr.test/te.m3u8')] });
-  assert.equal(chooseStartAudio(s, '', 'te').url, 'https://mr.test/te.m3u8');
+  const s = hls('https://a.test/hi.m3u8', { languages: ['Hindi'], audios: [same('Hindi', 'https://a.test/hi.m3u8'), same('Telugu', 'https://a.test/te.m3u8')] });
+  assert.equal(chooseStartAudio(s, '', 'te').url, 'https://a.test/te.m3u8');
 });
 
 test('Hindi film: Telugu when the release has it, else Hindi (the player is told both, in order)', () => {
@@ -54,18 +47,4 @@ test('Hindi film: Telugu when the release has it, else Hindi (the player is told
   assert.deepEqual(b.languages, ['hi']);
 });
 
-test('Korean film without an English release stays on the elected stream; English then Korean is asked of the player', () => {
-  const s = hls('https://a.test/ko.m3u8', { audios: [same('', 'https://a.test/ko.m3u8'), other('English', 'https://c.test/en.m3u8')] });
-  const start = chooseStartAudio(s, '', 'ko');
-  assert.equal(start.url, s.url);
-  assert.deepEqual(start.languages, ['en', 'ko']);
-});
 
-test('a language chosen in Settings is taken from another source; when none has it, the original language', () => {
-  const s = hls('https://a.test/te.m3u8', { languages: ['Telugu'], audios: [same('Telugu', 'https://a.test/te.m3u8'), other('Tamil', 'https://b.test/ta.m3u8')] });
-  assert.equal(chooseStartAudio(s, 'ta', 'te').url, 'https://b.test/ta.m3u8');
-  const noTamil = hls('https://a.test/hi.m3u8', { languages: ['Hindi'], audios: [same('Hindi', 'https://a.test/hi.m3u8'), same('Telugu', 'https://a.test/te.m3u8')] });
-  const start = chooseStartAudio(noTamil, 'ta', 'te');
-  assert.equal(start.url, 'https://a.test/te.m3u8');
-  assert.deepEqual(start.languages, ['te']);
-});

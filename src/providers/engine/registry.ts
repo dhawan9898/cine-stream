@@ -7,12 +7,11 @@
 import { reportError } from '../../services/errorReporter.ts';
 import type { StreamExtractor, ExtractedStream } from '../core/types.ts';
 import { manifestOf, priorMs, strongFor, trustRank } from '../core/manifest.ts';
-import { compareStreams, electionContext, elect, normalizeLanguages, withExtraLanguages, type ElectionContext } from './election.ts';
+import { compareStreams, electionContext, elect, normalizeLanguages, type ElectionContext } from './election.ts';
 import { planRace } from './planner.ts';
 import { RACE_LIMITS, Race, type RaceParams } from './race.ts';
 import { JellyfinSource } from '../sources/jellyfin.ts';
 import { sniffDirectStream } from './webSniffer.ts';
-import { LastGoodStore } from 'streamkit/providers/health.ts';
 import { ProviderStats } from '../core/providerStats.ts';
 import { getProviderOverride, isProviderEnabled, subscribeProviderConfig, type ProviderConfig } from '../core/providerConfig.ts';
 import { ApiExtractor } from '../sources/apiProvider.ts';
@@ -30,7 +29,6 @@ import { EinthusanExtractor } from '../sources/einthusan.ts';
 import { filterBestPrintStreams } from '../core/printClassifier.ts';
 import { inspectStream, isWrongLength } from '../core/streamCheck.ts';
 
-export { withExtraLanguages } from './election.ts';
 
 const HEALTH_KEY = 'cinestream_provider_stats_v2';
 const FAILS_BEFORE_COOLDOWN = 3;
@@ -38,10 +36,8 @@ const COOLDOWN_MS = 10 * 60 * 1000;
 
 /** Head start (ms of expected time) for a provider whose manifest says it suits the title (kind/language). */
 const PRIMARY_BIAS_MS = 1500;
-const LAST_GOOD_KEY = 'cinestream_last_good_v1';
 // How long the film's runtime may take to arrive (it is usually cached from the title page).
 const RUNTIME_WAIT_MS = 2000;
-const LAST_GOOD_MAX = 300;
 
 type Sniffer = (embed: ExtractedStream, signal?: AbortSignal, background?: boolean) => Promise<ExtractedStream | null>;
 
@@ -55,7 +51,6 @@ export class ExtractorRegistry {
     baseBackoffMs: COOLDOWN_MS / 20,
     maxBackoffMs: COOLDOWN_MS
   });
-  private lastGood = new LastGoodStore(LAST_GOOD_KEY, LAST_GOOD_MAX);
   // The film's TMDB runtime in minutes (set by streamResolver.ts), to tell a wrong title by its length.
   private runtimeLookup: (id: number) => Promise<number | undefined> = async () => undefined;
   // Reads a stream's playlist (see streamCheck.ts); a registry without the default providers (tests) skips it.
@@ -69,7 +64,7 @@ export class ExtractorRegistry {
     this.runtimeLookup = fn;
   }
 
-  /** Providers that only add languages (Movierulz): their stream is the main one only when nothing else is found. */
+  /** Providers that mostly add dubbed releases (Movierulz): they start playback only when nothing else ties with them. */
   private languagesOnly(s: ExtractedStream): boolean {
     const e = s.serverId ? this.extractors.find(x => x.id === s.serverId) : undefined;
     return Boolean(e && manifestOf(e).languagesOnly);
@@ -84,17 +79,14 @@ export class ExtractorRegistry {
   private providerOrder(title: { type: 'movie' | 'tv'; language?: string }): (serverId: string | undefined) => number[] {
     return serverId => {
       const index = this.extractors.findIndex(x => x.id === serverId);
-      if (index < 0) return [1, 2, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
+      if (index < 0) return [1, 1, 2, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
       const e = this.extractors[index];
-      return [strongFor(e, title) ? 0 : 1, trustRank(e), priorMs(e) - (getProviderOverride(e.id)?.bias ?? 0), index];
+      return [strongFor(e, title) ? 0 : 1, Number(manifestOf(e).languagesOnly === true), trustRank(e), priorMs(e) - (getProviderOverride(e.id)?.bias ?? 0), index];
     };
   }
 
   private election(params: { id: number; type: 'movie' | 'tv'; language?: string }): ElectionContext {
-    return electionContext(params.language, {
-      lastGoodId: this.lastGood.get(`${params.type}:${params.id}`),
-      providerOrder: this.providerOrder(params)
-    });
+    return electionContext(params.language, { providerOrder: this.providerOrder(params) });
   }
 
   /**
@@ -115,20 +107,11 @@ export class ExtractorRegistry {
     return false;
   }
 
-  private rememberGood(params: { id: number; type: string }, serverId?: string) {
-    this.lastGood.remember(`${params.type}:${params.id}`, serverId);
-  }
-
   // `ms` is the time from the request to a playable stream (successes only).
   private recordResult(id: string, ok: boolean, ms?: number) {
     // No network says nothing about the provider.
     if (!ok && typeof navigator !== 'undefined' && navigator.onLine === false) return;
     this.stats.record(id, ok, ms);
-  }
-
-  /** Forgets which provider played each title (Settings > Clear Cache). Speed and health stay learned. */
-  forgetLastGood(): void {
-    this.lastGood.clear();
   }
 
   /** What has been learned so far, for diagnostics. */
@@ -145,12 +128,7 @@ export class ExtractorRegistry {
       this.inspect = async () => ({});
       return;
     }
-    // Primary providers (from Nxsha APK) lead the lookup race first.
-    // Secondary built-in providers act as fallback tier if primary providers fail.
-    this.register(new GDrivePlayerExtractor());
-    this.register(new StreamWishExtractor());
-    this.register(new DoodStreamExtractor());
-    this.register(new FileMoonExtractor());
+    // The proven providers first (registration order breaks ties); the four unverified ones last.
     this.register(new VidLinkExtractor());
     this.register(new VidRockExtractor());
     this.register(new RivestreamExtractor());
@@ -158,6 +136,10 @@ export class ExtractorRegistry {
     this.register(new MovierulzExtractor());
     this.register(new EinthusanExtractor());
     this.register(new FlixeoExtractor());
+    this.register(new GDrivePlayerExtractor());
+    this.register(new StreamWishExtractor());
+    this.register(new DoodStreamExtractor());
+    this.register(new FileMoonExtractor());
     // mov-cli's jellyplex idea: the viewer's own Jellyfin server, when they set one up (Settings).
     this.register(new JellyfinSource());
     // Remote config: kill switch, new hosts, API providers (see providerConfig.ts).
@@ -210,8 +192,7 @@ export class ExtractorRegistry {
   async resolveAllStreams(params: RaceParams & { fresh?: boolean; exclude?: string[] }): Promise<ExtractedStream[]> {
     const plan = planRace(this.getAllExtractors(), params, {
       plannedMs: e => this.plannedMs(e, params),
-      admit: e => this.stats.tryAcquire(e.id),
-      lastGoodId: this.lastGood.get(`${params.type}:${params.id}`)
+      admit: e => this.stats.tryAcquire(e.id)
     });
     const election = this.election(params);
     const runtime: Promise<number | undefined> = params.type === 'movie'
@@ -225,9 +206,7 @@ export class ExtractorRegistry {
       sniff: (embed, signal, background) => this.sniffWithTimeout(embed, RACE_LIMITS.sniffTimeoutMs, signal, background),
       recordResult: (id, ok, ms) => this.recordResult(id, ok, ms),
       expectedMs: id => this.stats.expectedMs(id),
-      hedgeDelayMs: id => this.stats.hedgeDelayMs(id),
-      languagesOnly: s => this.languagesOnly(s),
-      election
+      hedgeDelayMs: id => this.stats.hedgeDelayMs(id)
     }).run();
 
     const sorted = [...found].sort((x, y) => {
@@ -235,20 +214,10 @@ export class ExtractorRegistry {
         if (x.serverId === params.preferredServerId) return -1;
         if (y.serverId === params.preferredServerId) return 1;
       }
-      // Best first by the election's order; on an English title the language-only providers go
-      // last: they are the final fallback, not the next one.
-      return (election.regional ? 0 : Number(this.languagesOnly(x)) - Number(this.languagesOnly(y)))
-        || compareStreams(x, y, election);
+      return compareStreams(x, y, election);
     });
-    // Remembered: the stream the election picks, not whichever arrived first.
     // Theatre prints are dropped here, so they are not even kept as failover alternates.
-    const kept = filterBestPrintStreams(sorted);
-    // A search for more servers must not change which provider is tried first next time.
-    if (!params.gatherAll) {
-      const winner = this.electMain(kept, params);
-      if (winner) this.rememberGood(params, winner.serverId);
-    }
-    return kept;
+    return filterBestPrintStreams(sorted);
   }
 
   /** Turns a saved embed page into a direct stream with the native sniffer, or null. */
@@ -293,26 +262,7 @@ export class ExtractorRegistry {
       if (preferred) return preferred;
     }
 
-    const best = this.electMain(all, params);
-    if (!best) return null;
-    this.rememberGood(params, best.serverId);
-    // Every other stream of a known language lends the languages the main one lacks; the
-    // language-only providers' come last.
-    const extras = all.filter(s => s !== best && ((s.audios?.length ?? 0) > 0 || (s.languages?.length ?? 0) > 0))
-      .sort((a, b) => Number(this.languagesOnly(a)) - Number(this.languagesOnly(b)));
-    return extras.length ? withExtraLanguages(best, extras) : best;
-  }
-
-  /**
-   * The stream that plays (see streamElection.ts for the order). On an English (or unknown-language)
-   * title the language-only providers - Indian sites whose copies are mostly Hindi / regional dubs -
-   * give the main stream only when nobody else has the title. On a regional title they compete like
-   * everyone else: they often have the original-language release.
-   */
-  private electMain(all: ExtractedStream[], params: { id: number; type: 'movie' | 'tv'; language?: string }): ExtractedStream | null {
-    const ctx = this.election(params);
-    const main = ctx.regional ? all : all.filter(s => !this.languagesOnly(s));
-    return elect(main.length ? main : all, ctx);
+    return elect(all, this.election(params));
   }
 }
 

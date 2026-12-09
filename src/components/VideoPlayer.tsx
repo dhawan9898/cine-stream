@@ -8,6 +8,7 @@ import { getTVSeasonEpisodes, type MediaItem, type EpisodeItem } from '../provid
 import { isMeteredConnection, maxHeightFor } from '../services/trackMenus.ts';
 import { subtitlesForPlayer, applyPreferredQuality, chooseStartAudio } from '../services/playbackPrefs.ts';
 import { getResumePositionMs, getUserPreferences, saveWatchProgress } from '../services/historyService.ts';
+import { rememberAudioChoice, rememberSubtitleChoice } from '../services/playerChoices.ts';
 import { openNativeExoPlayer } from '../services/nativePlayer.ts';
 import { ExoPlayerPlugin } from '../plugins/exoPlayerPlugin.ts';
 import { findCompletedDownload } from '../services/downloadService.ts';
@@ -303,11 +304,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           nativePrefetchStartedEpRef.current = null;
           setSelectedServerId(e.serverId);
         });
+        // Audio / subtitle picks are the viewer's preference from now on (next server, episode, title).
+        const h9 = await ExoPlayerPlugin.addListener('trackChoice', (e) => {
+          if (e.kind === 'audio') rememberAudioChoice(e.label);
+          else rememberSubtitleChoice(e.label ?? null);
+        });
         if (disposed) {
-          [h1, h2, h3, h4, h5, h6, h7, h8].forEach(h => h.remove());
+          [h1, h2, h3, h4, h5, h6, h7, h8, h9].forEach(h => h.remove());
           return;
         }
-        handles = [h1, h2, h3, h4, h5, h6, h7, h8];
+        handles = [h1, h2, h3, h4, h5, h6, h7, h8, h9];
       } catch (err) {
         console.warn('[VideoPlayer] Error setting up ExoPlayer listeners:', err);
       }

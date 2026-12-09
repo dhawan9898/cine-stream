@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CHEAP_HEAD_START_MAX_MS, CHEAP_HEAD_START_MIN_MS, LAST_GOOD_HEAD_START_MS, planRace } from './planner.ts';
+import { CHEAP_HEAD_START_MAX_MS, CHEAP_HEAD_START_MIN_MS, planRace } from './planner.ts';
 import type { SourceManifest, StreamExtractor } from '../core/types.ts';
 
 const p = (id: string, manifest: Partial<SourceManifest> = {}, embed?: string): StreamExtractor => ({
@@ -25,27 +25,18 @@ test('cheap providers run alone for 1.5x the second-fastest one, best first; the
   assert.equal(planRace([fast, p('b'), scraper], { id: 1, type: 'movie' }, inputs({ plannedMs: () => 9000 })).headStartMs, CHEAP_HEAD_START_MAX_MS);
 });
 
-test('a provider strong for the title\'s language starts at once and is waited for', () => {
+
+
+test('a provider strong for the title\'s language starts at once', () => {
   const plan = planRace(all, { id: 1, type: 'movie', language: 'te' }, inputs());
   assert.deepEqual(ids(plan.head), ['fast', 'mid', 'regional']);
-  assert.deepEqual([...plan.strongIds], ['regional']);
 });
 
-test('last time\'s provider runs alone first; a retry (fresh) skips that shortcut', () => {
-  const plan = planRace(all, { id: 1, type: 'movie' }, inputs({ lastGoodId: 'scraper' }));
-  assert.equal(plan.mode, 'last-good');
-  assert.deepEqual(ids(plan.head), ['scraper']);
-  assert.equal(plan.headStartMs, LAST_GOOD_HEAD_START_MS);
-  assert.equal(planRace(all, { id: 1, type: 'movie', fresh: true }, inputs({ lastGoodId: 'scraper' })).mode, 'cheap');
-  assert.equal(planRace(all, { id: 1, type: 'movie' }, inputs({ lastGoodId: 'gone' })).mode, 'cheap', 'not among the usable ones');
-});
-
-test('a picked server runs first with everyone at once, and nobody is waited for', () => {
-  const plan = planRace(all, { id: 1, type: 'movie', language: 'te', preferredServerId: 'slow' }, inputs({ lastGoodId: 'fast' }));
+test('a picked server runs first with everyone at once', () => {
+  const plan = planRace(all, { id: 1, type: 'movie', language: 'te', preferredServerId: 'slow' }, inputs());
   assert.equal(plan.mode, 'preferred');
   assert.equal(plan.head[0].id, 'slow');
   assert.equal(plan.rest.length, 0);
-  assert.equal(plan.strongIds.size, 0);
 });
 
 test('excluded providers and open breakers sit out, unless nobody would be left; excluded pages are blocked', () => {

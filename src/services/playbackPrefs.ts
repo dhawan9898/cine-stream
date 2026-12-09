@@ -35,20 +35,11 @@ export function audioLanguageFor(preferred: string | undefined, titleLanguage: s
   return preferred || defaultAudioLanguage(titleLanguage);
 }
 
-/**
- * The language file matching the preferred audio, or the stream as resolved.
- *
- * A file of the same provider is always fine (another language of the same release). Another
- * provider's file is taken only when `allowOtherSource` - the viewer chose the audio language in
- * Settings: just because a title is Telugu, the elected stream (best print and resolution, see
- * streamElection.ts) must not be swapped for a worse copy from elsewhere; it stays a choice under Audio.
- */
+/** The other file of this same release that has the wanted language (a "Hindi + Telugu" file matches either), or the stream as resolved. */
 export function pickAudio(
   stream: ExtractedStream,
-  preferredLang: string,
-  options: { allowOtherSource?: boolean } = {}
+  preferredLang: string
 ): { url: string; qualities: ExtractedStream['qualities']; headers?: Record<string, string> } {
-  const { allowOtherSource = true } = options;
   const code = (preferredLang || '').toLowerCase().trim();
   const wanted = code ? (LANGUAGE_NAMES[code]?.toLowerCase() || code) : undefined;
   if (!wanted) return { url: stream.url, qualities: stream.qualities };
@@ -56,25 +47,14 @@ export function pickAudio(
   // Already playing it (one language, or a multi-audio file that has it among its tracks).
   if (stream.languages?.some(l => l.toLowerCase() === wanted)) return { url: stream.url, qualities: stream.qualities };
 
-  // "Hindi + Telugu" (a multi-audio file) matches either language.
   const matches = (a: { label?: string; language?: string }) => {
     const names = `${a.language || ''} + ${a.label || ''}`.toLowerCase().split(/\s*[+/,&]\s*/).map(n => n.trim());
     return names.some(n => n === wanted || n === code || n.startsWith(`${wanted} `) || n.startsWith(`${wanted}(`));
   };
-
-  // 1. Same-source matching audio variant
-  const sameSourceAudio = stream.audios?.find(a => !a.otherSource && matches(a));
-  if (sameSourceAudio) {
-    return { url: sameSourceAudio.url, qualities: sameSourceAudio.qualities, headers: sameSourceAudio.headers };
-  }
-
-  // 2. Another provider's release in that language (only when the viewer asked for the language)
-  const anySourceAudio = allowOtherSource ? stream.audios?.find(matches) : undefined;
-  if (anySourceAudio) {
-    return { url: anySourceAudio.url, qualities: anySourceAudio.qualities, headers: anySourceAudio.headers };
-  }
-
-  return { url: stream.url, qualities: stream.qualities };
+  const variant = stream.audios?.find(matches);
+  return variant
+    ? { url: variant.url, qualities: variant.qualities, headers: variant.headers }
+    : { url: stream.url, qualities: stream.qualities };
 }
 
 export interface StartAudio {
@@ -89,16 +69,11 @@ export interface StartAudio {
 }
 
 /**
- * What playback starts on, predictably:
- *   1. the preferred language (Settings > Preferred Audio; on Auto, Telugu for Indian titles and
- *      English for the rest) when the stream has it: a track of the file, or another file of the
- *      same release;
- *   2. else the title's original language, the same way;
- *   3. else the stream as elected, on its default track.
- * Another provider's file is only taken for the preferred language, and only when the viewer chose
- * the language in Settings, or for the Telugu default when the elected stream is known to lack
- * Telugu. An elected stream of unknown language is never swapped for another provider's copy on a
- * guess: it is usually the title's own language, and the elected one is the best print.
+ * What playback starts on: the viewer's preferred language (their Settings choice, or the last audio
+ * they picked in the player; on Auto, Telugu for Indian titles and English for the rest) when this
+ * stream has it - a track of the file, or another file of the same release - else the title's
+ * original language the same way, else the stream on its default track. Other servers' files are
+ * never swapped in: each server is listed in the Servers tile with its own audio tracks.
  */
 export function chooseStartAudio(stream: ExtractedStream, preferred: string | undefined, titleLanguage: string | undefined): StartAudio {
   const first = audioLanguageFor(preferred, titleLanguage);
@@ -109,8 +84,7 @@ export function chooseStartAudio(stream: ExtractedStream, preferred: string | un
     const name = LANGUAGE_NAMES[order[i]];
     if (!name) continue;
     if (own.includes(name)) return { url: stream.url, qualities: stream.qualities, languages: order.slice(i) };
-    const allowOther = i === 0 && (Boolean(preferred) || (first === 'te' && own.length > 0));
-    const picked = pickAudio(stream, order[i], { allowOtherSource: allowOther });
+    const picked = pickAudio(stream, order[i]);
     if (picked.url !== stream.url) return { ...picked, languages: order.slice(i) };
   }
   return { url: stream.url, qualities: stream.qualities, languages: order };

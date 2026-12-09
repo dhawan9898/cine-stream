@@ -35,7 +35,7 @@ export function trustRank(e: Pick<StreamExtractor, 'manifest'>): number {
 
 /**
  * Whether the provider declared itself strong for this title's original language (Movierulz for
- * Telugu, Tamil, Hindi... films): it has the original audio and the other language releases.
+ * Telugu, Tamil, Hindi... films): it has the original audio, so it starts with the first group.
  */
 export function strongForLanguage(e: Pick<StreamExtractor, 'manifest'>, title: { language?: string }): boolean {
   const lang = (title.language ?? '').toLowerCase().split('-')[0];

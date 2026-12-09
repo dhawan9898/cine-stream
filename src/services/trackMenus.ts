@@ -47,18 +47,35 @@ export function capLevelIndex(levels: readonly LevelLike[], maxHeight: number): 
   return best >= 0 ? best : smallest;
 }
 
+/**
+ * Each track's language name: its NAME when that names one, else its LANGUAGE code - unless two or more
+ * tracks share that code without naming it: encoders leave a default on every track ("hin" on tracks
+ * called "aud-1", "aud-2"), and labelling them all Hindi would make the menu lie.
+ */
+function trackLanguages(tracks: readonly AudioTrackLike[]): Array<string | undefined> {
+  const fromName = tracks.map(t => languageName(t.name));
+  const fromCode = tracks.map(t => languageName(t.lang));
+  return tracks.map((_, i) => {
+    if (fromName[i]) return fromName[i];
+    const code = fromCode[i];
+    if (!code) return undefined;
+    const sharing = tracks.filter((_t, j) => (fromName[j] ?? fromCode[j]) === code).length;
+    return sharing > 1 ? undefined : code;
+  });
+}
+
 /** The menu label of an in-stream audio track: its language name when known, else what it calls itself. */
+function trackLabel(t: AudioTrackLike, language: string | undefined, index: number): string {
+  return language ?? (t.name?.trim() || t.lang?.trim() || `Track ${index + 1}`);
+}
+
 export function audioTrackLabel(t: AudioTrackLike, index: number): string {
-  return trackLanguage(t) ?? (t.name?.trim() || t.lang?.trim() || `Track ${index + 1}`);
+  return trackLabel(t, languageName(t.name) ?? languageName(t.lang), index);
 }
 
 export function audioChoices(tracks: readonly AudioTrackLike[]): AudioChoice[] {
-  return tracks.map((t, index) => ({ label: audioTrackLabel(t, index), index }));
-}
-
-/** A track's language: its NAME when that names one (LANGUAGE is often a wrong default), else LANGUAGE. */
-function trackLanguage(t: AudioTrackLike): string | undefined {
-  return languageName(t.name) ?? languageName(t.lang);
+  const languages = trackLanguages(tracks);
+  return tracks.map((t, index) => ({ label: trackLabel(t, languages[index], index), index }));
 }
 
 /**
@@ -66,10 +83,11 @@ function trackLanguage(t: AudioTrackLike): string | undefined {
  * -1: the stream's default track then plays.
  */
 export function preferredAudioTrack(tracks: readonly AudioTrackLike[], wanted: string | undefined): number {
+  const languages = trackLanguages(tracks);
   for (const code of (wanted ?? '').split(',').map(c => c.trim()).filter(Boolean)) {
     const name = languageName(code) ?? LANGUAGE_NAMES[code.toLowerCase()];
     if (!name) continue;
-    const i = tracks.findIndex(t => trackLanguage(t) === name);
+    const i = languages.indexOf(name);
     if (i >= 0) return i;
   }
   return -1;
