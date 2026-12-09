@@ -540,3 +540,104 @@
 .nf-player.nf-controls-on video::-webkit-media-text-track-container {
   transform: translateY(-96px);
 }
+
+/* Servers tile: one row per provider that has a stream for this title. */
+.nf-servers {
+  overflow-y: auto;
+  padding: 4px 14px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nf-server {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: #2f2f2f;
+  color: #d2d2d2;
+  text-align: left;
+}
+
+.nf-server.active {
+  border-color: #fff;
+  background: #3a3a3a;
+  color: #fff;
+}
+
+.nf-server:disabled {
+  cursor: default;
+}
+
+.nf-server-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.nf-server-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.nf-server-tag {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #fff;
+  color: #000;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.nf-server-tag.best {
+  background: #46d369;
+}
+
+.nf-server-meta {
+  font-size: 12px;
+  color: #b3b3b3;
+}
+
+.nf-server-health {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 96px;
+}
+
+.nf-health-bar {
+  width: 96px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+.nf-health-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: #46d369;
+}
+
+.nf-health-fill.good { background: #a3d946; }
+.nf-health-fill.fair { background: #f5a623; }
+.nf-health-fill.slow { background: #e50914; }
+
+.nf-health-text {
+  font-size: 11px;
+  font-weight: 700;
+  color: #d2d2d2;
+}

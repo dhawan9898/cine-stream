@@ -212,6 +212,28 @@ export function markLinkChecked(key: string, url: string, alive: boolean | undef
   void persist(next);
 }
 
+/**
+ * Adds links a later, wider lookup found (other providers' streams for the same title) to a record,
+ * leaving the played stream and every existing link as they are. A provider already listed keeps its
+ * link. Returns the number added.
+ */
+export function addLinks(key: string, streams: ExtractedStream[]): number {
+  const r = records.get(key);
+  if (!r) return 0;
+  const have = new Set((r.links ?? []).filter(l => l.status !== 'dead').map(l => l.stream.serverId));
+  const now = Date.now();
+  const fresh: StoredLink[] = [];
+  for (const stream of streams) {
+    if (!stream.url || stream.isFallbackEmbed || have.has(stream.serverId) || fresh.some(f => f.stream.serverId === stream.serverId)) continue;
+    fresh.push({ stream, status: 'alive', checkedAt: now });
+  }
+  if (fresh.length === 0) return 0;
+  const next: StreamRecord<{ url: string }> = { ...r, links: [...(r.links ?? []), ...fresh] };
+  records.set(key, next);
+  void persist(next);
+  return fresh.length;
+}
+
 /** Drops every record whose key does not start with `prefix` (saved by an older format). */
 export function dropRecordsWithout(prefix: string): number {
   const stale = [...records.keys()].filter(k => !k.startsWith(prefix));

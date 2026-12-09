@@ -44,6 +44,8 @@ export interface RaceParams extends ExtractParams {
   onEmbed?: (embed: ExtractedStream) => void;
   /** Nobody is waiting (a speculative lookup): requests and sniffs yield to the user's own. */
   sniffBackground?: boolean;
+  /** Wait for every provider (or the deadline) instead of ending soon after a good stream: a search for more servers, not for what to play. */
+  gatherAll?: boolean;
 }
 
 export interface RaceDeps {
@@ -160,6 +162,7 @@ export class Race {
 
   /** A stream is in hand: decide how much longer the race is worth. */
   private finishSoon(): void {
+    if (this.params.gatherAll) return;
     const { preferredServerId } = this.params;
     if (preferredServerId && !this.found.some(s => s.serverId === preferredServerId)) return;
     const { election } = this.deps;
@@ -214,7 +217,7 @@ export class Race {
     recordTiming({ phase: 'sniff', ms, serverId: embed.serverId, titleId: params.id, title: params.title, outcome: stream ? 'sniffed' : 'failed' });
     // A speculative sniff that was refused or cut short says nothing about the provider.
     if (stream || !params.sniffBackground) this.deps.recordResult(embed.serverId ?? 'unknown', Boolean(stream), Date.now() - this.startedAt);
-    if (stream) this.accept({ ...stream, serverId: embed.serverId, serverName: embed.serverName });
+    if (stream) this.accept({ ...stream, serverId: embed.serverId, serverName: embed.serverName, resolveMs: Date.now() - this.startedAt });
     this.maybeFinish();
   }
 
@@ -275,6 +278,7 @@ export class Race {
             ...stream,
             serverId: stream.serverId || provider.id,
             serverName: stream.serverName || provider.name,
+            resolveMs: elapsed,
             ...(ttl !== undefined && stream.revalidateAfterMs === undefined ? { revalidateAfterMs: ttl } : {})
           };
           if (!tagged.isFallbackEmbed) this.accept(tagged);

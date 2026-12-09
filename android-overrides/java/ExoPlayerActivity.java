@@ -183,6 +183,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
     private TextView btnPip;
     private TextView btnAspectRatio;
     private TextView btnQuality;
+    private TextView btnServers;
     private TextView btnEnhance;
     // GPU video enhancement (VideoEnhance): sharpening / line restoration and the blurred ambient fill.
     private static final boolean ENHANCE_ANIME_APP = false;
@@ -301,6 +302,111 @@ public class ExoPlayerActivity extends AppCompatActivity {
         } catch (Exception e) {
             Log.w(TAG, "Ignoring malformed alternates", e);
         }
+    }
+
+    // Every server that returned a stream for this title (the Servers tile): what the stream offers
+    // and how fast it was found. Sent by the app with each play(); the tile hides when there are none.
+    private static final class ServerRow {
+        final String serverId;
+        final String name;
+        final int audioTracks;
+        final String qualities;
+        final int health;
+        final boolean playing;
+        final boolean recommended;
+
+        ServerRow(String serverId, String name, int audioTracks, String qualities, int health, boolean playing, boolean recommended) {
+            this.serverId = serverId;
+            this.name = name;
+            this.audioTracks = audioTracks;
+            this.qualities = qualities;
+            this.health = health;
+            this.playing = playing;
+            this.recommended = recommended;
+        }
+    }
+    private final java.util.List<ServerRow> serverRows = new java.util.ArrayList<>();
+
+    private void parseServers(String json) {
+        serverRows.clear();
+        try {
+            if (json != null && !json.isEmpty()) {
+                JSONArray arr = new JSONArray(json);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String id = o.optString("serverId", "");
+                    if (id.isEmpty()) continue;
+                    JSONArray q = o.optJSONArray("qualities");
+                    StringBuilder qualities = new StringBuilder();
+                    for (int j = 0; q != null && j < q.length(); j++) {
+                        if (qualities.length() > 0) qualities.append(" / ");
+                        qualities.append(q.optString(j));
+                    }
+                    serverRows.add(new ServerRow(id, o.optString("serverName", id),
+                            Math.max(1, o.optInt("audioTracks", 1)), qualities.toString(),
+                            o.optInt("health", 50), o.optBoolean("playing", false), o.optBoolean("recommended", false)));
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Ignoring malformed servers", e);
+            serverRows.clear();
+        }
+        if (btnServers != null) btnServers.setVisibility(serverRows.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** A newer server list from the app (more providers found while this stream plays). */
+    void setServers(String json) {
+        parseServers(json);
+    }
+
+    private static String healthWord(int health) {
+        return health >= 80 ? "Excellent" : health >= 60 ? "Good" : health >= 35 ? "Fair" : "Slow";
+    }
+
+    // The Servers tile: one row per server with a stream, "Name - 2 audio - 1080p / 720p - Health 92 Excellent".
+    // Picking another one asks the app for that server's stream and carries on from the same position.
+    private void showServersMenu() {
+        if (serverRows.isEmpty()) return;
+        final Dialog[] dialogRef = new Dialog[1];
+        java.util.List<MenuRow> rows = new java.util.ArrayList<>();
+        for (ServerRow row : serverRows) {
+            String label = row.name
+                    + (row.recommended && !row.playing ? "  (fastest)" : "")
+                    + "\n" + row.audioTracks + (row.audioTracks == 1 ? " audio track" : " audio tracks")
+                    + "  -  " + (row.qualities.isEmpty() ? "quality unknown" : row.qualities)
+                    + "\nHealth " + row.health + " - " + healthWord(row.health);
+            rows.add(new MenuRow(label, row.playing, () -> {
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                if (!row.playing) switchServer(row);
+            }));
+        }
+        LinearLayout columns = new LinearLayout(this);
+        columns.setOrientation(LinearLayout.HORIZONTAL);
+        columns.setPadding(0, dp(8), dp(40), 0);
+        columns.setGravity(Gravity.CENTER_HORIZONTAL);
+        columns.addView(buildOptionColumn("Servers", rows), new LinearLayout.LayoutParams(dp(360), LinearLayout.LayoutParams.MATCH_PARENT));
+        dialogRef[0] = showPanel(columns, false);
+    }
+
+    private void switchServer(ServerRow row) {
+        long resumeAt = Math.max(0L, lastKnownPositionMs);
+        if (player != null) resumeAt = Math.max(resumeAt, player.getCurrentPosition());
+        final String number = episodeNumber;
+        final String mode = currentMode;
+        final String title = animeTitle;
+        final long at = resumeAt;
+        lastKnownPositionMs = at;
+        pendingResumeMs = at;
+        pendingResumeEpisode = number;
+        // Only leave the playing stream when the app is there to answer.
+        if (!ExoPlayerPlugin.notifyServerSelected(title, number, mode, row.serverId, at)) {
+            android.widget.Toast.makeText(this, "Could not switch server", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        releasePlayer();
+        errorOverlay.setVisibility(View.GONE);
+        showLoadingState();
     }
 
     /** Plays the next alternate from where playback was. False when there is none left. */
@@ -665,6 +771,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         }
         parseAlternates(intent.getStringExtra("alternates"));
         currentServerId = intent.getStringExtra("serverId");
+        parseServers(intent.getStringExtra("servers"));
         handler.removeCallbacks(loadingWatchdog);
         awaitingStream = false;
 
@@ -1087,13 +1194,14 @@ public class ExoPlayerActivity extends AppCompatActivity {
         btnPip = findViewById(R.id.btn_pip);
         btnAspectRatio = findViewById(R.id.btn_aspect_ratio);
         btnQuality = findViewById(R.id.btn_quality);
+        btnServers = findViewById(R.id.btn_servers);
         btnEnhance = findViewById(R.id.btn_enhance);
         if (playerView != null) {
             playerView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                 if (r - l != or - ol || b - t != ob - ot) updateEnhanceViewMetrics();
             });
         }
-        for (TextView btn : new TextView[]{btnPip, btnAspectRatio, btnQuality, btnEnhance}) {
+        for (TextView btn : new TextView[]{btnPip, btnAspectRatio, btnServers, btnQuality, btnEnhance}) {
             if (btn == null) continue;
             android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
             bg.setCornerRadius(4f * getResources().getDisplayMetrics().density);
@@ -1219,7 +1327,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         if (btnPlayPause != null) btnPlayPause.setPadding(dp(18), dp(18), dp(18), dp(18));
         if (btnBack != null) btnBack.setPadding(dp(8), dp(8), dp(8), dp(8));
         // Pills for the labelled buttons: top bar, bottom action row, skip / credits.
-        for (View v : new View[]{btnPip, btnAspectRatio, btnQuality, btnEnhance}) {
+        for (View v : new View[]{btnPip, btnAspectRatio, btnServers, btnQuality, btnEnhance}) {
             if (v == null) continue;
             v.setBackground(glass(false, 22, false));
             v.setPadding(Math.max(v.getPaddingLeft(), dp(14)), Math.max(v.getPaddingTop(), dp(8)), Math.max(v.getPaddingRight(), dp(14)), Math.max(v.getPaddingBottom(), dp(8)));
@@ -1330,6 +1438,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         }
         registerEnhanceThermalGuard();
         if (btnQuality != null) btnQuality.setOnClickListener(this::showQualityMenu);
+        if (btnServers != null) btnServers.setOnClickListener(v -> highlightAction(v, () -> showServersMenu()));
         styleQualityButton();
         if (btnPip != null) {
             btnPip.setVisibility(pipSupported() ? View.VISIBLE : View.GONE);

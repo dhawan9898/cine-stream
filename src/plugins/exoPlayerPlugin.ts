@@ -80,6 +80,26 @@ export interface PlayerAlternate {
   serverName?: string;
 }
 
+/** A server that returned a stream for this title, for the player's Servers tile (see ServerOption). */
+export interface PlayerServer {
+  serverId: string;
+  serverName: string;
+  audioTracks: number;
+  qualities: string[];
+  /** 0-100, higher is better. */
+  health: number;
+  /** Ms the lookup took to find this server's stream. */
+  resolveMs?: number;
+  playing: boolean;
+  recommended: boolean;
+}
+
+// The viewer picked another server in the player's Servers tile.
+export interface ServerSelectedEvent extends EpisodeEvent {
+  serverId: string;
+  positionMs: number;
+}
+
 export type PlayOptions = Parameters<ExoPlayerPluginInterface['play']>[0];
 
 export interface ExoPlayerPluginInterface {
@@ -116,6 +136,8 @@ export interface ExoPlayerPluginInterface {
     // switches to the next one itself instead of asking the app for a new lookup.
     serverId?: string;
     alternates?: PlayerAlternate[];
+    // Every server that has a stream for this title, for the Servers tile (omitted: no tile).
+    servers?: PlayerServer[];
   }): Promise<{ success: boolean }>;
 
   setNextEpisode(options: PlayOptions & { afterEpisode: string }): Promise<void>;
@@ -137,6 +159,9 @@ export interface ExoPlayerPluginInterface {
     timing?: { pooled: boolean; acquireMs: number; pageMs: number; streamMs: number; totalMs: number };
   }>;
 
+  // A longer server list, found while the stream plays (missing on older native builds).
+  updateServers(options: { servers: PlayerServer[] }): Promise<void>;
+
   // Stops a sniff started with the same id and frees its WebView (another server already won).
   cancelSniff(options: { id: string }): Promise<void>;
 
@@ -156,6 +181,7 @@ export interface ExoPlayerPluginInterface {
   addListener(eventName: 'nextEpisodeStarted', fn: (e: NextEpisodeStartedEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'progressUpdate', fn: (e: ProgressUpdateEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'serverSwitched', fn: (e: ServerSwitchedEvent) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'serverSelected', fn: (e: ServerSelectedEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'playbackError', fn: (e: PlaybackErrorEvent) => void): Promise<PluginListenerHandle>;
 }
 
