@@ -34,10 +34,14 @@ test('all 7 direct-stream providers are registered in the default extractor regi
   assert.ok(ids.includes('flixeo'), 'flixeo is registered');
   assert.ok(!ids.includes('vega'), 'vega is removed');
   assert.ok(!ids.includes('cinehype'), 'cinehype is removed');
+  assert.ok(ids.includes('gdriveplayer'), 'gdriveplayer is registered');
+  assert.ok(ids.includes('streamwish'), 'streamwish is registered');
+  assert.ok(ids.includes('doodstream'), 'doodstream is registered');
+  assert.ok(ids.includes('filemoon'), 'filemoon is registered');
   assert.ok(ids.includes('vidlink'), 'vidlink is registered');
   assert.ok(!ids.includes('flixhq'), 'flixhq is removed');
   assert.ok(!ids.includes('jellyfin'), 'jellyfin is not offered until a server is set up');
-  assert.equal(all.length, 7, 'exactly 7 direct providers registered');
+  assert.equal(all.length, 11, 'exactly 11 direct providers registered');
 });
 
 test('printClassifier drops CAM/DVDScr theater prints, even when nothing else is found', () => {

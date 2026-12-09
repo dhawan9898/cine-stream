@@ -16,6 +16,10 @@ import { LastGoodStore } from 'streamkit/providers/health.ts';
 import { ProviderStats } from '../core/providerStats.ts';
 import { getProviderOverride, isProviderEnabled, subscribeProviderConfig, type ProviderConfig } from '../core/providerConfig.ts';
 import { ApiExtractor } from '../sources/apiProvider.ts';
+import { GDrivePlayerExtractor } from '../sources/gdriveplayer.ts';
+import { StreamWishExtractor } from '../sources/streamwish.ts';
+import { DoodStreamExtractor } from '../sources/doodstream.ts';
+import { FileMoonExtractor } from '../sources/filemoon.ts';
 import { FlixeoExtractor } from '../sources/flixeo.ts';
 import { MovierulzExtractor } from '../sources/movierulz.ts';
 import { VidLinkExtractor } from '../sources/vidlink.ts';
@@ -141,8 +145,12 @@ export class ExtractorRegistry {
       this.inspect = async () => ({});
       return;
     }
-    // The Kunai direct-API providers answer from JSON APIs in about a second (no embed page to sniff),
-    // so they lead; the four embed-based providers below are the fallback tier.
+    // Primary providers (from Nxsha APK) lead the lookup race first.
+    // Secondary built-in providers act as fallback tier if primary providers fail.
+    this.register(new GDrivePlayerExtractor());
+    this.register(new StreamWishExtractor());
+    this.register(new DoodStreamExtractor());
+    this.register(new FileMoonExtractor());
     this.register(new VidLinkExtractor());
     this.register(new VidRockExtractor());
     this.register(new RivestreamExtractor());
