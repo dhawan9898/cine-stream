@@ -49,15 +49,18 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
-      # versionName = <package.json major>.<minor>.<run number>. versionCode is
-      # the run number, which only ever grows, so Android always accepts the
+      # versionName = <package.json major>.<minor>.<run number>, except the first build of a new
+      # major.minor, which is exactly <major>.<minor>.0 (4.0.0): that is the version the maintainer
+      # names. versionCode is the run number, which only ever grows, so Android always accepts the
       # new build as an update.
       - name: Compute Version
         run: |
           BASE=$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')")
-          echo "VERSION=${BASE}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          PATCH="${GITHUB_RUN_NUMBER}"
+          if ! git tag --list "v${BASE}.0" | grep -q .; then PATCH=0; fi
+          echo "VERSION=${BASE}.${PATCH}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
-          echo "Building ${BASE}.${GITHUB_RUN_NUMBER} (versionCode ${GITHUB_RUN_NUMBER})"
+          echo "Building ${BASE}.${PATCH} (versionCode ${GITHUB_RUN_NUMBER})"
 
       - name: Install Dependencies
         run: npm ci
