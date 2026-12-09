@@ -4,20 +4,17 @@
 // A plan splits the usable providers in two groups:
 //   head  start at once
 //   rest  start when the head start ends - or at once, when the head group has come up empty
-// and says which providers the race waits for (they have the title's other languages) and which
-// embed pages it must not use (the player pages of providers whose stream just failed).
+// Providers strong for the title's language always start at once.
+// It also says which embed pages the race must not use (the player pages of providers whose stream just failed).
 //
 // Modes, first that applies:
 //   preferred  the viewer picked a server: everyone at once, that server first
-//   last-good  the provider that played this title last time runs alone for LAST_GOOD_HEAD_START_MS
 //   cheap      the cheap providers (JSON APIs, self-hosted) run alone for about their usual time,
 //              the expensive ones (multi-hop scrapers, WebView sniffs) join after that
 //   all        everyone at once (all cheap, or none)
-// Providers strong for the title's language always start at once.
 import type { StreamExtractor } from '../core/types.ts';
 import { isCheap, strongForLanguage, trustRank } from '../core/manifest.ts';
 
-export const LAST_GOOD_HEAD_START_MS = 1200;
 export const CHEAP_HEAD_START_MIN_MS = 800;
 export const CHEAP_HEAD_START_MAX_MS = 3500;
 
@@ -28,7 +25,7 @@ export interface PlanTitle {
   episode?: number;
   language?: string;
   preferredServerId?: string;
-  /** A retry after a failure: no remembered-provider shortcut. */
+  /** A retry after a failure. */
   fresh?: boolean;
   /** Providers whose stream just failed to play. */
   exclude?: string[];
@@ -39,11 +36,9 @@ export interface PlannerInputs {
   plannedMs: (e: StreamExtractor) => number;
   /** Circuit breaker: may this provider be asked now? (A half-open one admits a single probe.) */
   admit: (e: StreamExtractor) => boolean;
-  /** The provider that played this title last time. */
-  lastGoodId?: string;
 }
 
-export type PlanMode = 'preferred' | 'last-good' | 'cheap' | 'all';
+export type PlanMode = 'preferred' | 'cheap' | 'all';
 
 export interface RacePlan {
   mode: PlanMode;
@@ -51,11 +46,8 @@ export interface RacePlan {
   rest: StreamExtractor[];
   /** How long `head` runs alone; 0 when everyone starts at once. */
   headStartMs: number;
-  /** Waited for up to STRONG_PROVIDER_WAIT_MS before a faster stream ends the race. */
-  strongIds: Set<string>;
   /** Embed pages not to sniff: those of the excluded providers (a shared page would bring them back). */
   blockedEmbeds: Set<string>;
-  lastGoodId?: string;
 }
 
 /** Best first by expected time; ties go to the more trusted source, then registration order. */
@@ -100,29 +92,23 @@ export function planRace(providers: StreamExtractor[], title: PlanTitle, inputs:
   const healthy = usable.filter(e => inputs.admit(e));
   const active = healthy.length > 0 ? healthy : usable;
 
-  const strongIds = new Set(title.preferredServerId ? [] : active.filter(e => strongForLanguage(e, title)).map(e => e.id));
-  const base = { strongIds, blockedEmbeds, lastGoodId: inputs.lastGoodId };
+  // A provider that declared itself strong for the title's language starts at once: it has the original audio.
   const split = (headIds: Set<string>, headStartMs: number, mode: PlanMode): RacePlan => {
-    for (const id of strongIds) headIds.add(id);
+    for (const e of active) if (strongForLanguage(e, title)) headIds.add(e.id);
     return {
-      ...base,
       mode,
+      blockedEmbeds,
       head: active.filter(e => headIds.has(e.id)),
       rest: active.filter(e => !headIds.has(e.id)),
       headStartMs
     };
   };
 
-  if (title.preferredServerId) return { ...base, mode: 'preferred', head: active, rest: [], headStartMs: 0 };
-
-  const goodId = inputs.lastGoodId;
-  if (!title.fresh && goodId && active.some(e => e.id === goodId)) {
-    return split(new Set([goodId]), LAST_GOOD_HEAD_START_MS, 'last-good');
-  }
+  if (title.preferredServerId) return { mode: 'preferred', blockedEmbeds, head: active, rest: [], headStartMs: 0 };
 
   const cheap = active.filter(e => isCheap(e));
   if (cheap.length > 0 && cheap.length < active.length) {
     return split(new Set(cheap.map(e => e.id)), cheapHeadStartMs(cheap, inputs.plannedMs), 'cheap');
   }
-  return { ...base, mode: 'all', head: active, rest: [], headStartMs: 0 };
+  return { mode: 'all', blockedEmbeds, head: active, rest: [], headStartMs: 0 };
 }

@@ -44,19 +44,6 @@ test('a provider that fails 3 times in a row is put on cooldown', async () => {
   assert.equal(bad.calls, 3, 'cooling-down provider is skipped');
 });
 
-test('the provider that worked last time is tried alone first', async () => {
-  const reg = new ExtractorRegistry(false);
-  const a = fake('a', async () => direct('https://a/x.m3u8'));
-  const b = fake('b', async () => direct('https://b/x.m3u8'));
-  reg.register(a); reg.register(b);
-  await reg.resolveAllStreams({ ...params, preferredServerId: undefined });
-  const remembered = (await reg.resolveAllStreams(params))[0].serverId!;
-  const before = { a: a.calls, b: b.calls };
-  await reg.resolveAllStreams(params);
-  const after = { a: a.calls, b: b.calls };
-  const called = (['a', 'b'] as const).filter(k => after[k] > before[k]);
-  assert.deepEqual(called, [remembered], 'only the remembered provider is queried');
-});
 
 // ---- embed pages are sniffed as soon as their provider answers -------------
 
@@ -128,20 +115,6 @@ test('a failed server does not come back through another provider handing out it
   assert.deepEqual(seen, [], 'nor saved for a later revive');
 });
 
-test('the remembered provider is sniffed alone when it only offers an embed', async () => {
-  const reg = new ExtractorRegistry(false);
-  const a = fake('a', async () => embed('a'));
-  const b = fake('b', async () => embed('b'));
-  reg.register(a); reg.register(b);
-  const sniffed: string[] = [];
-  reg.setSniffer(async e => { sniffed.push(e.serverId!); return e.serverId === 'a' ? direct('https://cdn/a.m3u8') : null; });
-  await reg.resolveAllStreams(sniffParams);       // learns that 'a' works
-  sniffed.length = 0; a.calls = 0; b.calls = 0;
-  const out = await reg.resolveAllStreams(sniffParams);
-  assert.equal(out[0].serverId, 'a');
-  assert.deepEqual(sniffed, ['a'], 'only the remembered provider is sniffed');
-  assert.equal(b.calls, 0, 'the other providers are not even asked');
-});
 
 // ---- faster start: early sniffs and a head start instead of an exclusive turn ------------------
 
@@ -158,36 +131,7 @@ test('an embed the provider can name is sniffed at once, not after its static at
   assert.equal(out[0].url, 'https://cdn/named.m3u8');
 });
 
-test('a remembered provider that stopped working only holds the others back for its head start', async () => {
-  const reg = new ExtractorRegistry(false);
-  let aWorks = true;
-  const a = fake('a', () => (aWorks ? Promise.resolve(direct('https://a/x.m3u8')) : delay(5000, null)));
-  const b = fake('b', () => delay(50, direct('https://b/x.m3u8')));
-  reg.register(a); reg.register(b);
-  // Learn that 'a' works for this title (b is slower, so a wins).
-  const first = await reg.resolveAllStreams({ ...params, id: 7 });
-  assert.equal(first[0].serverId, 'a');
-  aWorks = false;
-  const t0 = Date.now();
-  const out = await reg.resolveAllStreams({ ...params, id: 7 });
-  const took = Date.now() - t0;
-  assert.equal(out[0].serverId, 'b');
-  assert.ok(took < 2500, `the others joined after the head start (took ${took}ms, used to wait for a's whole attempt)`);
-});
 
-test('when the remembered provider comes up empty, the others start at once', async () => {
-  const reg = new ExtractorRegistry(false);
-  let aWorks = true;
-  const a = fake('a', async () => (aWorks ? direct('https://a/x.m3u8') : null));
-  const b = fake('b', () => delay(50, direct('https://b/x.m3u8')));
-  reg.register(a); reg.register(b);
-  await reg.resolveAllStreams({ ...params, id: 8 });
-  aWorks = false;
-  const t0 = Date.now();
-  const out = await reg.resolveAllStreams({ ...params, id: 8 });
-  assert.equal(out[0].serverId, 'b');
-  assert.ok(Date.now() - t0 < 800, `took ${Date.now() - t0}ms`);
-});
 
 test('the best two embeds are sniffed side by side from the start', async () => {
   const reg = new ExtractorRegistry(false);
@@ -238,7 +182,7 @@ const withAudios = (url: string): ExtractedStream => ({
   url, format: 'hls', audios: [{ label: 'Telugu', language: 'Telugu', url }, { label: 'Hindi', language: 'Hindi', url: url + '?hi' }]
 });
 
-test('a Telugu title waits for the provider with its other languages and plays that stream', async () => {
+test('a Telugu title plays the stream that has Telugu when it answers within the usual grace', async () => {
   const reg = new ExtractorRegistry(false);
   const fast = fake('fast', () => delay(10, direct('https://fast/a.m3u8')));
   const slow = regional(() => delay(400, withAudios('https://regional/te.m3u8')));
@@ -249,7 +193,7 @@ test('a Telugu title waits for the provider with its other languages and plays t
   assert.equal(best?.audios?.length, 2);
 });
 
-test('the wait ends as soon as that provider comes up empty', async () => {
+test('a regional provider that comes up empty does not delay the others', async () => {
   const reg = new ExtractorRegistry(false);
   reg.register(fake('fast', () => delay(10, direct('https://fast/a.m3u8'))));
   reg.register(regional(() => delay(300, null)));
@@ -259,7 +203,7 @@ test('the wait ends as soon as that provider comes up empty', async () => {
   assert.equal(out[0].serverId, 'fast');
 });
 
-test('titles in other languages do not wait for it', async () => {
+test('a slow regional provider does not hold up an English title', async () => {
   const reg = new ExtractorRegistry(false);
   reg.register(fake('fast', () => delay(10, direct('https://fast/a.m3u8'))));
   reg.register(regional(() => delay(3000, withAudios('https://regional/x.m3u8'))));
@@ -269,13 +213,13 @@ test('titles in other languages do not wait for it', async () => {
   assert.equal(out[0].serverId, 'fast');
 });
 
-test('a remembered single-language provider does not hide the other languages', async () => {
-  const reg = new ExtractorRegistry(false);
-  const fast = fake('fast', () => delay(10, direct('https://fast/a.m3u8')));
-  reg.register(fast);
-  await reg.resolveAllStreams({ ...params, language: 'te', id: 4 });
-  reg.register(regional(() => delay(200, withAudios('https://regional/te.m3u8'))));
-  const all = await reg.resolveAllStreams({ ...params, language: 'te', id: 4 });
-  const best = await reg.resolveBestStream({ ...params, language: 'te', id: 4 }, all);
-  assert.equal(best?.serverId, 'regional');
+
+test('the four unverified providers are registered last and never lead the plan or win a tie', async () => {
+  const reg = new ExtractorRegistry(true);
+  const ids = reg.getAllExtractors().map(e => e.id);
+  const unverified = ['gdriveplayer', 'streamwish', 'doodstream', 'filemoon'];
+  assert.deepEqual(ids.filter(id => unverified.includes(id)), unverified);
+  assert.ok(ids.indexOf('vidlink') < ids.indexOf('gdriveplayer'));
+  const mk = (id: string) => ({ url: `https://cdn.test/${id}.m3u8`, format: 'hls' as const, serverId: id });
+  assert.equal((await reg.resolveBestStream({ id: 91, type: 'movie' }, [mk('gdriveplayer'), mk('vidlink')]))?.serverId, 'vidlink');
 });

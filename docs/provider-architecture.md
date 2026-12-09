@@ -31,7 +31,7 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 | | `planner.ts` | **Pure.** Who starts at once, who after a head start, who is waited for, which pages are blocked |
 | | `race.ts` | Runs a plan; ends on a good-enough stream, on everyone done, or on the deadline; cancels the rest |
 | | `sniffQueue.ts` | Hedged WebView queue: favourite first, then expected time; 2 at once, a 3rd after the hedge delay |
-| | `election.ts` | **Pure.** Which stream plays (theatre prints are dropped before it, see printClassifier.ts): print > resolution > language (regional: print > language > resolution) > last good > fixed provider order |
+| | `election.ts` | **Pure.** Which stream plays first (theatre prints are dropped before it, see printClassifier.ts): print > the title's language > resolution > fixed provider order |
 | | `webSniffer.ts` | Bridge to the native pooled WebView sniffer |
 | sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts` | Direct JSON APIs (TMDB id, ~1 s) |
 | | `movierulz.ts`, `einthusan.ts` | Indian-language catalogs (title search; per-language releases; Movierulz theatre-print releases skipped) |
@@ -56,20 +56,22 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 3. **Plan** (`planner.ts`). Providers are ranked by expected time (learned, or the manifest's prior), with a
    head start for those that suit the title. Then the first rule that applies:
    - a picked server → everyone at once, that one first;
-   - last time's provider → it runs alone for 1.2 s;
    - cheap ones (APIs) → they run alone for 1.5× the second-fastest's usual time (0.8–3.5 s);
    - otherwise everyone at once.
 
-   Providers strong for the title's language always start at once and are waited for (up to 7 s).
+   Providers strong for the title's language always start at once.
    Excluded providers and open breakers sit out, unless nobody would be left.
 4. **Race** (`race.ts`). A direct stream is checked (`streamCheck.ts`: right length for the film, real
    height, declared languages) and collected. An embed page goes to the sniff queue. The race ends 250 ms
-   after a stream nothing can beat (original print, 1080p+, and the right language on a regional title),
+   after a stream nothing can beat (original print, 1080p+, with the title's language or not known to lack it),
    2 s after any other stream, when everyone is done, or at 14 s.
-5. **Elect** (`election.ts`). Theatrical prints are dropped when an original exists. On English titles the
-   language-only catalogs give the main stream only when nobody else has the title. Other streams of a
-   known language add their languages to the Audio menu; labels come only from the playlist or a site's
-   per-language release, never from a guess.
+5. **Elect** (`election.ts`). Theatrical prints are dropped when an original exists. The stream that starts
+   is the best by print, then the title's language, then resolution, then a fixed provider order (the four
+   unverified providers last). It only decides what starts: every server that has the title is listed in the
+   player's Servers tile with its own audio tracks and qualities, and the viewer switches there. Language
+   labels come only from the playlist or a site's per-language release, never from a guess.
+   Once playback has started, `discoverMoreServers` asks the providers that have not shown a stream yet and
+   adds what they find to the title's saved links (the tile updates live).
 6. **Save**. One record per title: the played stream, every other direct link (the player's alternates;
    a server switch or failover starts here), the embed pages found, and the external subtitles.
 

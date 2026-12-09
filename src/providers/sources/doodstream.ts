@@ -9,11 +9,13 @@ export class DoodStreamExtractor extends BaseExtractor {
   name = 'DoodStream';
   mainUrl = 'https://dood.to';
 
+  // Unverified provider: ranked last and started after the proven ones, so it never slows them down
+  // or wins a tie. Its stream still shows up in the Servers tile when it really works.
   manifest: SourceManifest = {
     idKind: 'tmdb',
-    costHint: 'api',
-    priorMs: 300,
-    trust: 'self-hosted',
+    costHint: 'multi-hop',
+    priorMs: 6000,
+    trust: 'scraper',
   };
 
   async extract(params: {

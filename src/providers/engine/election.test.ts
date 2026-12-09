@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ExtractorRegistry } from './registry.ts';
-import { electionContext, elect, normalizeLanguages, withExtraLanguages } from './election.ts';
+import { electionContext, elect, normalizeLanguages } from './election.ts';
 import { printOf } from '../core/printClassifier.ts';
 import { nominalHeight, playlistLanguages, tallestRendition } from '../core/streamCheck.ts';
 import { languageName, languagesIn } from '../core/language.ts';
@@ -10,7 +10,7 @@ import type { ExtractedStream } from '../core/types.ts';
 
 const s = (serverId: string, extra: Partial<ExtractedStream> = {}): ExtractedStream =>
   ({ url: `https://${serverId}.test/${extra.height ?? 'x'}.m3u8`, format: 'hls', serverId, ...extra });
-const ctx = (language?: string, lastGoodId?: string) => electionContext(language, { lastGoodId, providerOrder: () => [0] });
+const ctx = (language?: string) => electionContext(language, { providerOrder: id => [id === 'z' ? 1 : 0] });
 
 test('print first: an original 720p beats a theatrical 1080p, on any title', () => {
   const cam = s('a', { height: 1080, releaseName: 'Film (2025) Telugu HDCAM', languages: ['Telugu'] });
@@ -19,12 +19,11 @@ test('print first: an original 720p beats a theatrical 1080p, on any title', () 
   assert.equal(elect([cam, web], ctx('te'))?.serverId, 'b');
 });
 
-test('English title: resolution before language', () => {
+test('English title: an unlabelled 1080p is as good as English, so resolution decides; a known other language loses', () => {
   const hd = s('a', { height: 1080 });
   const sd = s('b', { height: 720, languages: ['English'] });
   assert.equal(elect([sd, hd], ctx('en'))?.serverId, 'a');
-  // Same resolution: the one known to be English.
-  assert.equal(elect([s('a', { height: 1080 }), s('b', { height: 1080, languages: ['English'] })], ctx('en'))?.serverId, 'b');
+  assert.equal(elect([s('a', { height: 1080, languages: ['Hindi'] }), sd], ctx('en'))?.serverId, 'b');
 });
 
 test('resolution classes: 2160 > 1440 > 1080 > 720 > 480', () => {
@@ -33,13 +32,13 @@ test('resolution classes: 2160 > 1440 > 1080 > 720 > 480', () => {
   assert.equal(elect(list.filter(x => x.height! < 2160), ctx('en'))?.serverId, 'p1440');
 });
 
-test('regional title: language before resolution; unknown beats a known other language', () => {
+test('regional title: the title\'s language before resolution; unknown beats a known other language', () => {
   const hindi1080 = s('a', { height: 1080, languages: ['Hindi'] });
   const unknown1080 = s('b', { height: 1080 });
   const telugu720 = s('c', { height: 720, languages: ['Telugu'] });
   assert.equal(elect([hindi1080, unknown1080, telugu720], ctx('te'))?.serverId, 'c');
   assert.equal(elect([hindi1080, unknown1080], ctx('te'))?.serverId, 'b');
-  // A same-source switch to the title's language counts (the player starts there).
+  // Another file of the same release in the title's language counts (the player starts there).
   const lanes = s('d', { height: 1080, languages: ['Hindi'], audios: [
     { label: 'Hindi', language: 'Hindi', url: 'https://d.test/1080.m3u8' },
     { label: 'Telugu', language: 'Telugu', url: 'https://d.test/te.m3u8' }
@@ -47,14 +46,13 @@ test('regional title: language before resolution; unknown beats a known other la
   assert.equal(elect([telugu720, lanes], ctx('te'))?.serverId, 'd');
 });
 
-test('stable: input order never changes the winner; ties go to last time\'s provider', () => {
+test('stable: input order never changes the winner; ties go to the fixed provider order', () => {
   const a = s('a', { height: 1080 });
-  const b = s('b', { height: 1080 });
-  assert.equal(elect([a, b], ctx('en'))?.serverId, elect([b, a], ctx('en'))?.serverId);
-  assert.equal(elect([a, b], ctx('en', 'b'))?.serverId, 'b');
-  assert.equal(elect([b, a], ctx('en', 'a'))?.serverId, 'a');
-  // ...but last time's provider never beats a better print or resolution.
-  assert.equal(elect([s('a', { height: 720 }), b], ctx('en', 'a'))?.serverId, 'b');
+  const z = s('z', { height: 1080 });
+  assert.equal(elect([a, z], ctx('en'))?.serverId, 'a');
+  assert.equal(elect([z, a], ctx('en'))?.serverId, 'a');
+  // The order never beats a better print or resolution.
+  assert.equal(elect([s('a', { height: 720 }), z], ctx('en'))?.serverId, 'z');
 });
 
 test('learned speed does not flip the elected provider', async () => {
@@ -82,12 +80,6 @@ test('one file under several labels becomes one honest entry; playlist languages
     { label: 'Hindi', language: 'Hindi', url: 'https://x.test/hi.m3u8' }
   ] }));
   assert.deepEqual(fixed.audios?.map(a => a.label), ['Kannada', 'Hindi']);
-});
-
-test('extras of unknown language are not offered; a multi-audio extra is one entry', () => {
-  const main = s('vidlink', { languages: ['English'] });
-  const out = withExtraLanguages(main, [s('desicinemas'), s('hdhub4u', { languages: ['Hindi', 'English'] })]);
-  assert.deepEqual(out.audios?.map(a => a.label), ['English', 'Hindi + English']);
 });
 
 test('playlist audio languages and wide-screen resolution are read from the master playlist', () => {
@@ -127,13 +119,16 @@ test('print: theatrical by release name, server name, quality or a clear URL tok
   assert.equal(printOf({ url: 'https://x/a.m3u8' }), 'original');
 });
 
-test('the player keeps the elected stream unless the viewer chose a language', () => {
-  const main = withExtraLanguages(s('movy', { height: 1080 }), [s('movierulz', { url: 'https://mr.test/te.m3u8', languages: ['Telugu'] })]);
-  assert.equal(pickAudio(main, 'te', { allowOtherSource: false }).url, main.url);
-  assert.equal(pickAudio(main, 'te').url, 'https://mr.test/te.m3u8');
+test('the start audio is the same release\'s file in the preferred language, never another server\'s', () => {
+  const lanes = s('movy', { height: 1080, languages: ['Hindi'], audios: [
+    { label: 'Hindi', language: 'Hindi', url: 'https://movy.test/hi.m3u8' },
+    { label: 'Telugu', language: 'Telugu', url: 'https://movy.test/te.m3u8' }
+  ] });
+  assert.equal(pickAudio(lanes, 'te').url, 'https://movy.test/te.m3u8');
+  assert.equal(pickAudio(lanes, 'ml').url, lanes.url);
   // A multi-audio file that has the language among its tracks plays as it is.
   const dual = normalizeLanguages(s('h', { languages: ['Hindi', 'Telugu'] }));
-  assert.equal(pickAudio(dual, 'te', { allowOtherSource: false }).url, dual.url);
+  assert.equal(pickAudio(dual, 'te').url, dual.url);
 });
 
 test('a theatrical 1080p does not end the race: an original print arriving later wins', async () => {

@@ -121,6 +121,12 @@ public class PlayerRulesTest {
         assertEquals(-1, PlayerRules.preferredAudioTrack(labels, codes, ""));
         assertEquals("Telugu", PlayerRules.audioTrackLabel("Telugu", "hin", 0));
         assertEquals("Track 3", PlayerRules.audioTrackLabel("", "und", 2));
+        // The same default code on tracks that name no language is not a language.
+        String[] trusted = PlayerRules.trustedCodes(new String[]{"aud-1", "aud-2", "Telugu"}, new String[]{"hin", "hin", "hin"});
+        assertNull(trusted[0]);
+        assertNull(trusted[1]);
+        assertEquals("hin", trusted[2]);
+        assertEquals("hin", PlayerRules.trustedCodes(new String[]{"aud-1", "Telugu"}, new String[]{"hin", "tel"})[0]);
     }
 
     @Test

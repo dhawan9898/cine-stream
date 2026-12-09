@@ -167,6 +167,26 @@ final class PlayerRules {
     }
 
     /**
+     * The language codes worth trusting: a code that names no label's language and that two or more
+     * tracks share is a default the encoder left on every track ("hin" on three tracks called "aud-1",
+     * "aud-2", "aud-3"), not a language, so it is dropped (null) rather than labelling them all Hindi.
+     */
+    static String[] trustedCodes(String[] labels, String[] codes) {
+        String[] out = new String[codes.length];
+        for (int i = 0; i < codes.length; i++) {
+            String label = i < labels.length ? labels[i] : null;
+            String key = languageKey(codes[i]);
+            if (languageKey(label) != null || key == null) { out[i] = codes[i]; continue; }
+            int same = 0;
+            for (int j = 0; j < codes.length; j++) {
+                if (key.equals(trackLanguage(j < labels.length ? labels[j] : null, codes[j]))) same++;
+            }
+            out[i] = same > 1 ? null : codes[i];
+        }
+        return out;
+    }
+
+    /**
      * Which audio track to start on: the first wanted language ("te,hi" = Telugu, else Hindi) that a
      * track has, by trackLanguage. -1 when none: the stream's default track plays.
      */

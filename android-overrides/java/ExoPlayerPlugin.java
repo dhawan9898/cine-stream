@@ -827,6 +827,16 @@ public class ExoPlayerPlugin extends Plugin {
     // The native player is the only place playback position actually lives -
     // JS (and its watch-history storage) only finds out by being told,
     // periodically, the same way the other in-player actions are reported.
+    // The viewer picked an audio track or a subtitle (label null: subtitles off): the app keeps it as
+    // their preference for the next server, episode or title. `kind` is "audio" or "subtitle".
+    static void notifyTrackChoice(String kind, String label) {
+        if (activeInstance == null) return;
+        JSObject data = new JSObject();
+        data.put("kind", kind);
+        if (label != null) data.put("label", label);
+        activeInstance.notifyListeners("trackChoice", data);
+    }
+
     // The viewer picked another server in the Servers tile; the app plays that server's stream from positionMs.
     static boolean notifyServerSelected(String title, String episode, String mode, String serverId, long positionMs) {
         if (activeInstance == null) return false;

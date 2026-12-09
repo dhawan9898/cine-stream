@@ -1697,6 +1697,19 @@ public class ExoPlayerActivity extends AppCompatActivity {
     // the sub/dub choice (re-resolved by JS), Subtitles lists "Off" plus
     // every track this stream really has. Video quality has its own button
     // (top right), as in AniStream.
+    // The audio tracks' language codes with encoder defaults dropped (see PlayerRules.trustedCodes).
+    private String[] trustedAudioCodes(Tracks tracks) {
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        java.util.List<String> codes = new java.util.ArrayList<>();
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_AUDIO || group.length == 0) continue;
+            Format f = group.getTrackFormat(0);
+            labels.add(f.label);
+            codes.add(f.language);
+        }
+        return PlayerRules.trustedCodes(labels.toArray(new String[0]), codes.toArray(new String[0]));
+    }
+
     private void showAudioSubtitlesMenu(View anchor) {
         LinearLayout columns = new LinearLayout(this);
         columns.setOrientation(LinearLayout.HORIZONTAL);
@@ -1708,11 +1721,13 @@ public class ExoPlayerActivity extends AppCompatActivity {
         java.util.List<MenuRow> audioRows = new java.util.ArrayList<>();
         if (player != null) {
             int audioIndex = 0;
+            String[] trusted = trustedAudioCodes(player.getCurrentTracks());
             for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
                 if (group.getType() != C.TRACK_TYPE_AUDIO || group.length == 0) continue;
                 final Tracks.Group audioGroup = group;
                 Format format = group.getTrackFormat(0);
-                String label = PlayerRules.audioTrackLabel(format.label, format.language, audioIndex);
+                final String choice = PlayerRules.audioTrackLabel(format.label, trusted[audioIndex], audioIndex);
+                String label = choice;
                 audioIndex++;
                 if (format.channelCount > 2) label += " (5.1)";
                 audioRows.add(new MenuRow(label, group.isSelected(), () -> {
@@ -1721,6 +1736,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
                             .buildUpon()
                             .setOverrideForType(new TrackSelectionOverride(audioGroup.getMediaTrackGroup(), 0))
                             .build());
+                    ExoPlayerPlugin.notifyTrackChoice("audio", choice);
                     if (dialogRef[0] != null) dialogRef[0].dismiss();
                 }));
             }
@@ -1848,12 +1864,13 @@ public class ExoPlayerActivity extends AppCompatActivity {
         java.util.List<String> audio = new java.util.ArrayList<>();
         if (player != null) {
             int audioIndex = 0;
+            String[] trusted = trustedAudioCodes(player.getCurrentTracks());
             for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
                 if (group.getType() == C.TRACK_TYPE_VIDEO) {
                     for (int i = 0; i < group.length; i++) heights.add(group.getTrackFormat(i).height);
                 } else if (group.getType() == C.TRACK_TYPE_AUDIO && group.length > 0) {
                     Format f = group.getTrackFormat(0);
-                    audio.add(PlayerRules.audioTrackLabel(f.label, f.language, audioIndex++));
+                    audio.add(PlayerRules.audioTrackLabel(f.label, trusted[audioIndex], audioIndex++));
                 }
             }
         }
@@ -2005,6 +2022,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
 
     private void selectSubtitle(String label) {
         currentSubtitleLabel = label;
+        ExoPlayerPlugin.notifyTrackChoice("subtitle", label);
         if (player != null) {
             applySubtitleSelection(player.getCurrentTracks());
         }
@@ -2147,7 +2165,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
             labels[i] = format.label;
             codes[i] = format.language;
         }
-        int pick = PlayerRules.preferredAudioTrack(labels, codes, preferredAudioLanguage);
+        int pick = PlayerRules.preferredAudioTrack(labels, PlayerRules.trustedCodes(labels, codes), preferredAudioLanguage);
         if (pick < 0 || groups.get(pick).isSelected()) return;
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .setOverrideForType(new TrackSelectionOverride(groups.get(pick).getMediaTrackGroup(), 0))
@@ -2465,6 +2483,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
 
     private void switchAudioVariant(AudioVariant variant) {
         if (player == null || variant.url.equals(currentAudioUrl)) return;
+        ExoPlayerPlugin.notifyTrackChoice("audio", variant.label);
         long resumePosition = Math.max(player.getCurrentPosition(), 0);
         boolean wasPlaying = player.isPlaying();
         currentAudioUrl = variant.url;

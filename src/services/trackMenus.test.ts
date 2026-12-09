@@ -55,3 +55,12 @@ test('a track named Telugu is Telugu even when its LANGUAGE says Hindi; a list o
   assert.equal(preferredAudioTrack(tracks, 'ta,en'), 2);
   assert.equal(preferredAudioTrack(tracks, 'ta,ml'), -1);
 });
+
+test('a default language code shared by tracks that name no language is not a language', () => {
+  const tracks = [{ name: 'aud-1', lang: 'hin' }, { name: 'aud-2', lang: 'hin' }, { name: 'Telugu', lang: 'hin' }];
+  assert.deepEqual(audioChoices(tracks).map(c => c.label), ['aud-1', 'aud-2', 'Telugu']);
+  assert.equal(preferredAudioTrack(tracks, 'hi'), -1);
+  assert.equal(preferredAudioTrack(tracks, 'te'), 2);
+  // A code that is unique to a track still names it.
+  assert.deepEqual(audioChoices([{ name: 'aud-1', lang: 'tel' }, { name: 'Hindi', lang: 'hin' }]).map(c => c.label), ['Telugu', 'Hindi']);
+});

@@ -9,7 +9,6 @@
 //             subtitles, timings
 import { clearHttpMemo } from './core/http.ts';
 import { TtlStore } from './core/ttlStore.ts';
-import { extractorRegistry } from './engine/registry.ts';
 import { clearResolvedStreams } from './service/resolver.ts';
 import { clearStreamStore } from './service/streamStore.ts';
 import { JellyfinSource } from './sources/jellyfin.ts';
@@ -29,14 +28,12 @@ export type { ExtractedStream, ExtractorSubtitle } from './core/types.ts';
 
 /**
  * Forgets everything the provider layer keeps only to be faster (Settings > Clear Cache): saved links,
- * lookups in memory, title-id maps and search results of the scraping sources, which provider played
- * each title, memoised requests. The learned provider health stays: it is not a copy of any content.
+ * lookups in memory, title-id maps and search results of the scraping sources, memoised requests. The learned provider health stays: it is not a copy of any content.
  */
 export async function clearProviderCaches(): Promise<void> {
   clearResolvedStreams();
   clearHttpMemo();
   TtlStore.clearAll();
-  extractorRegistry.forgetLastGood();
   await clearStreamStore();
 }
 

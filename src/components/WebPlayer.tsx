@@ -10,6 +10,7 @@ import { Capacitor } from '@capacitor/core';
 import { getUserPreferences } from '../services/historyService.ts';
 import { audioChoices, capLevelIndex, levelChoices, preferredAudioTrack, type AudioChoice, type QualityChoice } from '../services/trackMenus.ts';
 import { healthLabel, type ServerOption } from '../providers/index.ts';
+import { rememberAudioChoice, rememberSubtitleChoice } from '../services/playerChoices.ts';
 import './WebPlayer.css';
 
 export interface SubtitleTrack {
@@ -698,6 +699,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     if (!hls) return;
     hls.audioTrack = index;
     setHlsAudio(index);
+    rememberAudioChoice(hlsAudios.find(a => a.index === index)?.label);
   };
 
   const switchAudio = (audioItem: { label: string; url: string; qualities?: { quality: string; url: string }[] }) => {
@@ -705,6 +707,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     if (!video || !audioItem.url) return;
 
     setSelectedAudio(audioItem.label);
+    rememberAudioChoice(audioItem.label);
     const prevTime = video.currentTime;
     const wasPlaying = !video.paused;
     const newUrl = resolvePlayableUrl(audioItem.url, streamSource.referer);
@@ -1305,7 +1308,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
             <div className="nf-column">
               <h3>Subtitles</h3>
               <button
-                onClick={() => setActiveSubtitle(null)}
+                onClick={() => { setActiveSubtitle(null); rememberSubtitleChoice(null); }}
                 className={`nf-option ${activeSubtitle === null ? 'active' : ''}`}
               >
                 <span className="nf-check">{activeSubtitle === null && <Check size={18} />}</span>
@@ -1314,7 +1317,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
               {streamSource.subtitles.map((track) => (
                 <button
                   key={track.label}
-                  onClick={() => setActiveSubtitle(track.label)}
+                  onClick={() => { setActiveSubtitle(track.label); rememberSubtitleChoice(track.label); }}
                   className={`nf-option ${activeSubtitle === track.label ? 'active' : ''}`}
                 >
                   <span className="nf-check">{activeSubtitle === track.label && <Check size={18} />}</span>

@@ -3,9 +3,8 @@
 // Providers run as the plan says; what they return is either a direct stream (checked - right film,
 // real quality and languages - then collected) or an embed page (queued for the sniffer). The race
 // ends at the first of:
-//   - a good stream is in hand: after EARLY_EXIT_GRACE_MS when nothing can beat it (streamElection
-//     isSettled), after QUALITY_WAIT_MS otherwise, but never before a provider strong for the title's
-//     language has answered or STRONG_PROVIDER_WAIT_MS has passed (it has the other languages);
+//   - a good stream is in hand: after EARLY_EXIT_GRACE_MS when nothing can beat it (an original print
+//     of 1080p or more with the title's language, or not known to lack it), after QUALITY_WAIT_MS otherwise;
 //   - everyone has answered, every sniff is over and every check is done;
 //   - RESOLVE_DEADLINE_MS, or the caller's signal.
 // When it ends, every request and sniff still running is cancelled.
@@ -14,7 +13,7 @@ import type { ExtractParams, ExtractedStream, StreamExtractor } from '../core/ty
 import { manifestOf } from '../core/manifest.ts';
 import { markBackground } from '../core/hostLimiter.ts';
 import { recordTiming } from '../service/timings.ts';
-import { isSettled, normalizeLanguages, type ElectionContext } from './election.ts';
+import { isGoodEnough, normalizeLanguages, wantedLanguage } from './election.ts';
 import type { RacePlan } from './planner.ts';
 import { SniffQueue } from './sniffQueue.ts';
 
@@ -30,8 +29,6 @@ export const RACE_LIMITS = {
   qualityWaitMs: 2000,
   /** Streams still being checked when the race would end get this long. */
   checkWaitMs: 1500,
-  /** From the start, for a provider strong for the title's language. */
-  strongProviderWaitMs: 7000,
   maxSniffs: 4,
   sniffConcurrency: 3,
   unhedgedSniffs: 2
@@ -55,9 +52,6 @@ export interface RaceDeps {
   recordResult: (providerId: string, ok: boolean, ms?: number) => void;
   expectedMs: (serverId: string) => number;
   hedgeDelayMs: (serverId: string) => number;
-  /** A language-only provider's stream never ends the race on an English title. */
-  languagesOnly: (s: ExtractedStream) => boolean;
-  election: ElectionContext;
 }
 
 type Timer = ReturnType<typeof setTimeout> | undefined;
@@ -69,12 +63,11 @@ export class Race {
   private readonly startedAt = Date.now();
   private readonly canSniff: boolean;
   private pendingExtract: number;
-  private strongPending: number;
   private verifying = 0;
   private othersStarted: boolean;
   private done = false;
   private checksDeadline = 0;
-  private timers: { grace: Timer; strong: Timer; deadline: Timer; headStart: Timer } = { grace: undefined, strong: undefined, deadline: undefined, headStart: undefined };
+  private timers: { grace: Timer; deadline: Timer; headStart: Timer } = { grace: undefined, deadline: undefined, headStart: undefined };
   private resolve!: (streams: ExtractedStream[]) => void;
   private readonly onExternalAbort = () => this.finish();
   private readonly plan: RacePlan;
@@ -89,7 +82,6 @@ export class Race {
     this.limits = limits;
     this.canSniff = params.allowSniff !== false;
     this.pendingExtract = plan.head.length + plan.rest.length;
-    this.strongPending = plan.strongIds.size;
     this.othersStarted = plan.rest.length === 0 || plan.headStartMs <= 0;
     // A speculative lookup's requests yield to the user's own (see hostLimiter.ts).
     if (params.sniffBackground) markBackground(this.ctl.signal);
@@ -98,7 +90,6 @@ export class Race {
       onResult: (embed, stream, ms) => this.onSniffed(embed, stream, ms),
       expectedMs: deps.expectedMs,
       hedgeDelayMs: deps.hedgeDelayMs,
-      favouriteId: plan.lastGoodId,
       maxAttempts: limits.maxSniffs,
       concurrency: limits.sniffConcurrency,
       unhedged: limits.unhedgedSniffs
@@ -165,21 +156,10 @@ export class Race {
     if (this.params.gatherAll) return;
     const { preferredServerId } = this.params;
     if (preferredServerId && !this.found.some(s => s.serverId === preferredServerId)) return;
-    const { election } = this.deps;
-    // On an English title a language-only provider's stream (Movierulz, often from its cache in a
-    // second) never ends the race; on a regional title it competes like everyone else.
-    const mains = this.found.filter(s => !s.isFallbackEmbed && (election.regional || !this.deps.languagesOnly(s)));
+    const mains = this.found.filter(s => !s.isFallbackEmbed);
     if (mains.length === 0) return;
-    // The provider with this title's other languages is still at work: give it its time.
-    const strongHasStream = this.found.some(s => !s.isFallbackEmbed && this.plan.strongIds.has(s.serverId ?? ''));
-    if (this.strongPending > 0 && !strongHasStream) {
-      const wait = this.limits.strongProviderWaitMs - (Date.now() - this.startedAt);
-      if (wait > 0) {
-        this.timers.strong ??= setTimeout(() => this.finishWhenChecked(), wait);
-        return;
-      }
-    }
-    const settled = mains.some(s => isSettled(s, election));
+    const wanted = wantedLanguage(this.params.language);
+    const settled = mains.some(s => isGoodEnough(s, wanted));
     this.timers.grace ??= setTimeout(() => this.finishWhenChecked(), settled ? this.limits.earlyExitGraceMs : this.limits.qualityWaitMs);
   }
 
@@ -291,11 +271,6 @@ export class Race {
       })
       .finally(() => {
         this.pendingExtract--;
-        if (this.plan.strongIds.has(provider.id)) {
-          this.strongPending--;
-          // It answered (with or without a stream): nothing more to wait for if one is in hand.
-          if (this.found.some(s => !s.isFallbackEmbed)) this.finishSoon();
-        }
         this.sniffs.pump();
         this.maybeFinish();
       });

@@ -171,19 +171,19 @@ test('alternates: other servers first, no duplicates, no embeds, at most four', 
   assert.deepEqual(alts.map(a => a.url), ['https://b/1.m3u8', 'https://d/1.m3u8', 'https://e/1.m3u8', 'https://f/1.m3u8']);
 });
 
-test('planner: Kunai first, then the provider that suits the title (kind / original language)', async () => {
+test('election order: the provider that suits the title (kind / original language)', async () => {
   const reg = new ExtractorRegistry(true);
   const mk = (id: string) => ({ url: `https://cdn.test/${id}.m3u8`, format: 'hls' as const, serverId: id });
-  assert.equal((await reg.resolveBestStream({ id: 30, type: 'movie' }, [mk('vega'), mk('rivestream'), mk('flixhq')]))?.serverId, 'rivestream');
-  assert.equal((await reg.resolveBestStream({ id: 31, type: 'movie', language: 'en' }, [mk('movierulz'), mk('vega')]))?.serverId, 'vega');
+  assert.equal((await reg.resolveBestStream({ id: 30, type: 'movie' }, [mk('vidlink'), mk('rivestream'), mk('filemoon')]))?.serverId, 'rivestream');
+  assert.equal((await reg.resolveBestStream({ id: 31, type: 'movie', language: 'en' }, [mk('movierulz'), mk('vidlink')]))?.serverId, 'vidlink');
   // On a regional title Movierulz competes like everyone else; with nothing else to tell them apart
   // it wins for being strong for Telugu...
-  assert.equal((await reg.resolveBestStream({ id: 32, type: 'movie', language: 'te' }, [mk('vega'), mk('movierulz')]))?.serverId, 'movierulz');
-  // ...but only adds languages on an English one.
-  assert.equal((await reg.resolveBestStream({ id: 35, type: 'movie', language: 'en' }, [mk('movierulz'), mk('vega')]))?.serverId, 'vega');
-  // ...and it is the main stream only when nobody else has it.
+  assert.equal((await reg.resolveBestStream({ id: 32, type: 'movie', language: 'te' }, [mk('vidlink'), mk('movierulz')]))?.serverId, 'movierulz');
+  // ...but is not preferred on an English one.
+  assert.equal((await reg.resolveBestStream({ id: 35, type: 'movie', language: 'en' }, [mk('movierulz'), mk('vidlink')]))?.serverId, 'vidlink');
+  // ...and it still plays when nobody else has the title.
   assert.equal((await reg.resolveBestStream({ id: 34, type: 'movie', language: 'te' }, [mk('movierulz')]))?.serverId, 'movierulz');
-  assert.equal((await reg.resolveBestStream({ id: 33, type: 'tv' }, [mk('vega'), mk('flixeo')]))?.serverId, 'flixeo');
+  assert.equal((await reg.resolveBestStream({ id: 33, type: 'tv' }, [mk('vidlink'), mk('flixeo')]))?.serverId, 'flixeo');
 });
 
 const delay = <T,>(ms: number, v: T) => new Promise<T>(r => setTimeout(() => r(v), ms));

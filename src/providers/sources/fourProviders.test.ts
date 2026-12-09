@@ -154,21 +154,7 @@ test('English content picks English providers and never regional scrapers as mai
 
   const best = await reg.resolveBestStream({ id: 999, type: 'movie', language: 'en' }, [regionalStream, englishStream]);
   assert.equal(best?.serverId, 'vidlink', 'English provider must win main stream for English titles');
-  // One dual-audio file is one Audio entry naming both languages, never two entries on the same file.
-  assert.deepEqual(best?.audios?.map(a => a.label), ['Default', 'Hindi + English']);
-  assert.equal(best?.audios?.filter(a => a.url === regionalStream.url).length, 1);
+  // The regional scraper's languages are not merged into it: it is its own server in the Servers tile.
+  assert.equal(best?.audios, undefined);
 });
 
-test('Regional content is labeled with the language it carries, never with the title\'s language', async () => {
-  const { withExtraLanguages } = await import('../engine/registry.ts');
-  const mrStream = { url: 'https://cdn.test/mr.m3u8', format: 'hls' as const, serverId: 'movierulz', serverName: 'Movierulz' };
-  const extraDub = [{ url: 'https://cdn.test/hi.m3u8', format: 'hls' as const, audios: [{ label: 'Hindi', language: 'Hindi', url: 'https://cdn.test/hi.m3u8' }] }];
-
-  // A Kannada release of a Telugu film is Kannada (the "shows Telugu, plays Kannada" bug).
-  const kannada = withExtraLanguages({ ...mrStream, languages: ['Kannada'] }, extraDub);
-  assert.deepEqual(kannada.audios?.map(a => a.label), ['Kannada', 'Hindi']);
-
-  // Nothing says what it is: not labeled with a guess.
-  const unknown = withExtraLanguages(mrStream, extraDub);
-  assert.equal(unknown.audios?.[0]?.label, 'Default');
-});
