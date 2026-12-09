@@ -1,0 +1,68 @@
+name: Provider benchmark
+
+# Every provider against every title in bench/titles (Indian regional and world lists), live.
+# Run it from the Actions tab, or add the "run-benchmark" label to a pull request.
+# The report is the job summary; results.json (one row per lookup) is kept as an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      set:
+        description: 'Title list: all, regional or world'
+        default: all
+        type: choice
+        options: [all, regional, world]
+      providers:
+        description: 'Only these providers (comma-separated ids); empty for all'
+        default: ''
+      limit:
+        description: 'Titles per list (0 for every title)'
+        default: '0'
+      sniff:
+        description: 'Open embed pages in headless Chrome to see if they give a stream'
+        default: true
+        type: boolean
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provider-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-benchmark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Run the benchmark
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          CHROME_PATH: /usr/bin/google-chrome
+          SET: ${{ inputs.set || 'all' }}
+          PROVIDERS: ${{ inputs.providers || '' }}
+          LIMIT: ${{ inputs.limit || '0' }}
+          SNIFF: ${{ github.event_name == 'pull_request' || inputs.sniff }}
+        run: |
+          args=(--set "$SET" --limit "$LIMIT" --out "$RUNNER_TEMP/bench")
+          [ -n "$PROVIDERS" ] && args+=(--providers "$PROVIDERS")
+          [ "$SNIFF" = "true" ] && args+=(--sniff)
+          npx tsx bench/run.ts "${args[@]}"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: provider-benchmark
+          path: ${{ runner.temp }}/bench
+          retention-days: 30
