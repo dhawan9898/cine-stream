@@ -3,7 +3,7 @@
 //   2. GET /<lane>/sources?...&enc=2&seed=..  -> ciphertext; decrypts with the seed to { sources: [...], subtitles: [...] }
 // Each lane is a different upstream scraper, so lanes are tried a few at a time and the first with a stream wins.
 import { BaseExtractor } from './base.ts';
-import type { ExtractedStream, SourceManifest } from '../core/types.ts';
+import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
 import { KUNAI_UA, distinctRenditions, firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
 import { HttpError, isRateLimited } from '../core/http.ts';
@@ -63,7 +63,7 @@ export class MovyExtractor extends BaseExtractor {
     return null;
   }
 
-  async extract(params: { id: number; type: 'movie' | 'tv'; season?: number; episode?: number; title?: string; signal?: AbortSignal }): Promise<ExtractedStream | null> {
+  async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { id, type, season = 1, episode = 1, title = '', signal } = params;
     if (hostLimiter.isClosed(API)) return null;
     const laneParams: Record<string, string> = {
@@ -85,7 +85,7 @@ export class MovyExtractor extends BaseExtractor {
       // block page refuses browsers on that network too (movy.sx's own player fails the same way),
       // so a sniff would only cost time: nothing is offered then.
       if (e instanceof HttpError && e.edgeChallenge && !signal?.aborted) {
-        return { url: movyWatchPage(type, id, season, episode), format: 'hls', isFallbackEmbed: true, serverId: this.id, serverName: this.name };
+        return this.embed(movyWatchPage(type, id, season, episode));
       }
       return null;
     }

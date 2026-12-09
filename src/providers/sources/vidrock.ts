@@ -51,7 +51,7 @@ export class VidRockExtractor extends BaseExtractor {
       // request from CI). The site's own player page is handed to the WebView sniffer, a real
       // browser that passes the challenge and captures the playlist the player asks for.
       if (e instanceof HttpError && e.edgeChallenge && !signal?.aborted) {
-        return { url: vidrockWatchPage(type, id, season, episode), format: 'hls', isFallbackEmbed: true, serverId: this.id, serverName: this.name };
+        return this.embed(vidrockWatchPage(type, id, season, episode));
       }
       throw e;
     }

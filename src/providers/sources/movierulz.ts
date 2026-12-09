@@ -4,7 +4,7 @@
 // title are its release pages: all of them are found, one stream is resolved per language, and the
 // player lists them under Audio.
 import { BaseExtractor } from './base.ts';
-import type { AudioVariant, ExtractedStream, SourceManifest } from '../core/types.ts';
+import type { AudioVariant, ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
 import { LANGUAGE_NAMES } from '../core/language.ts';
 import { isTheaterPrint } from '../core/printClassifier.ts';
 import { parseReleases, releasesOf, streamLinks, type Release } from './movierulzSite.ts';
@@ -267,17 +267,7 @@ export class MovierulzExtractor extends BaseExtractor {
     return null;
   }
 
-  async extract(params: {
-    id: number;
-    type: 'movie' | 'tv';
-    season?: number;
-    episode?: number;
-    title?: string;
-    year?: number;
-    language?: string;
-    languageMode?: string;
-    signal?: AbortSignal;
-  }): Promise<ExtractedStream | null> {
+  async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { id, type, season = 1, episode = 1, signal } = params;
     if (signal?.aborted) return null;
 
@@ -297,13 +287,7 @@ export class MovierulzExtractor extends BaseExtractor {
     }
     if (signal?.aborted) return null;
 
-    return {
-      url: type === 'tv' ? `https://vidsrc.to/embed/tv/${id}/${season}/${episode}` : `https://vidsrc.to/embed/movie/${id}`,
-      format: 'hls',
-      isFallbackEmbed: true,
-      serverId: this.id,
-      serverName: this.name
-    };
+    return this.embed(type === 'tv' ? `https://vidsrc.to/embed/tv/${id}/${season}/${episode}` : `https://vidsrc.to/embed/movie/${id}`);
   }
 }
 

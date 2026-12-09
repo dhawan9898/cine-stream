@@ -6,7 +6,7 @@
 // endpoint now answers "Invalid secret key" to every request, which is why this source gave nothing.
 // Most services have nothing for a given title, so they are walked in batches until one plays.
 import { BaseExtractor } from './base.ts';
-import type { ExtractedStream, SourceManifest } from '../core/types.ts';
+import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
 import { KUNAI_UA, distinctRenditions, firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
 
@@ -122,7 +122,7 @@ export class RivestreamExtractor extends BaseExtractor {
     return (await this.probe(found, signal)) ? found : null;
   }
 
-  async extract(params: { id: number; type: 'movie' | 'tv'; season?: number; episode?: number; signal?: AbortSignal }): Promise<ExtractedStream | null> {
+  async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { id, type, season = 1, episode = 1, signal } = params;
     // A 429 closed the host (hostLimiter.ts): answer at once instead of failing every service.
     if (hostLimiter.isClosed(API)) return null;
