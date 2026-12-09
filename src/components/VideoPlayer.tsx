@@ -1,7 +1,7 @@
 // VideoPlayer.tsx - Background stream resolution engine with dual ExoPlayer/WebPlayer (direct streams only, never iframes)
 import { reportError } from '../services/errorReporter.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, WifiOff, PlayCircle } from 'lucide-react';
+import { ArrowLeft, WifiOff, PlayCircle, AlertTriangle } from 'lucide-react';
 import { StreamLoading } from './StreamLoading.tsx';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { getTVSeasonEpisodes, type MediaItem, type EpisodeItem } from '../providers/cineHypeCore.ts';
@@ -579,8 +579,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     return (
       <div className="player-state" role="alert" style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 9999, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#fff', gap: '16px', padding: '24px' }}>
-        <button onClick={onBack} className="interactive nf-icon-btn" aria-label="Back" style={{ position: 'absolute', top: 'calc(16px + var(--safe-top))', left: '16px' }}>
-          <ArrowLeft size={28} color="#fff" />
+        <button onClick={onBack} className="interactive nf-icon-btn" aria-label="Back" style={{ position: 'absolute', top: 'calc(16px + var(--safe-top))', left: '16px', width: 44, height: 44, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.18)', background: 'rgba(255,255,255,0.1)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <ArrowLeft size={22} color="#fff" />
         </button>
 
         {isSlowNetwork ? (
@@ -593,6 +593,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           </>
         ) : (
           <>
+            <AlertTriangle size={44} color="#f59e0b" style={{ marginBottom: '4px' }} />
             <h3 style={{ fontSize: '20px', fontWeight: 800 }}>Couldn't start playback</h3>
             <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.7)', textAlign: 'center', maxWidth: '400px' }}>{error}</p>
           </>
