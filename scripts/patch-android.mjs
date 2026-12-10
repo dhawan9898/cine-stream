@@ -115,6 +115,9 @@ export function patchGradleProperties(props) {
 org.gradle.jvmargs=-Xmx3g -XX:+UseParallelGC
 org.gradle.parallel=true
 org.gradle.caching=true
+# AGP 9 (Capacitor 9) only creates unit-test tasks for the tested (debug) build type by default;
+# CI runs the player's JVM tests as testReleaseUnitTest, so keep them for every build type.
+android.onlyEnableUnitTestForTheTestedBuildType=false
 `;
 }
 
