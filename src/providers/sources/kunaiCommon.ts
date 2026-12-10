@@ -16,6 +16,56 @@ export function firstSuccess<T>(tasks: Promise<T | null>[]): Promise<T | null> {
   });
 }
 
+/**
+ * Tries `items` in order, `batch` at a time, and gives the first non-null answer. The next batch
+ * starts as soon as the current one has all answered, or after `hedgeMs` if it is still waiting
+ * (a slow service must not hold up the ones behind it). Null when every item gave null or failed,
+ * or when `signal` aborts.
+ */
+export function hedgedWalk<I, T>(items: I[], run: (item: I) => Promise<T | null>, opts: { batch: number; hedgeMs: number; signal?: AbortSignal; stop?: () => boolean }): Promise<T | null> {
+  return new Promise(resolve => {
+    let next = 0;
+    let running = 0;
+    let latest = 0;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (v: T | null) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
+      resolve(v);
+    };
+    const onAbort = () => finish(null);
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
+    const launch = () => {
+      if (timer) clearTimeout(timer);
+      if (settled) return;
+      if (opts.signal?.aborted || opts.stop?.() || next >= items.length) {
+        if (running === 0 || opts.signal?.aborted || opts.stop?.()) finish(null);
+        return;
+      }
+      const id = ++latest;
+      const group = items.slice(next, next + opts.batch);
+      next += group.length;
+      let left = group.length;
+      running += group.length;
+      for (const item of group) {
+        Promise.resolve().then(() => run(item)).then(v => { if (v != null) finish(v); }, () => undefined).finally(() => {
+          running--;
+          left--;
+          if (settled) return;
+          if (left === 0 && id === latest) launch();
+          else if (running === 0 && next >= items.length) finish(null);
+        });
+      }
+      timer = setTimeout(launch, opts.hedgeMs);
+    };
+    if (opts.signal?.aborted) return finish(null);
+    launch();
+  });
+}
+
 export function formatOf(url: string, hint?: string): StreamFormat {
   const h = (hint ?? '').toLowerCase();
   const u = url.toLowerCase();
