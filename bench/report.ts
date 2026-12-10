@@ -35,6 +35,8 @@ export interface ProviderSummary {
   withQualities: number;
   withAudios: number;
   withSubtitles: number;
+  sniffed: number;
+  sniffHits: number;
   languages: Record<string, number>;
   hosts: Record<string, number>;
   errors: Record<string, number>;
@@ -64,6 +66,8 @@ export function summarize(rows: BenchRow[]): ProviderSummary[] {
       withQualities: directs.filter(r => r.stream!.qualities > 1).length,
       withAudios: directs.filter(r => r.stream!.audios.length > 0 || r.stream!.languages.length > 1).length,
       withSubtitles: directs.filter(r => r.stream!.subtitles.length > 0).length,
+      sniffed: mine.filter(r => r.sniff).length,
+      sniffHits: mine.filter(r => r.sniff?.outcome === 'direct').length,
       languages: {},
       hosts: {},
       errors: {}
@@ -92,15 +96,15 @@ export function buildReport(rows: BenchRow[], meta: { startedAt: string; duratio
   const out: string[] = [];
   out.push('# Provider benchmark', '');
   out.push(`${meta.startedAt} · ${meta.titles} titles × ${sums.length} providers = ${rows.length} lookups · ${secs(meta.durationMs)} · sniff ${meta.sniff ? 'on' : 'off'}`, '');
-  out.push('"Usable" is a direct stream whose playlist loaded, or (with sniff on) an embed page that a headless browser turned into a stream. Times are for usable answers only.', '');
+  out.push('"Usable" is a direct stream whose playlist loaded, or (with sniff on) an embed page that a headless browser turned into a stream. Only a sample of embed pages is sniffed (the Sniffed column), so for embed providers the usable rate is a floor. Times are for usable answers only.', '');
 
   out.push('## Providers', '');
-  out.push('| Provider | Usable | Regional | World | Movies | Series | Median | p90 | Direct | Embed only | None | Blocked | Error | Timeout |');
-  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  out.push('| Provider | Usable | Regional | World | Movies | Series | Median | p90 | Direct | Embed only | Sniffed (gave a stream) | None | Blocked | Error | Timeout |');
+  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const s of sums) {
     const [rg, rt] = s.usableBySet.regional; const [wg, wt] = s.usableBySet.world;
     const [mg, mt] = s.usableByType.movie; const [tg, tt] = s.usableByType.tv;
-    out.push(`| ${s.provider} | ${pct(s.usable, s.tried)} | ${pct(rg, rt)} | ${pct(wg, wt)} | ${pct(mg, mt)} | ${pct(tg, tt)} | ${secs(s.medianMs)} | ${secs(s.p90Ms)} | ${s.outcomes.direct} | ${s.outcomes.embed} | ${s.outcomes.none} | ${s.outcomes.blocked} | ${s.outcomes.error} | ${s.outcomes.timeout} |`);
+    out.push(`| ${s.provider} | ${pct(s.usable, s.tried)} | ${pct(rg, rt)} | ${pct(wg, wt)} | ${pct(mg, mt)} | ${pct(tg, tt)} | ${secs(s.medianMs)} | ${secs(s.p90Ms)} | ${s.outcomes.direct} | ${s.outcomes.embed} | ${s.sniffed ? `${s.sniffHits}/${s.sniffed}` : '–'} | ${s.outcomes.none} | ${s.outcomes.blocked} | ${s.outcomes.error} | ${s.outcomes.timeout} |`);
   }
   out.push('');
 

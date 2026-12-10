@@ -35,7 +35,7 @@ jobs:
   benchmark:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-benchmark'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 135
     steps:
       - uses: actions/checkout@v7
 
@@ -47,6 +47,8 @@ jobs:
       - run: npm ci
 
       - name: Run the benchmark
+        # Stopped in time for the upload: a stopped run still writes a partial report.
+        timeout-minutes: 120
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           CHROME_PATH: /usr/bin/google-chrome

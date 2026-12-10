@@ -25,7 +25,8 @@ Series are asked for S1E1 unless the entry says otherwise. To add titles, add li
 | `--concurrency N` | 4 | Titles at once per provider (providers run side by side) |
 | `--timeout ms` | 20000 | Per lookup |
 | `--sniff` | off | Open embed pages in headless Chrome (`CHROME_PATH`) and record whether they give a stream |
-| `--out dir` | `bench/results` | Where `results.json` and `report.md` go |
+| `--sniff-sample N` | 40 | Embed pages sniffed per provider and list (each takes up to 15 s) |
+| `--out dir` | `bench/results` | Where `results.json`, `results.jsonl` (written as it goes) and `report.md` go |
 
 ## What a row says
 

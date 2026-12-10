@@ -1,7 +1,7 @@
 // run.ts - Provider benchmark: every provider against every title in titles/*.json, live.
 //
 //   TMDB_API_KEY=... npx tsx bench/run.ts [--set regional|world|all] [--providers a,b] [--limit N]
-//                                         [--concurrency 4] [--timeout 20000] [--sniff] [--out dir]
+//                                         [--concurrency 4] [--timeout 20000] [--sniff] [--sniff-sample 40] [--out dir]
 //
 // Each provider is asked for each title on its own (no race, no fallback), so the numbers say what a
 // provider can do by itself: how often it has the title, how fast, and what its streams carry
@@ -38,6 +38,8 @@ const LIMIT = Number(arg('limit', '0')) || 0;
 const CONCURRENCY = Number(arg('concurrency', '4')) || 4;
 const TIMEOUT_MS = Number(arg('timeout', '20000')) || 20000;
 const SNIFF = arg('sniff') === 'true';
+// Headless sniffs take up to 15 s each: only this many embed pages per provider and list are opened.
+const SNIFF_SAMPLE = Number(arg('sniff-sample', '40')) || 40;
 const OUT = resolve(arg('out', join(here, 'results'))!);
 const PROBE_MS = 8000;
 
@@ -115,6 +117,8 @@ for (const name of ['httpGet', 'httpGetBytes', 'httpPostJson'] as const) {
   };
 }
 
+const sniffed = new Map<string, number>();
+
 async function lookup(e: StreamExtractor, t: ResolvedTitle, sniffer?: Sniffer): Promise<BenchRow> {
   const base = { provider: e.id, set: t.set, title: t.title, year: t.year, type: t.type, language: t.language, tmdbId: t.tmdbId };
   const ac = new AbortController();
@@ -159,7 +163,12 @@ async function lookup(e: StreamExtractor, t: ResolvedTitle, sniffer?: Sniffer): 
     if (f.languages?.length) row.stream.languages = f.languages;
   } else if (embed) {
     row.embedHost = hostOf(embed.url);
-    if (sniffer) row.sniff = await sniffer.sniff(embed.url, embed.headers);
+    const key = `${e.id}|${t.set}`;
+    const taken = sniffed.get(key) ?? 0;
+    if (sniffer && taken < SNIFF_SAMPLE) {
+      sniffed.set(key, taken + 1);
+      row.sniff = await sniffer.sniff(embed.url, embed.headers);
+    }
   }
   return row;
 }
@@ -170,7 +179,23 @@ const { titles, unresolved } = await loadTitles();
 const sources = publicSources().filter(s => !ONLY || ONLY.includes(s.id));
 console.log(`${titles.length} titles (${unresolved.length} not found on TMDB) × ${sources.length} providers: ${sources.map(s => s.id).join(', ')}`);
 
-const sniffer = SNIFF ? new Sniffer() : undefined;
+mkdirSync(OUT, { recursive: true });
+// One line per lookup as it finishes, so a run that is stopped still leaves its data.
+const live = join(OUT, 'results.jsonl');
+writeFileSync(live, '');
+let finished = false;
+function finish() {
+  if (finished) return;
+  finished = true;
+  writeFileSync(join(OUT, 'results.json'), JSON.stringify({ startedAt, titles: titles.length, unresolved, rows }, null, 1));
+  const report = buildReport(rows, { startedAt, durationMs: Date.now() - t0, titles: titles.length, unresolved, sniff: SNIFF });
+  writeFileSync(join(OUT, 'report.md'), report);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
+  console.log(`\n${report}\nWrote ${join(OUT, 'results.json')} and report.md`);
+}
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { console.log(`\n${sig}: writing a partial report`); finish(); process.exit(1); });
+
+const sniffer = SNIFF ? new Sniffer(6, 15_000) : undefined;
 await sniffer?.start();
 const rows: BenchRow[] = [];
 await Promise.all(sources.map(async source => {
@@ -179,6 +204,7 @@ await Promise.all(sources.map(async source => {
   await pool(titles, CONCURRENCY, async t => {
     const row = await lookup(extractor, t, sniffer);
     rows.push(row);
+    appendFileSync(live, JSON.stringify(row) + '\n');
     if (++done % 25 === 0 || done === titles.length) {
       const mine = rows.filter(r => r.provider === source.id);
       console.log(`${source.id.padEnd(12)} ${done}/${titles.length}  direct ${mine.filter(r => r.outcome === 'direct').length}  embed ${mine.filter(r => r.outcome === 'embed').length}`);
@@ -187,11 +213,6 @@ await Promise.all(sources.map(async source => {
 }));
 await sniffer?.stop();
 
-mkdirSync(OUT, { recursive: true });
-writeFileSync(join(OUT, 'results.json'), JSON.stringify({ startedAt, titles: titles.length, unresolved, rows }, null, 1));
-const report = buildReport(rows, { startedAt, durationMs: Date.now() - t0, titles: titles.length, unresolved, sniff: SNIFF });
-writeFileSync(join(OUT, 'report.md'), report);
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
-console.log(`\n${report}\nWrote ${join(OUT, 'results.json')} and report.md`);
+finish();
 // Background timers in provider code (rate limiters, caches) must not hold the run open.
 process.exit(0);
