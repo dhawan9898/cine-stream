@@ -64,6 +64,7 @@ test('gradle.properties tuning is appended once', () => {
   const once = patchGradleProperties('android.useAndroidX=true\n');
   assert.equal(patchGradleProperties(once), once);
   assert.match(once, /org\.gradle\.caching=true/);
+  assert.match(once, /android\.onlyEnableUnitTestForTheTestedBuildType=false/);
 });
 
 test('the app theme gets the dark background, once', () => {
