@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { RivestreamExtractor } from '../src/providers/sources/rivestream.ts';
 import type { ExtractedStream, ExtractParams } from '../src/providers/core/types.ts';
 import { percentile } from './report.ts';
+import { inspectStream } from '../src/providers/core/streamCheck.ts';
 import { TmdbResolver } from './tmdb.ts';
 import type { ResolvedTitle, TitleSet, TitleSpec } from './types.ts';
 
@@ -44,6 +45,7 @@ interface ServiceRow {
   segmentOk?: boolean;
   quality?: string;
   host?: string;
+  languages?: string[];
 }
 interface TitleRow { title: string; set: TitleSet; language: string; type: string; extractMs: number; extractOk: boolean; services: ServiceRow[] }
 
@@ -89,6 +91,11 @@ for (const [n, t] of titles.entries()) {
       const c0 = Date.now();
       row.segmentOk = await p.check(s, true, AbortSignal.timeout(ASK_TIMEOUT_MS));
       row.segmentMs = Date.now() - c0;
+      // What the stream says it carries (fromService reads the same memoised playlist).
+      if (s.format !== 'mp4') {
+        const facts = await inspectStream(s, AbortSignal.timeout(ASK_TIMEOUT_MS)).catch(() => ({} as { languages?: string[] }));
+        if (facts.languages?.length) row.languages = facts.languages;
+      }
     }
     return row;
   }));
@@ -137,7 +144,10 @@ const stat = (s: string) => {
     askHitMs: percentile(mine.filter(r => r.answer === 'stream').map(r => r.askMs), 50),
     probeMs: percentile(mine.filter(r => r.playlistOk).map(r => (r.playlistMs ?? 0) + (r.segmentMs ?? 0)), 50),
     regional: rows.filter(r => r.set === 'regional' && r.services.find(x => x.service === s)?.segmentOk).length,
-    placeholder: mine.filter(r => r.playlistOk && r.segmentOk === false).length
+    placeholder: mine.filter(r => r.playlistOk && r.segmentOk === false).length,
+    multiAudio: mine.filter(r => r.segmentOk && (r.languages?.length ?? 0) > 1).length,
+    titleLang: rows.filter(r => { const x = r.services.find(y => y.service === s); return x?.segmentOk && x.languages?.some(l => l.toLowerCase().startsWith(({ te: 'tel', ta: 'tam', hi: 'hin', ml: 'mal', kn: 'kan' } as Record<string, string>)[r.language] ?? '#')); }).length,
+    hosts: [...new Set(mine.filter(r => r.segmentOk).map(r => r.host))].slice(0, 2).join(' ')
   };
 };
 const stats = services.map(stat).sort((a, b) => b.playable - a.playable || (a.askHitMs ?? 1e9) - (b.askHitMs ?? 1e9));
@@ -179,8 +189,8 @@ for (const [name, order, batch, hedge, deep] of strategies) {
   });
   md.push(`| ${name} | ${found.length}/${rows.length} | ${secs(percentile(found, 50))} | ${secs(percentile(found, 90))} | ${percentile(asked, 50)} |`);
 }
-md.push('', '## Services', '', '| Service | Lists a stream | Playlist loads | Playable (segment) | Placeholder segments | Regional playable | API median | API median (hits) | Probe median | Errors |', '|---|---|---|---|---|---|---|---|---|---|');
-for (const s of stats) md.push(`| ${s.service} | ${s.stream} | ${s.playlist} | ${s.playable} | ${s.placeholder} | ${s.regional} | ${secs(s.askMs)} | ${secs(s.askHitMs)} | ${secs(s.probeMs)} | ${s.error} |`);
+md.push('', '## Services', '', '| Service | Lists a stream | Playlist loads | Playable (segment) | Placeholder segments | Regional playable | Several audio languages | Has the Indian title's language | API median | API median (hits) | Probe median | Errors | Hosts |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+for (const s of stats) md.push(`| ${s.service} | ${s.stream} | ${s.playlist} | ${s.playable} | ${s.placeholder} | ${s.regional} | ${s.multiAudio} | ${s.titleLang} | ${secs(s.askMs)} | ${secs(s.askHitMs)} | ${secs(s.probeMs)} | ${s.error} | ${s.hosts} |`);
 md.push('', `Order by hit rate: ${learned.join(', ')}`, '');
 const report = md.join('\n');
 
