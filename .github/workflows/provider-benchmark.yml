@@ -2,6 +2,7 @@ name: Provider benchmark
 
 # Every provider against every title in bench/titles (Indian regional and world lists), live.
 # Run it from the Actions tab, or add the "run-benchmark" label to a pull request.
+# The "run-rivestream-profile" label runs bench/rivestream-profile.ts instead (Rivestream, service by service).
 # The report is the job summary; results.json (one row per lookup) is kept as an artifact.
 on:
   workflow_dispatch:
@@ -33,7 +34,7 @@ concurrency:
 
 jobs:
   benchmark:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-benchmark'
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-benchmark' || github.event.label.name == 'run-rivestream-profile'
     runs-on: ubuntu-24.04
     timeout-minutes: 135
     steps:
@@ -46,7 +47,15 @@ jobs:
 
       - run: npm ci
 
+      - name: Profile Rivestream
+        if: github.event.label.name == 'run-rivestream-profile'
+        timeout-minutes: 120
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: npx tsx bench/rivestream-profile.ts --limit 80 --out "$RUNNER_TEMP/bench"
+
       - name: Run the benchmark
+        if: github.event.label.name != 'run-rivestream-profile'
         # Stopped in time for the upload: a stopped run still writes a partial report.
         timeout-minutes: 120
         env:

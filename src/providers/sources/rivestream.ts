@@ -97,8 +97,14 @@ export class RivestreamExtractor extends BaseExtractor {
     return list;
   }
 
-  /** One service's answer for the title, probed; null when it has nothing playable. */
-  private async fromService(service: string, base: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
+  /** The API base for a title (a service name is appended per request). */
+  protected titleBase(params: Pick<ExtractParams, 'id' | 'type' | 'season' | 'episode'>): string {
+    const { id, type, season = 1, episode = 1 } = params;
+    return type === 'tv' ? `${API}/api/provider?id=${id}&season=${season}&episode=${episode}` : `${API}/api/provider?id=${id}`;
+  }
+
+  /** One service's answer for the title as a stream (not yet probed); null when it lists nothing. */
+  protected async askService(service: string, base: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
     let url = `${base}&provider=${encodeURIComponent(service)}`;
     if (CACHE_BUSTED.has(service.toLowerCase())) url += `&cb=${Math.floor(Date.now() / 3_000_000)}`;
     let answer: Answer;
@@ -118,18 +124,27 @@ export class RivestreamExtractor extends BaseExtractor {
     // Every rendition the service listed (HLS ones too), when they are really different files.
     const qualities = distinctRenditions(rows.map(r => ({ quality: String(r.quality ?? ''), url: unwrapProxyUrl(r.url!) })));
     const captions = Array.isArray(d) || !d ? [] : d.captions;
-    const found: ExtractedStream = { url: streamUrl, format, quality: best.quality, headers, subtitles: toSubtitles(captions), qualities, serverId: this.id, serverName: `${this.name} ${service}` };
-    return (await this.probe(found, signal)) ? found : null;
+    return { url: streamUrl, format, quality: best.quality, headers, subtitles: toSubtitles(captions), qualities, serverId: this.id, serverName: `${this.name} ${service}` };
+  }
+
+  /** One service's answer for the title, probed; null when it has nothing playable. */
+  protected async fromService(service: string, base: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
+    const found = await this.askService(service, base, signal);
+    return found && (await this.probe(found, signal)) ? found : null;
+  }
+
+  /** The service list, answering ones first and Kunai's dead ones last. */
+  protected async orderedServices(signal?: AbortSignal): Promise<string[]> {
+    const all = await this.services(signal);
+    return [...all.filter(s => !DEMOTED.has(s.toLowerCase())), ...all.filter(s => DEMOTED.has(s.toLowerCase()))];
   }
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
-    const { id, type, season = 1, episode = 1, signal } = params;
+    const { signal } = params;
     // A 429 closed the host (hostLimiter.ts): answer at once instead of failing every service.
     if (hostLimiter.isClosed(API)) return null;
-    const all = await this.services(signal);
-    const services = [...all.filter(s => !DEMOTED.has(s.toLowerCase())), ...all.filter(s => DEMOTED.has(s.toLowerCase()))];
-    let base = `${API}/api/provider?id=${id}`;
-    if (type === 'tv') base += `&season=${season}&episode=${episode}`;
+    const services = await this.orderedServices(signal);
+    const base = this.titleBase(params);
 
     // A few services at a time; the first playable stream ends the walk (and the race may cancel it sooner).
     for (let i = 0; i < services.length; i += SERVICES_AT_ONCE) {
