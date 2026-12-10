@@ -9,7 +9,6 @@ import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
 import { KUNAI_UA, distinctRenditions, formatOf, hedgedWalk, qualityRank, toSubtitles } from './kunaiCommon.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
-import { languageName } from '../core/language.ts';
 import { PLAYLIST_MEMO_MS, playlistLanguages } from '../core/streamCheck.ts';
 
 const API = 'https://scrapper.rivestream.app';
@@ -17,9 +16,9 @@ const REFERER = 'https://www.rivestream.app/';
 // Share of titles each service gave a playable stream for (bench/rivestream-profile.ts, 80 titles,
 // 2026-12-10). It orders the walk until this device has its own numbers (see rankServices).
 export const SERVICE_PRIOR: Record<string, number> = {
-  primetime: 0.83, citadel: 0.69, fortress: 0.68, ridge: 0.56, horizon: 0.54, asiacloud: 0.49, astron: 0.38, kismet: 0.15,
-  // Mostly placeholder segments (primevids, armis) or playlists that never load (faye, ionis).
-  primevids: 0.08, auris: 0.01, faye: 0, armis: 0, ionis: 0
+  primetime: 0.86, citadel: 0.69, fortress: 0.6, horizon: 0.48, asiacloud: 0.44, astron: 0.3, kismet: 0.15,
+  // Mostly placeholder segments (primevids, armis; ridge since 2026-12-10) or playlists that never load (faye, ionis).
+  primevids: 0.08, ridge: 0.06, auris: 0.01, faye: 0, armis: 0, ionis: 0
 };
 // Unknown services (new on the list) are tried after the proven ones, before the dead ones.
 const UNKNOWN_PRIOR = 0.05;
@@ -32,9 +31,9 @@ const DEMOTED = new Set(['savannah', 'prometheus', 'quasar', 'solstice']);
 // timeouts) is what made lookups take 8 s.
 const SERVICES_AT_ONCE = 4;
 const HEDGE_MS = 1500;
-// The fastest services rarely carry several audio languages. For a title in another language than
-// English, once a stream is found the walk goes on this long for one that has the title's language.
-const LANGUAGE_GRACE_MS = 1500;
+// Waiting for a service with the title's audio language was tried and dropped: in the profile no
+// service declared an Indian title's language, and only astron (slow) had several audio tracks, on 4
+// titles of 80. Indian audio comes from Movierulz and VidRock instead.
 // What this device has seen per service (playable or not), so the order follows services that move.
 const seen = new Map<string, { tries: number; hits: number }>();
 const PRIOR_WEIGHT = 8;
@@ -189,47 +188,16 @@ export class RivestreamExtractor extends BaseExtractor {
     return rankServices(await this.services(signal));
   }
 
-  /** The stream to play: one in the title's language when a service had it (see collect). */
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
-    return (await this.collect(params))[0] ?? null;
-  }
-
-  /**
-   * Best services first, a few at a time; a slow batch does not hold up the next one for more than
-   * HEDGE_MS. The walk ends on the first stream, unless the title is in a language other than English
-   * and that stream does not carry it: then other services get LANGUAGE_GRACE_MS to offer one that
-   * does. Every stream found is returned, the title's language first.
-   */
-  protected async collect(params: ExtractParams): Promise<ExtractedStream[]> {
     const { signal } = params;
     // A 429 closed the host (hostLimiter.ts): answer at once instead of failing every service.
-    if (hostLimiter.isClosed(API)) return [];
+    if (hostLimiter.isClosed(API)) return null;
     const services = await this.orderedServices(signal);
     const base = this.titleBase(params);
-    const wanted = languageName(params.language);
-    const hasWanted = (s: ExtractedStream) => !wanted || wanted === 'English' || Boolean(s.languages?.includes(wanted));
-
-    const found: ExtractedStream[] = [];
-    const local = new AbortController();
-    const onAbort = () => local.abort();
-    signal?.addEventListener('abort', onAbort, { once: true });
-    let grace: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await hedgedWalk(services, async service => {
-        const s = await this.fromService(service, base, local.signal);
-        if (!s || local.signal.aborted) return null;
-        found.push(s);
-        if (hasWanted(s)) return s;
-        grace ??= setTimeout(() => local.abort(), LANGUAGE_GRACE_MS);
-        return null;
-      }, { batch: SERVICES_AT_ONCE, hedgeMs: HEDGE_MS, signal: local.signal, stop: () => hostLimiter.isClosed(API) });
-    } finally {
-      if (grace) clearTimeout(grace);
-      signal?.removeEventListener('abort', onAbort);
-      // The services still asking are not needed any more.
-      local.abort();
-    }
-    if (signal?.aborted) return [];
-    return [...found.filter(hasWanted), ...found.filter(s => !hasWanted(s))];
+    // Best services first, a few at a time; the first playable stream ends the walk (and the race may
+    // cancel it sooner). A slow batch does not hold up the next one for more than HEDGE_MS.
+    return hedgedWalk(services, service => this.fromService(service, base, signal), {
+      batch: SERVICES_AT_ONCE, hedgeMs: HEDGE_MS, signal, stop: () => hostLimiter.isClosed(API)
+    });
   }
 }
