@@ -95,6 +95,8 @@ export interface ExtractParams {
   /** Release (or first-air) year, to tell remakes and same-named titles apart. */
   year?: number;
   language?: string;
+  /** The viewer's audio-language preference, for providers that pick among language releases. */
+  languageMode?: string;
   signal?: AbortSignal;
 }
 

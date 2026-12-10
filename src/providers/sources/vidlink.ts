@@ -4,7 +4,7 @@
 // The encrypted id depends only on the TMDB id, so it is remembered for 30 minutes.
 import { qualityRank } from './kunaiCommon.ts';
 import { BaseExtractor } from './base.ts';
-import type { ExtractedStream, ExtractorSubtitle, SourceManifest } from '../core/types.ts';
+import type { ExtractedStream, ExtractorSubtitle, SourceManifest, ExtractParams } from '../core/types.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
 import { isRateLimited } from '../core/http.ts';
 
@@ -31,13 +31,7 @@ export class VidLinkExtractor extends BaseExtractor {
   // HEVC in DASH: ranked after the H.264 HLS providers (a device may lack the decoder).
   manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 2200, linkTtlMs: 2 * 60 * 1000, trust: 'api' } satisfies SourceManifest;
 
-  async extract(params: {
-    id: number;
-    type: 'movie' | 'tv';
-    season?: number;
-    episode?: number;
-    signal?: AbortSignal;
-  }): Promise<ExtractedStream | null> {
+  async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     if (params.signal?.aborted) return null;
     const { id, type, season = 1, episode = 1, signal } = params;
     const enc = await this.encrypt(id, signal);

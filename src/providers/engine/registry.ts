@@ -10,22 +10,11 @@ import { manifestOf, priorMs, strongFor, trustRank } from '../core/manifest.ts';
 import { compareStreams, electionContext, elect, normalizeLanguages, type ElectionContext } from './election.ts';
 import { planRace } from './planner.ts';
 import { RACE_LIMITS, Race, type RaceParams } from './race.ts';
-import { JellyfinSource } from '../sources/jellyfin.ts';
 import { sniffDirectStream } from './webSniffer.ts';
 import { ProviderStats } from '../core/providerStats.ts';
 import { getProviderOverride, isProviderEnabled, subscribeProviderConfig, type ProviderConfig } from '../core/providerConfig.ts';
 import { ApiExtractor } from '../sources/apiProvider.ts';
-import { GDrivePlayerExtractor } from '../sources/gdriveplayer.ts';
-import { StreamWishExtractor } from '../sources/streamwish.ts';
-import { DoodStreamExtractor } from '../sources/doodstream.ts';
-import { FileMoonExtractor } from '../sources/filemoon.ts';
-import { FlixeoExtractor } from '../sources/flixeo.ts';
-import { MovierulzExtractor } from '../sources/movierulz.ts';
-import { VidLinkExtractor } from '../sources/vidlink.ts';
-import { VidRockExtractor } from '../sources/vidrock.ts';
-import { RivestreamExtractor } from '../sources/rivestream.ts';
-import { MovyExtractor } from '../sources/movy.ts';
-import { EinthusanExtractor } from '../sources/einthusan.ts';
+import { SOURCES } from '../sources/catalog.ts';
 import { filterBestPrintStreams } from '../core/printClassifier.ts';
 import { inspectStream, isWrongLength } from '../core/streamCheck.ts';
 
@@ -128,20 +117,8 @@ export class ExtractorRegistry {
       this.inspect = async () => ({});
       return;
     }
-    // The proven providers first (registration order breaks ties); the four unverified ones last.
-    this.register(new VidLinkExtractor());
-    this.register(new VidRockExtractor());
-    this.register(new RivestreamExtractor());
-    this.register(new MovyExtractor());
-    this.register(new MovierulzExtractor());
-    this.register(new EinthusanExtractor());
-    this.register(new FlixeoExtractor());
-    this.register(new GDrivePlayerExtractor());
-    this.register(new StreamWishExtractor());
-    this.register(new DoodStreamExtractor());
-    this.register(new FileMoonExtractor());
-    // mov-cli's jellyplex idea: the viewer's own Jellyfin server, when they set one up (Settings).
-    this.register(new JellyfinSource());
+    // Built-in sources (sources/catalog.ts), proven ones first: registration order breaks ties.
+    for (const source of SOURCES) this.register(source.create());
     // Remote config: kill switch, new hosts, API providers (see providerConfig.ts).
     subscribeProviderConfig(cfg => this.applyConfig(cfg));
   }

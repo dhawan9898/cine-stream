@@ -6,24 +6,63 @@
 // endpoint now answers "Invalid secret key" to every request, which is why this source gave nothing.
 // Most services have nothing for a given title, so they are walked in batches until one plays.
 import { BaseExtractor } from './base.ts';
-import type { ExtractedStream, SourceManifest } from '../core/types.ts';
-import { KUNAI_UA, distinctRenditions, firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
+import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
+import { KUNAI_UA, distinctRenditions, formatOf, hedgedWalk, qualityRank, toSubtitles } from './kunaiCommon.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
+import { PLAYLIST_MEMO_MS, playlistLanguages } from '../core/streamCheck.ts';
 
 const API = 'https://scrapper.rivestream.app';
 const REFERER = 'https://www.rivestream.app/';
-// Used when the service list cannot be read (the live list as of 2026-11-30, answering ones first).
-const STATIC_SERVICES = [
-  'astron', 'riven', 'sevyn', 'borea', 'mirex', 'edgen', 'polara', 'seaton', 'vegaso', 'atlan', 'oberon',
-  'fortress', 'kismet', 'rift', 'valiant', 'sentinel', 'mirage', 'lumen', 'horizon', 'auris', 'pulse',
-  'bellatrix', 'primetime', 'primevids', 'citadel', 'apollo', 'asiacloud'
-];
+// Share of titles each service gave a playable stream for (bench/rivestream-profile.ts, 80 titles,
+// 2026-12-10). It orders the walk until this device has its own numbers (see rankServices).
+export const SERVICE_PRIOR: Record<string, number> = {
+  primetime: 0.86, citadel: 0.69, fortress: 0.6, horizon: 0.48, asiacloud: 0.44, astron: 0.3, kismet: 0.15,
+  // Mostly placeholder segments (primevids, armis; ridge since 2026-12-10) or playlists that never load (faye, ionis).
+  primevids: 0.08, ridge: 0.06, auris: 0.01, faye: 0, armis: 0, ionis: 0
+};
+// Unknown services (new on the list) are tried after the proven ones, before the dead ones.
+const UNKNOWN_PRIOR = 0.05;
+// Used when the service list cannot be read.
+const STATIC_SERVICES = Object.keys(SERVICE_PRIOR);
 // Services Kunai found dead: still tried, but last.
 const DEMOTED = new Set(['savannah', 'prometheus', 'quasar', 'solstice']);
+// Services asked at once, and how long a batch may wait before the next one starts anyway. The profile
+// found a playable stream in the first batch for 96% of titles; waiting for a whole slow batch (6 s API
+// timeouts) is what made lookups take 8 s.
+const SERVICES_AT_ONCE = 4;
+const HEDGE_MS = 1500;
+// Waiting for a service with the title's audio language was tried and dropped: in the profile no
+// service declared an Indian title's language, and only astron (slow) had several audio tracks, on 4
+// titles of 80. Indian audio comes from Movierulz and VidRock instead.
+// What this device has seen per service (playable or not), so the order follows services that move.
+const seen = new Map<string, { tries: number; hits: number }>();
+const PRIOR_WEIGHT = 8;
+
+/**
+ * Services best first: the profile's hit rate, blended with what this device has seen (each prior
+ * counts as PRIOR_WEIGHT lookups), Kunai's dead ones last. Ties keep the API's order.
+ */
+export function rankServices(list: string[], stats: ReadonlyMap<string, { tries: number; hits: number }> = seen): string[] {
+  const score = (s: string) => {
+    const key = s.toLowerCase();
+    if (DEMOTED.has(key)) return -1;
+    const prior = SERVICE_PRIOR[key] ?? UNKNOWN_PRIOR;
+    const st = stats.get(key);
+    return st ? (prior * PRIOR_WEIGHT + st.hits) / (PRIOR_WEIGHT + st.tries) : prior;
+  };
+  return list.map((s, i) => ({ s, i, v: score(s) })).sort((a, b) => b.v - a.v || a.i - b.i).map(x => x.s);
+}
+
+function noteService(service: string, ok: boolean) {
+  const key = service.toLowerCase();
+  const st = seen.get(key) ?? { tries: 0, hits: 0 };
+  st.tries++;
+  if (ok) st.hits++;
+  seen.set(key, st);
+}
 // The site's player adds a cache-buster for these two only.
 const CACHE_BUSTED = new Set(['primevids', 'citadel']);
 const SERVICES_TTL_MS = 24 * 60 * 60 * 1000;
-const SERVICES_AT_ONCE = 7;
 let servicesCache: { list: string[]; expires: number } | undefined;
 
 interface Raw { url?: string; quality?: string; format?: string }
@@ -97,8 +136,14 @@ export class RivestreamExtractor extends BaseExtractor {
     return list;
   }
 
-  /** One service's answer for the title, probed; null when it has nothing playable. */
-  private async fromService(service: string, base: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
+  /** The API base for a title (a service name is appended per request). */
+  protected titleBase(params: Pick<ExtractParams, 'id' | 'type' | 'season' | 'episode'>): string {
+    const { id, type, season = 1, episode = 1 } = params;
+    return type === 'tv' ? `${API}/api/provider?id=${id}&season=${season}&episode=${episode}` : `${API}/api/provider?id=${id}`;
+  }
+
+  /** One service's answer for the title as a stream (not yet probed); null when it lists nothing. */
+  protected async askService(service: string, base: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
     let url = `${base}&provider=${encodeURIComponent(service)}`;
     if (CACHE_BUSTED.has(service.toLowerCase())) url += `&cb=${Math.floor(Date.now() / 3_000_000)}`;
     let answer: Answer;
@@ -118,25 +163,41 @@ export class RivestreamExtractor extends BaseExtractor {
     // Every rendition the service listed (HLS ones too), when they are really different files.
     const qualities = distinctRenditions(rows.map(r => ({ quality: String(r.quality ?? ''), url: unwrapProxyUrl(r.url!) })));
     const captions = Array.isArray(d) || !d ? [] : d.captions;
-    const found: ExtractedStream = { url: streamUrl, format, quality: best.quality, headers, subtitles: toSubtitles(captions), qualities, serverId: this.id, serverName: `${this.name} ${service}` };
-    return (await this.probe(found, signal)) ? found : null;
+    return { url: streamUrl, format, quality: best.quality, headers, subtitles: toSubtitles(captions), qualities, serverId: this.id, serverName: `${this.name} ${service}` };
   }
 
-  async extract(params: { id: number; type: 'movie' | 'tv'; season?: number; episode?: number; signal?: AbortSignal }): Promise<ExtractedStream | null> {
-    const { id, type, season = 1, episode = 1, signal } = params;
+  /** One service's answer for the title, probed; null when it has nothing playable. */
+  protected async fromService(service: string, base: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
+    const found = await this.askService(service, base, signal);
+    const ok = Boolean(found && (await this.probe(found, signal)));
+    // A cancelled lookup says nothing about the service.
+    if (!signal?.aborted) noteService(service, ok);
+    if (!ok || !found) return null;
+    if (found.format !== 'mp4') {
+      // The probe just read the playlist (memoised): the audio tracks it declares, at no cost.
+      try {
+        const languages = playlistLanguages(await this.httpGet(found.url, { ...found.headers, Accept: '*/*' }, { signal, timeoutMs: 1000, memoMs: PLAYLIST_MEMO_MS }));
+        if (languages.length) found.languages = languages;
+      } catch { /* unknown languages */ }
+    }
+    return found;
+  }
+
+  /** The service list, best first (see rankServices). */
+  protected async orderedServices(signal?: AbortSignal): Promise<string[]> {
+    return rankServices(await this.services(signal));
+  }
+
+  async extract(params: ExtractParams): Promise<ExtractedStream | null> {
+    const { signal } = params;
     // A 429 closed the host (hostLimiter.ts): answer at once instead of failing every service.
     if (hostLimiter.isClosed(API)) return null;
-    const all = await this.services(signal);
-    const services = [...all.filter(s => !DEMOTED.has(s.toLowerCase())), ...all.filter(s => DEMOTED.has(s.toLowerCase()))];
-    let base = `${API}/api/provider?id=${id}`;
-    if (type === 'tv') base += `&season=${season}&episode=${episode}`;
-
-    // A few services at a time; the first playable stream ends the walk (and the race may cancel it sooner).
-    for (let i = 0; i < services.length; i += SERVICES_AT_ONCE) {
-      if (signal?.aborted || hostLimiter.isClosed(API)) return null;
-      const hit = await firstSuccess(services.slice(i, i + SERVICES_AT_ONCE).map(service => this.fromService(service, base, signal)));
-      if (hit) return hit;
-    }
-    return null;
+    const services = await this.orderedServices(signal);
+    const base = this.titleBase(params);
+    // Best services first, a few at a time; the first playable stream ends the walk (and the race may
+    // cancel it sooner). A slow batch does not hold up the next one for more than HEDGE_MS.
+    return hedgedWalk(services, service => this.fromService(service, base, signal), {
+      batch: SERVICES_AT_ONCE, hedgeMs: HEDGE_MS, signal, stop: () => hostLimiter.isClosed(API)
+    });
   }
 }

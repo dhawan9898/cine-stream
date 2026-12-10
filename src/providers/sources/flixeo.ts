@@ -1,7 +1,7 @@
 // flixeo.ts - Flixeo Direct HLS Stream Extractor (vixsrc.to).
 // Static page parsing yields direct HLS playlist address and signed tokens inline (window.masterPlaylist).
 import { BaseExtractor } from './base.ts';
-import type { ExtractedStream, SourceManifest } from '../core/types.ts';
+import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
 import { HttpError } from '../core/http.ts';
 
 export class FlixeoExtractor extends BaseExtractor {
@@ -10,13 +10,7 @@ export class FlixeoExtractor extends BaseExtractor {
   mainUrl = 'https://vixsrc.to';
   manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 3000, strongFor: { kinds: ['tv'] }, trust: 'scraper' } satisfies SourceManifest;
 
-  async extract(params: {
-    id: number;
-    type: 'movie' | 'tv';
-    season?: number;
-    episode?: number;
-    signal?: AbortSignal;
-  }): Promise<ExtractedStream | null> {
+  async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     if (params.signal?.aborted) return null;
     const { id, type, season = 1, episode = 1 } = params;
     const page = type === 'tv' ? `${this.mainUrl}/tv/${id}/${season}/${episode}` : `${this.mainUrl}/movie/${id}`;
@@ -37,9 +31,6 @@ export class FlixeoExtractor extends BaseExtractor {
     return null;
   }
 
-  private embed(page: string): ExtractedStream {
-    return { url: page, format: 'hls', isFallbackEmbed: true, serverId: this.id, serverName: this.name };
-  }
 }
 
 /**

@@ -13,11 +13,10 @@ const { RivestreamExtractor } = await import('../sources/rivestream.ts');
 const { MovyExtractor } = await import('../sources/movy.ts');
 const { MovierulzExtractor } = await import('../sources/movierulz.ts');
 const { FlixeoExtractor } = await import('../sources/flixeo.ts');
-const { EinthusanExtractor } = await import('../sources/einthusan.ts');
 const { resolveStream, forgetStream } = await import('./resolver.ts');
 const { allStreamRecords, dropRecordsWithout, getStreamRecord, putStream, streamStoreReady } = await import('./streamStore.ts');
 
-const ALL = [VidLinkExtractor, VidRockExtractor, RivestreamExtractor, MovyExtractor, MovierulzExtractor, FlixeoExtractor, EinthusanExtractor];
+const ALL = [VidLinkExtractor, VidRockExtractor, RivestreamExtractor, MovyExtractor, MovierulzExtractor, FlixeoExtractor];
 const asked: string[] = [];
 const WORKS = ['vidlink', 'vidrock', 'rivestream'];
 // Titles whose providers wait until the test releases them.

@@ -1,6 +1,6 @@
 // base.ts - What every site source shares: the HTTP helpers, the playability probe and the generic
 // page walker (resolveFromPage) for sites whose player pages carry the stream address in their markup.
-import type { StreamExtractor, ExtractedStream, ExtractorSubtitle, SourceManifest, StreamFormat } from '../core/types.ts';
+import type { StreamExtractor, ExtractedStream, ExtractParams, ExtractorSubtitle, SourceManifest, StreamFormat } from '../core/types.ts';
 import { BROWSER_UA, http, type RequestOptions } from '../core/http.ts';
 import { PLAYLIST_MEMO_MS } from '../core/streamCheck.ts';
 import { discover, pickBest, type FoundStream } from '../core/streamDiscovery.ts';
@@ -159,13 +159,13 @@ export abstract class BaseExtractor implements StreamExtractor {
     };
   }
 
-  abstract extract(params: {
-    id: number;
-    type: 'movie' | 'tv';
-    season?: number;
-    episode?: number;
-    title?: string;
-    language?: string;
-    signal?: AbortSignal;
-  }): Promise<ExtractedStream | null>;
+  /**
+   * The provider's player page, handed back for the WebView sniffer when no direct stream was found
+   * by plain requests (script-built players, browser challenges). Never played as it is.
+   */
+  protected embed(url: string, headers?: Record<string, string>): ExtractedStream {
+    return { url, format: 'hls', isFallbackEmbed: true, serverId: this.id, serverName: this.name, ...(headers ? { headers } : {}) };
+  }
+
+  abstract extract(params: ExtractParams): Promise<ExtractedStream | null>;
 }

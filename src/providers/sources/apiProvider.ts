@@ -4,7 +4,7 @@
 // config gives a URL template per kind of title, any request headers, and the dot path of the stream
 // URL in the answer. The extractor fetches it and returns a DIRECT stream - never an embed page.
 import { BaseExtractor } from './base.ts';
-import type { ExtractedStream } from '../core/types.ts';
+import type { ExtractedStream, ExtractParams } from '../core/types.ts';
 import { safeUrl, type ApiProviderSpec } from '../core/providerConfig.ts';
 
 /** Reads `a.b.0.c` out of parsed JSON. */
@@ -40,7 +40,7 @@ export class ApiExtractor extends BaseExtractor {
       .replace('{episode}', String(p.episode ?? 1));
   }
 
-  async extract(params: { id: number; type: 'movie' | 'tv'; season?: number; episode?: number; signal?: AbortSignal }): Promise<ExtractedStream | null> {
+  async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     if (params.signal?.aborted) return null;
     const url = this.urlFor(params);
     if (!url) return null;

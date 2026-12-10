@@ -12,7 +12,7 @@ Inspired by the native architecture and fluid UI of [Anistream](../Anistream), C
 - **Direct TMDB v3 Integration**: High-speed catalog fetching of trending titles, popular releases, critically acclaimed movies, and TV shows on the air, backed by in-flight request deduplication and exponential-backoff retries.
 - **Concurrent Stream Discovery Engine**: only a direct stream (HLS / DASH / MP4) ever reaches the player. Providers come in two tiers, and the fallback between them is automatic:
   - **Tier 1, direct-API providers** (ported from [Kunai](https://github.com/KitsuneKode/kunai), MIT): **VidRock**, **Rivestream**, **VidLink** and **Movy** answer from JSON APIs in roughly 0.3 to 1.5 s, with no embed page and no WebView. They run together. Every candidate stream is probed (its playlist must really load) before it can win, so a dead CDN is skipped, and a provider that answers 429 or whose helper service is down steps aside for a while instead of slowing every title.
-  - **Tier 2, embed providers**: **Vega** (`vidsrc.to`), **Flixeo** (`vixsrc.to`), **CineHype** (`vidfast.vc`) and **Movierulz Regional** (Telugu, Hindi, Tamil, Malayalam, Kannada). They start only if tier 1 found nothing, or after 3.5 s of tier 1 still searching, and are sniffed in the native WebView.
+  - **Tier 2, catalog and embed providers**: **Movierulz** (Telugu, Hindi, Tamil, Malayalam, Kannada releases) and **Flixeo** (`vixsrc.to`). They start only if tier 1 found nothing, or after 3.5 s of tier 1 still searching, and are sniffed in the native WebView.
   - **While playing**, a server that fails (HTTP error, a codec or container the device cannot handle, or no start within 20 s) is skipped automatically and the title is looked up again on the next one, up to 5 times, resuming where it stopped. Nothing is asked of the user. Picking a server by hand still works.
 - **Fast start (target: under 5 s for a title nobody prepared)**: providers whose player page is known up front are sniffed from the first moment, two side by side, while their static attempt runs. The native sniffer injects its Play nudge into every frame at document start (players sit in nested cross-origin iframes and wait for a tap), answers ad loaders and trackers empty by URL shape (their domains rotate), and never accepts an ad's video as the stream. The provider that worked last time gets a 1.2 s head start instead of an exclusive turn. Opening a title page prepares the stream in the background ("Faster Start"); tapping Play joins that sniff instead of restarting it.
 
@@ -103,8 +103,10 @@ chain forbids going back to it. See `SECURITY.md`. Keep your own copy of the key
 
 ### Checking providers
 
-`npx tsx scripts/bench-providers.ts [kunai|<provider id>]` times each provider on its own and reports whether it
-returned a direct stream or an embed page.
+The provider benchmark asks every provider for every title in `bench/titles/` (about 200 Indian regional and 200
+world movies and series) and reports how often each one has the title, how fast, and what its streams carry. Run it
+from the Actions tab (**Provider benchmark**), add the `run-benchmark` label to a pull request, or locally with
+`TMDB_API_KEY=... npx tsx bench/run.ts --limit 20`. See [`bench/README.md`](bench/README.md).
 
 ### Quality checks
 

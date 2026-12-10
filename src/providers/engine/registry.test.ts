@@ -213,13 +213,3 @@ test('a slow regional provider does not hold up an English title', async () => {
   assert.equal(out[0].serverId, 'fast');
 });
 
-
-test('the four unverified providers are registered last and never lead the plan or win a tie', async () => {
-  const reg = new ExtractorRegistry(true);
-  const ids = reg.getAllExtractors().map(e => e.id);
-  const unverified = ['gdriveplayer', 'streamwish', 'doodstream', 'filemoon'];
-  assert.deepEqual(ids.filter(id => unverified.includes(id)), unverified);
-  assert.ok(ids.indexOf('vidlink') < ids.indexOf('gdriveplayer'));
-  const mk = (id: string) => ({ url: `https://cdn.test/${id}.m3u8`, format: 'hls' as const, serverId: id });
-  assert.equal((await reg.resolveBestStream({ id: 91, type: 'movie' }, [mk('gdriveplayer'), mk('vidlink')]))?.serverId, 'vidlink');
-});

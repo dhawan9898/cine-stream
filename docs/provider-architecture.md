@@ -27,15 +27,16 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 | | `revalidator.ts` | While the app is idle, re-checks saved links; a dead one is queued for a fresh lookup |
 | | `serverOptions.ts` | **Pure.** The player's Servers tile: one row per provider with a playable stream (audio tracks, qualities, health index from how fast its stream was found and the provider's learned success rate) |
 | | `subtitles.ts`, `timings.ts` | External subtitles (OpenSubtitles), per-phase timings for Settings |
-| engine | `registry.ts` | The provider list (built-in + remote config), learned health, last-good provider; plans, runs, checks and elects |
+| engine | `registry.ts` | The provider list (`sources/catalog.ts` + remote config), learned health, last-good provider; plans, runs, checks and elects |
 | | `planner.ts` | **Pure.** Who starts at once, who after a head start, who is waited for, which pages are blocked |
 | | `race.ts` | Runs a plan; ends on a good-enough stream, on everyone done, or on the deadline; cancels the rest |
 | | `sniffQueue.ts` | Hedged WebView queue: favourite first, then expected time; 2 at once, a 3rd after the hedge delay |
 | | `election.ts` | **Pure.** Which stream plays first (theatre prints are dropped before it, see printClassifier.ts): print > the title's language > resolution > fixed provider order |
 | | `webSniffer.ts` | Bridge to the native pooled WebView sniffer |
 | sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts` | Direct JSON APIs (TMDB id, ~1 s) |
-| | `movierulz.ts`, `einthusan.ts` | Indian-language catalogs (title search; per-language releases; Movierulz theatre-print releases skipped) |
+| | `movierulz.ts` | Indian-language catalog (title search; per-language releases; Movierulz theatre-print releases skipped) |
 | | `flixeo.ts` | Player-page scraping |
+| | `catalog.ts` | **The one list of built-in sources**, read by the registry and the benchmark |
 | | `jellyfin.ts`, `apiProvider.ts` | The viewer's own server; JSON APIs described by remote config |
 | | `base.ts`, `idMapper.ts`, `kunaiCommon.ts`, ... | Shared source helpers: HTTP helpers, probe, page walker, TMDB→site id mapping |
 | core | `http.ts` | The only network path: one transport per platform, per-host budget, timeouts, cancellation, short GET memo |
@@ -95,8 +96,8 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 
 Write `sources/<site>.ts`: a class with `id`, `name`, `mainUrl`, a `manifest` (`idKind`, `costHint`,
 `priorMs`, `trust`, and optionally `strongFor`, `languagesOnly`, `linkTtlMs`, `deepProbe`) and
-`extract()` (or `extractAll()` for several servers). Extend `BaseExtractor` for `httpGet` / `probe` /
-`resolveFromPage`, then register it in `engine/registry.ts`. The planner, race, election, saving and
+`extract(params: ExtractParams)` (or `extractAll()` for several servers). Extend `BaseExtractor` for `httpGet` /
+`probe` / `resolveFromPage` / `embed()`, then add it to `sources/catalog.ts`, and run the benchmark (`bench/`) on it. The planner, race, election, saving and
 failover need no changes. Use `languages` only for what the site states per release, and `releaseName`
 for the site's own release title (it is how a theatrical print is told).
 
@@ -105,7 +106,8 @@ for the site's own release title (it is how a theatrical print is told).
 - Unit tests sit next to the code (`*.test.ts`). The planner, election, sniff queue, HTTP client and store
   are tested on their own; the race through `engine/registry.test.ts`; the resolver end to end through
   `service/resolver.test.ts` and `sources/fourProviders.test.ts`, with stubbed providers.
-- `scripts/health-check.ts`, `scripts/bench-providers.ts` and `scripts/test-streams.ts` hit the live sites.
+- Live: `scripts/health-check.ts` (daily, a few titles per provider) and the provider benchmark in `bench/`
+  (every provider against 400+ titles in `bench/titles/`, Indian regional and world; see `bench/README.md`).
 
 ## Open questions
 

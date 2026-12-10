@@ -46,3 +46,7 @@ smoke-shots/
 smoke-shots
 playback-fixture/
 playback-shots/
+
+# Provider benchmark output
+bench/results/
+bench/.cache/
