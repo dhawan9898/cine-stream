@@ -9,6 +9,8 @@ import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
 import { KUNAI_UA, distinctRenditions, formatOf, hedgedWalk, qualityRank, toSubtitles } from './kunaiCommon.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
+import { languageName } from '../core/language.ts';
+import { PLAYLIST_MEMO_MS, playlistLanguages } from '../core/streamCheck.ts';
 
 const API = 'https://scrapper.rivestream.app';
 const REFERER = 'https://www.rivestream.app/';
@@ -30,6 +32,9 @@ const DEMOTED = new Set(['savannah', 'prometheus', 'quasar', 'solstice']);
 // timeouts) is what made lookups take 8 s.
 const SERVICES_AT_ONCE = 4;
 const HEDGE_MS = 1500;
+// The fastest services rarely carry several audio languages. For a title in another language than
+// English, once a stream is found the walk goes on this long for one that has the title's language.
+const LANGUAGE_GRACE_MS = 1500;
 // What this device has seen per service (playable or not), so the order follows services that move.
 const seen = new Map<string, { tries: number; hits: number }>();
 const PRIOR_WEIGHT = 8;
@@ -168,7 +173,15 @@ export class RivestreamExtractor extends BaseExtractor {
     const ok = Boolean(found && (await this.probe(found, signal)));
     // A cancelled lookup says nothing about the service.
     if (!signal?.aborted) noteService(service, ok);
-    return ok ? found : null;
+    if (!ok || !found) return null;
+    if (found.format !== 'mp4') {
+      // The probe just read the playlist (memoised): the audio tracks it declares, at no cost.
+      try {
+        const languages = playlistLanguages(await this.httpGet(found.url, { ...found.headers, Accept: '*/*' }, { signal, timeoutMs: 1000, memoMs: PLAYLIST_MEMO_MS }));
+        if (languages.length) found.languages = languages;
+      } catch { /* unknown languages */ }
+    }
+    return found;
   }
 
   /** The service list, best first (see rankServices). */
@@ -176,17 +189,47 @@ export class RivestreamExtractor extends BaseExtractor {
     return rankServices(await this.services(signal));
   }
 
+  /** The stream to play: one in the title's language when a service had it (see collect). */
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
+    return (await this.collect(params))[0] ?? null;
+  }
+
+  /**
+   * Best services first, a few at a time; a slow batch does not hold up the next one for more than
+   * HEDGE_MS. The walk ends on the first stream, unless the title is in a language other than English
+   * and that stream does not carry it: then other services get LANGUAGE_GRACE_MS to offer one that
+   * does. Every stream found is returned, the title's language first.
+   */
+  protected async collect(params: ExtractParams): Promise<ExtractedStream[]> {
     const { signal } = params;
     // A 429 closed the host (hostLimiter.ts): answer at once instead of failing every service.
-    if (hostLimiter.isClosed(API)) return null;
+    if (hostLimiter.isClosed(API)) return [];
     const services = await this.orderedServices(signal);
     const base = this.titleBase(params);
+    const wanted = languageName(params.language);
+    const hasWanted = (s: ExtractedStream) => !wanted || wanted === 'English' || Boolean(s.languages?.includes(wanted));
 
-    // Best services first, a few at a time; the first playable stream ends the walk (and the race may
-    // cancel it sooner). A slow batch does not hold up the next one for more than HEDGE_MS.
-    return hedgedWalk(services, service => this.fromService(service, base, signal), {
-      batch: SERVICES_AT_ONCE, hedgeMs: HEDGE_MS, signal, stop: () => hostLimiter.isClosed(API)
-    });
+    const found: ExtractedStream[] = [];
+    const local = new AbortController();
+    const onAbort = () => local.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await hedgedWalk(services, async service => {
+        const s = await this.fromService(service, base, local.signal);
+        if (!s || local.signal.aborted) return null;
+        found.push(s);
+        if (hasWanted(s)) return s;
+        grace ??= setTimeout(() => local.abort(), LANGUAGE_GRACE_MS);
+        return null;
+      }, { batch: SERVICES_AT_ONCE, hedgeMs: HEDGE_MS, signal: local.signal, stop: () => hostLimiter.isClosed(API) });
+    } finally {
+      if (grace) clearTimeout(grace);
+      signal?.removeEventListener('abort', onAbort);
+      // The services still asking are not needed any more.
+      local.abort();
+    }
+    if (signal?.aborted) return [];
+    return [...found.filter(hasWanted), ...found.filter(s => !hasWanted(s))];
   }
 }
