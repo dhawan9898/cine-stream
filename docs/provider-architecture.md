@@ -34,9 +34,8 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 | | `election.ts` | **Pure.** Which stream plays first (theatre prints are dropped before it, see printClassifier.ts): print > the title's language > resolution > fixed provider order |
 | | `webSniffer.ts` | Bridge to the native pooled WebView sniffer |
 | sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts` | Direct JSON APIs (TMDB id, ~1 s) |
-| | `movierulz.ts`, `einthusan.ts` | Indian-language catalogs (title search; per-language releases; Movierulz theatre-print releases skipped) |
+| | `movierulz.ts` | Indian-language catalog (title search; per-language releases; Movierulz theatre-print releases skipped) |
 | | `flixeo.ts` | Player-page scraping |
-| | `embedHost.ts` | Unverified file-host players (GDrivePlayer, StreamWish, DoodStream, FileMoon), ranked last; mostly handed to the sniffer |
 | | `catalog.ts` | **The one list of built-in sources**, read by the registry and the benchmark |
 | | `jellyfin.ts`, `apiProvider.ts` | The viewer's own server; JSON APIs described by remote config |
 | | `base.ts`, `idMapper.ts`, `kunaiCommon.ts`, ... | Shared source helpers: HTTP helpers, probe, page walker, TMDB→site id mapping |
