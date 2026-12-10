@@ -189,7 +189,7 @@ for (const [name, order, batch, hedge, deep] of strategies) {
   });
   md.push(`| ${name} | ${found.length}/${rows.length} | ${secs(percentile(found, 50))} | ${secs(percentile(found, 90))} | ${percentile(asked, 50)} |`);
 }
-md.push('', '## Services', '', '| Service | Lists a stream | Playlist loads | Playable (segment) | Placeholder segments | Regional playable | Several audio languages | Has the Indian title's language | API median | API median (hits) | Probe median | Errors | Hosts |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+md.push('', '## Services', '', '| Service | Lists a stream | Playlist loads | Playable (segment) | Placeholder segments | Regional playable | Several audio languages | Has the title language (Indian) | API median | API median (hits) | Probe median | Errors | Hosts |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|');
 for (const s of stats) md.push(`| ${s.service} | ${s.stream} | ${s.playlist} | ${s.playable} | ${s.placeholder} | ${s.regional} | ${s.multiAudio} | ${s.titleLang} | ${secs(s.askMs)} | ${secs(s.askHitMs)} | ${secs(s.probeMs)} | ${s.error} | ${s.hosts} |`);
 md.push('', `Order by hit rate: ${learned.join(', ')}`, '');
 const report = md.join('\n');
