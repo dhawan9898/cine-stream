@@ -27,12 +27,13 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
 | | `speculation.ts` | Whether a background lookup may use the WebView sniffer (data saver, battery, visibility) |
 | | `revalidator.ts` | While the app is idle, re-checks saved links; a dead one is queued for a fresh lookup |
 | | `serverOptions.ts` | **Pure.** The player's Servers tile: one row per provider with a playable stream (audio tracks, qualities, health index from how fast its stream was found and the provider's learned success rate) |
+| | `serverPicks.ts` | The server the viewer picked by hand for a show: asked first for its next episodes, dropped when that server's stream fails |
 | | `subtitles.ts`, `timings.ts` | External subtitles (OpenSubtitles), per-phase timings for Settings |
 | engine | `registry.ts` | The provider list (`sources/catalog.ts` + remote config), learned health, last-good provider; plans, runs, checks and elects |
 | | `planner.ts` | **Pure.** Who starts at once, who after a head start, who is waited for, which pages are blocked |
 | | `race.ts` | Runs a plan; ends on a good-enough stream, on everyone done, or on the deadline; cancels the rest |
 | | `sniffQueue.ts` | Hedged WebView queue: favourite first, then expected time; 2 at once, a 3rd after the hedge delay |
-| | `election.ts` | **Pure.** Which stream plays first (theatre prints are dropped before it, see printClassifier.ts): print > the title's language > resolution > fixed provider order |
+| | `election.ts` | **Pure.** Which stream plays first (theatre prints are dropped before it, see printClassifier.ts): print > the title's language > playback record > resolution > fixed provider order |
 | | `webSniffer.ts` | Bridge to the native pooled WebView sniffer |
 | sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts`, `moanatv.ts`, `vidbolt.ts`, `filesun.ts` | Direct JSON APIs (TMDB id, ~1 s; FileSuN by title and year) |
 | | `movierulz.ts` | Indian-language catalog (title search; per-language releases; Movierulz theatre-print releases skipped) |
@@ -49,6 +50,7 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
 | | `streamCheck.ts` | Reads a playlist: length (wrong-film check), real resolution class, declared audio languages |
 | | `manifest.ts`, `types.ts` | What a provider declares about itself (cost, id kind, strengths, trust) |
 | | `language.ts`, `printClassifier.ts` | Language names and release-title languages; theatrical vs original print |
+| | `playbackRecord.ts` | What the player saw of each provider's streams (played a few minutes / given up on). A provider whose streams fail more often than they play (4+ outcomes) is demoted in the election |
 | | `providerConfig.ts`, `ttlStore.ts` | Remote kill switch / hosts / API providers; small persistent caches |
 
 ## A lookup, start to finish
@@ -89,7 +91,13 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
   the host for every provider. Provider-level unreliability lives in the circuit breaker. There are no
   per-provider cooldowns.
 - **The election uses no learned speed.** Speed decides who runs first, never what plays, so the same
-  streams always elect the same winner.
+  streams always elect the same winner. The one learned input is the playback record, which changes
+  only after a whole play or failure in the player: a provider whose streams pass every lookup check
+  but keep failing once playing ranks after the others of the same print and language. A stream from
+  a demoted provider also does not end the race early.
+- **A hand-picked server sticks to the show.** Picking a server in the player's Servers tile (native or
+  web) is remembered per show for 60 days and asked first next time; the player forgets it when that
+  server's stream fails.
 - **The record key identifies content only** (type, id, season, episode, language mode, language). It does
   not include the title's text or the picked server, so the same title asked from two screens is one
   record.

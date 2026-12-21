@@ -12,6 +12,7 @@ import { reportError } from '../../services/errorReporter.ts';
 import type { ExtractParams, ExtractedStream, StreamExtractor } from '../core/types.ts';
 import { manifestOf } from '../core/manifest.ts';
 import { markBackground } from '../core/hostLimiter.ts';
+import { playbackRecord } from '../core/playbackRecord.ts';
 import { HttpError, isRateLimited } from '../core/http.ts';
 import { recordTiming } from '../service/timings.ts';
 import { isGoodEnough, normalizeLanguages, wantedLanguage } from './election.ts';
@@ -171,7 +172,8 @@ export class Race {
     const mains = this.found.filter(s => !s.isFallbackEmbed);
     if (mains.length === 0) return;
     const wanted = wantedLanguage(this.params.language);
-    const settled = mains.some(s => isGoodEnough(s, wanted));
+    // A provider whose streams keep failing once playing is worth waiting past for a little longer.
+    const settled = mains.some(s => isGoodEnough(s, wanted) && !playbackRecord.demoted(s.serverId));
     this.timers.grace ??= setTimeout(() => this.finishWhenChecked(), settled ? this.limits.earlyExitGraceMs : this.limits.qualityWaitMs);
   }
 
