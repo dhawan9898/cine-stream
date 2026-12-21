@@ -789,7 +789,7 @@ public final class VideoEnhance {
         public Size configure(int inputWidth, int inputHeight) {
             inW = Math.max(1, inputWidth);
             inH = Math.max(1, inputHeight);
-            active = !hdr && autoLevel(true, saver, inH) == LVL_ANIME_PLUS;
+            active = !hdr && filterFor(true, saver, inH) == LVL_ANIME_PLUS;
             return new Size(inW, inH);
         }
 
