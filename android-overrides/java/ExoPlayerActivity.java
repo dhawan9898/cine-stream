@@ -1425,16 +1425,16 @@ public class ExoPlayerActivity extends AppCompatActivity {
         if (btnAspectRatio != null) btnAspectRatio.setOnClickListener(v -> toggleAspectRatio());
         if (btnEnhance != null) {
             btnEnhance.setOnClickListener(this::showEnhanceMenu);
-            // Long-press: instant before/after, settings stay as they are.
+            // Long-press: switch video enhancement on or off (the chosen settings stay as they are).
             btnEnhance.setOnLongClickListener(v -> {
-                boolean off = !VideoEnhance.isBypassed();
-                VideoEnhance.setBypass(off);
-                android.widget.Toast.makeText(this, off
-                        ? "Enhancement off - long-press Enhance to turn it back on"
-                        : "Enhancement on", android.widget.Toast.LENGTH_SHORT).show();
-                postEnhanceRebuild();
+                boolean on = !VideoEnhance.isEnabled(this);
+                setVideoEnhance(on);
+                android.widget.Toast.makeText(this, on
+                        ? "Video enhance on"
+                        : "Video enhance off - original picture", android.widget.Toast.LENGTH_SHORT).show();
                 return true;
             });
+            updateEnhanceButton();
         }
         registerEnhanceThermalGuard();
         if (btnQuality != null) btnQuality.setOnClickListener(this::showQualityMenu);
@@ -3719,6 +3719,36 @@ public class ExoPlayerActivity extends AppCompatActivity {
         postEnhanceRebuild();
     }
 
+    // Picking a picture option (sharpening strength, glow, colour) means "use it", so it also turns
+    // video enhance on. Only the Enhance switch (or a long-press) turns it off again.
+    private void pickPictureOption(Runnable change) {
+        change.run();
+        if (!VideoEnhance.isEnabled(this)) {
+            VideoEnhance.setEnabled(this, true);
+            updateEnhanceButton();
+            // Show the switch flipping to On in the open menu.
+            final Runnable refresh = enhanceMenuRefresh;
+            if (refresh != null) handler.post(refresh);
+        }
+        scheduleEnhanceRebuild();
+    }
+
+    private Runnable enhanceMenuRefresh;
+
+    private void setVideoEnhance(boolean on) {
+        VideoEnhance.setEnabled(this, on);
+        updateEnhanceButton();
+        scheduleEnhanceRebuild();
+    }
+
+    // The Enhance button says whether the picture is being processed.
+    private void updateEnhanceButton() {
+        if (btnEnhance == null) return;
+        boolean on = VideoEnhance.isEnabled(this);
+        btnEnhance.setText(on ? "Enhance: On" : "Enhance: Off");
+        btnEnhance.setTextColor(on ? Color.WHITE : Color.parseColor("#A3A3A3"));
+    }
+
     private void postEnhanceRebuild() {
         handler.removeCallbacks(enhanceRebuildRunnable);
         handler.postDelayed(enhanceRebuildRunnable, 450);
@@ -3769,40 +3799,35 @@ public class ExoPlayerActivity extends AppCompatActivity {
         row.setPadding(0, dp(4), dp(40), 0);
         LinearLayout.LayoutParams weight = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         if (tab == 0) {
+            boolean enabled = VideoEnhance.isEnabled(this);
+            java.util.List<MenuRow> master = new java.util.ArrayList<>();
+            master.add(new MenuRow("Off (original)", !enabled, () -> setVideoEnhance(false)));
+            master.add(new MenuRow("On", enabled, () -> setVideoEnhance(true)));
+            row.addView(buildOptionColumn("Video enhance", master), weight);
+
             int sharpen = VideoEnhance.getSharpen(this, animeTitle);
             java.util.List<MenuRow> sharp = new java.util.ArrayList<>();
-            sharp.add(new MenuRow("On (automatic)", sharpen != VideoEnhance.SHARP_OFF, () -> {
-                VideoEnhance.setSharpen(this, animeTitle, VideoEnhance.SHARP_AUTO);
-                scheduleEnhanceRebuild();
-            }));
-            sharp.add(new MenuRow("Off", sharpen == VideoEnhance.SHARP_OFF, () -> {
-                VideoEnhance.setSharpen(this, animeTitle, VideoEnhance.SHARP_OFF);
-                scheduleEnhanceRebuild();
-            }));
+            for (int mode : new int[]{VideoEnhance.SHARP_OFF, VideoEnhance.SHARP_LIGHT,
+                    VideoEnhance.SHARP_MEDIUM, VideoEnhance.SHARP_STRONG}) {
+                sharp.add(new MenuRow(VideoEnhance.sharpenLabel(mode), sharpen == mode,
+                        () -> pickPictureOption(() -> VideoEnhance.setSharpen(this, animeTitle, mode))));
+            }
             row.addView(buildOptionColumn("Sharpening", sharp), weight);
 
             boolean ambient = VideoEnhance.getAmbient(this, animeTitle);
             java.util.List<MenuRow> fill = new java.util.ArrayList<>();
-            fill.add(new MenuRow("Glow", ambient, () -> {
-                VideoEnhance.setAmbient(this, animeTitle, true);
-                scheduleEnhanceRebuild();
-            }));
-            fill.add(new MenuRow("Black", !ambient, () -> {
-                VideoEnhance.setAmbient(this, animeTitle, false);
-                scheduleEnhanceRebuild();
-            }));
+            fill.add(new MenuRow("Black", !ambient,
+                    () -> pickPictureOption(() -> VideoEnhance.setAmbient(this, animeTitle, false))));
+            fill.add(new MenuRow("Glow", ambient,
+                    () -> pickPictureOption(() -> VideoEnhance.setAmbient(this, animeTitle, true))));
             row.addView(buildOptionColumn("Side bars", fill), weight);
 
             boolean vivid = VideoEnhance.getVivid(this, animeTitle);
             java.util.List<MenuRow> colour = new java.util.ArrayList<>();
-            colour.add(new MenuRow("Natural", !vivid, () -> {
-                VideoEnhance.setVivid(this, animeTitle, false);
-                scheduleEnhanceRebuild();
-            }));
-            colour.add(new MenuRow("Vivid", vivid, () -> {
-                VideoEnhance.setVivid(this, animeTitle, true);
-                scheduleEnhanceRebuild();
-            }));
+            colour.add(new MenuRow("Natural", !vivid,
+                    () -> pickPictureOption(() -> VideoEnhance.setVivid(this, animeTitle, false))));
+            colour.add(new MenuRow("Vivid", vivid,
+                    () -> pickPictureOption(() -> VideoEnhance.setVivid(this, animeTitle, true))));
             row.addView(buildOptionColumn("Colour", colour), weight);
         } else if (tab == 1) {
             int audio = VideoEnhance.getAudio(this, animeTitle);
@@ -3887,7 +3912,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
             row.addView(buildOptionColumn("Stats overlay", statRows), weight);
 
             TextView info = new TextView(this);
-            info.setText("Tip: long-press Enhance for an instant before / after.\n\n"
+            info.setText("Tip: long-press Enhance to switch video enhance on or off.\n\n"
                     + VideoEnhance.diagnostics(this, ENHANCE_ANIME_APP, animeTitle).replace(" ", "\n"));
             info.setTextColor(Color.parseColor("#A3A3A3"));
             info.setTextSize(12);
@@ -3933,6 +3958,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         }
         root.addView(tabs);
         root.addView(body, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        enhanceMenuRefresh = show[0];
         show[0].run();
         showPanel(root, false);
     }
