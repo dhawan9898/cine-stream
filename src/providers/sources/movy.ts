@@ -4,21 +4,27 @@
 // Each lane is a different upstream scraper, so lanes are tried a few at a time and the first with a stream wins.
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
-import { KUNAI_UA, distinctRenditions, firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
+import { KUNAI_UA, distinctRenditions, formatOf, hedgedWalk, qualityRank, toSubtitles } from './kunaiCommon.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
 import { HttpError, isRateLimited } from '../core/http.ts';
 import { decryptMovyPayload } from './movyCrypto.ts';
+import { restingNote, traceNote } from '../core/trace.ts';
 
 const API = 'https://api.wecollege.net';
 const REFERER = 'https://www.movy.sx/';
 const ORIGIN = 'https://www.movy.sx';
-const LANES = ['miami', 'boise', 'atlanta', 'phoenix', 'munich', 'seattle', 'portland', 'paris', 'cancun', 'austin', 'dallas', 'delhi', 'orlando', 'tampa', 'berlin'];
-// Few at a time: the API answers 429 to a burst, and then to everything for a while.
-const LANES_AT_ONCE = 3;
+// The site's own picker order (as in Kunai). atlanta, orlando and tampa were dropped there: dead lanes.
+const LANES = ['berlin', 'paris', 'dallas', 'boise', 'miami', 'phoenix', 'munich', 'seattle', 'portland', 'cancun', 'austin', 'delhi'];
+// One lane at a time, the next after LANE_HEDGE_MS if the current one is slow. Three at once (as
+// before) drew a 429 within a few titles, and a 429 closes the whole API for minutes.
+const LANES_AT_ONCE = 1;
+const LANE_HEDGE_MS = 1500;
 const MAX_LANES_TRIED = 9;
 
 interface Row { url?: string; quality?: string; type?: string; server?: string }
 interface Payload { sources?: Row[]; subtitles?: { url?: string; file?: string; lang?: string; language?: string; label?: string }[] }
+
+const hostOfUrl = (url: string): string => { try { return new URL(url).hostname; } catch { return '?'; } };
 
 const seeds = new Map<number, { seed: string; expires: number }>();
 
@@ -32,7 +38,7 @@ export class MovyExtractor extends BaseExtractor {
   name = 'Movy';
   mainUrl = API;
   // Rate limited (a 429 closes its host for a while, see hostLimiter.ts): last of the Kunai APIs.
-  manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 2600, linkTtlMs: 2 * 60 * 1000, trust: 'api' } satisfies SourceManifest;
+  manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 2600, linkTtlMs: 2 * 60 * 1000, trust: 'api', maxConcurrent: 1 } satisfies SourceManifest;
 
   private get headers() {
     return { 'User-Agent': KUNAI_UA, Referer: REFERER, Origin: ORIGIN, Accept: '*/*' };
@@ -57,6 +63,7 @@ export class MovyExtractor extends BaseExtractor {
         const cipher = await this.httpGet(`${API}/${lane}/sources?${q}`, this.headers, { signal, timeoutMs: 5000 });
         return JSON.parse(decryptMovyPayload(cipher, seed, mediaId)) as Payload;
       } catch (e) {
+        if (!signal?.aborted) traceNote(this.id, `${lane}: ${e instanceof Error ? e.message.slice(0, 80) : 'failed'}`);
         if (isRateLimited(e) || attempt === 1 || signal?.aborted) return null;
       }
     }
@@ -65,12 +72,12 @@ export class MovyExtractor extends BaseExtractor {
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { id, type, season = 1, episode = 1, title = '', signal } = params;
-    if (hostLimiter.isClosed(API)) return null;
+    if (hostLimiter.isClosed(API)) { traceNote(this.id, restingNote('api', hostLimiter.closedForMs(API))); return null; }
     const laneParams: Record<string, string> = {
       // The site encodes the title before the query layer encodes it again.
       title: encodeURIComponent(title),
       mediaType: type,
-      year: '',
+      year: params.year ? String(params.year) : '',
       totalSeasons: '1',
       seasonId: String(season),
       episodeId: String(episode),
@@ -87,25 +94,28 @@ export class MovyExtractor extends BaseExtractor {
       if (e instanceof HttpError && e.edgeChallenge && !signal?.aborted) {
         return this.embed(movyWatchPage(type, id, season, episode));
       }
+      traceNote(this.id, `seed: ${e instanceof Error ? e.message.slice(0, 80) : 'failed'}`);
       return null;
     }
-    for (let i = 0; i < MAX_LANES_TRIED; i += LANES_AT_ONCE) {
-      if (signal?.aborted || hostLimiter.isClosed(API)) return null;
-      const batch = LANES.slice(i, i + LANES_AT_ONCE);
-      const hit = await firstSuccess(batch.map(async lane => {
-        const payload = await this.lane(lane, laneParams, id, signal);
-        const rows = (payload?.sources ?? []).filter(r => r.url?.startsWith('http'));
-        if (!payload || rows.length === 0) return null;
-        rows.sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
-        const best = rows[0];
-        const headers = { Referer: REFERER, Origin: ORIGIN, 'User-Agent': KUNAI_UA };
-        // Every rendition the lane listed (HLS ones too), when they are really different files.
-        const qualities = distinctRenditions(rows.map(r => ({ quality: String(r.quality ?? ''), url: r.url! })));
-        const found: ExtractedStream = { url: best.url!, format: formatOf(best.url!, best.type), quality: best.quality, headers, subtitles: toSubtitles(payload.subtitles), qualities, serverId: this.id, serverName: `${this.name} ${lane}` };
-        return (await this.probe(found, signal)) ? found : null;
-      }));
-      if (hit) return hit;
-    }
+    const hit = await hedgedWalk(LANES.slice(0, MAX_LANES_TRIED), async lane => {
+      const payload = await this.lane(lane, laneParams, id, signal);
+      const rows = (payload?.sources ?? []).filter(r => r.url?.startsWith('http'));
+      if (!payload || rows.length === 0) {
+        if (payload) traceNote(this.id, `${lane}: no sources`);
+        return null;
+      }
+      rows.sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
+      const best = rows[0];
+      const headers = { Referer: REFERER, Origin: ORIGIN, 'User-Agent': KUNAI_UA };
+      // Every rendition the lane listed (HLS ones too), when they are really different files.
+      const qualities = distinctRenditions(rows.map(r => ({ quality: String(r.quality ?? ''), url: r.url! })));
+      const found: ExtractedStream = { url: best.url!, format: formatOf(best.url!, best.type), quality: best.quality, headers, subtitles: toSubtitles(payload.subtitles), qualities, serverId: this.id, serverName: `${this.name} ${lane}` };
+      if (await this.probe(found, signal)) return found;
+      traceNote(this.id, `${lane}: stream did not load (${hostOfUrl(best.url!)})`);
+      return null;
+    }, { batch: LANES_AT_ONCE, hedgeMs: LANE_HEDGE_MS, signal, stop: () => hostLimiter.isClosed(API) });
+    if (hit) return hit;
+    if (hostLimiter.isClosed(API)) traceNote(this.id, restingNote('api', hostLimiter.closedForMs(API)));
     return null;
   }
 }

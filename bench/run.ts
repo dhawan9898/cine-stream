@@ -16,6 +16,7 @@ import { publicSources } from '../src/providers/sources/catalog.ts';
 import type { ExtractedStream, StreamExtractor } from '../src/providers/core/types.ts';
 import { HttpError, http } from '../src/providers/core/http.ts';
 import { BaseExtractor } from '../src/providers/sources/base.ts';
+import { restingSeconds, setTraceSink } from '../src/providers/core/trace.ts';
 import { inspectStream } from '../src/providers/core/streamCheck.ts';
 import { classify, failureOutcome, hostOf, streamInfo } from './classify.ts';
 import { buildReport } from './report.ts';
@@ -100,8 +101,10 @@ async function playable(s: ExtractedStream): Promise<boolean> {
 // Most providers swallow their request errors and answer null, which would read as "does not have
 // the title". Every request a provider makes during a lookup is watched, so a null answer after
 // failed requests is reported as the firewall refusal or error it really was.
-interface Seen { edge: number; other: number; last?: string }
+interface Seen { edge: number; other: number; last?: string; note?: string }
 const watch = new AsyncLocalStorage<Seen>();
+// A provider's own reason for answering nothing (see src/providers/core/trace.ts).
+setTraceSink((_provider, note) => { const seen = watch.getStore(); if (seen) seen.note = note.slice(0, 120); });
 for (const name of ['httpGet', 'httpGetBytes', 'httpPostJson'] as const) {
   const proto = BaseExtractor.prototype as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
   const original = proto[name];
@@ -149,6 +152,8 @@ async function lookup(e: StreamExtractor, t: ResolvedTitle, sniffer?: Sniffer): 
   if (outcome === 'none' && (seen.edge || seen.other)) {
     row.outcome = seen.other ? 'error' : 'blocked';
     row.error = seen.last;
+  } else if (outcome === 'none' && seen.note) {
+    row.error = `nothing: ${seen.note}`;
   } else if (outcome === 'embed' && seen.last) {
     // The page could not be read by plain requests either: noted, the embed still counts.
     row.error = seen.last;
@@ -170,6 +175,23 @@ async function lookup(e: StreamExtractor, t: ResolvedTitle, sniffer?: Sniffer): 
       row.sniff = await sniffer.sniff(embed.url, embed.headers);
     }
   }
+  return row;
+}
+
+// A provider whose host is resting after a 429 answers nothing at once, for every title, until the
+// rest ends: without waiting, one 429 turned the rest of the run into "not found". Short rests are
+// waited out and the title asked again; a long one counts as blocked (rate limited), not as a miss.
+const MAX_REST_WAIT_S = 90;
+async function lookupThroughRests(e: StreamExtractor, t: ResolvedTitle, sniffer?: Sniffer): Promise<BenchRow> {
+  let row = await lookup(e, t, sniffer);
+  for (let tries = 0; tries < 3; tries++) {
+    const secs = row.outcome === 'none' && row.error ? restingSeconds(row.error) : null;
+    if (secs === null) return row;
+    if (secs > MAX_REST_WAIT_S) break;
+    await new Promise(r => setTimeout(r, (secs + 1) * 1000));
+    row = await lookup(e, t, sniffer);
+  }
+  if (row.outcome === 'none' && row.error && restingSeconds(row.error) !== null) row = { ...row, outcome: 'blocked', error: `rate limited (${row.error.replace(/^nothing: /, '')})` };
   return row;
 }
 
@@ -201,8 +223,10 @@ const rows: BenchRow[] = [];
 await Promise.all(sources.map(async source => {
   const extractor = source.create();
   let done = 0;
-  await pool(titles, CONCURRENCY, async t => {
-    const row = await lookup(extractor, t, sniffer);
+  // A provider whose API throttles bursts is asked no faster than it allows (the app asks one at a time).
+  const concurrency = Math.min(CONCURRENCY, extractor.manifest?.maxConcurrent ?? CONCURRENCY);
+  await pool(titles, concurrency, async t => {
+    const row = await lookupThroughRests(extractor, t, sniffer);
     rows.push(row);
     appendFileSync(live, JSON.stringify(row) + '\n');
     if (++done % 25 === 0 || done === titles.length) {

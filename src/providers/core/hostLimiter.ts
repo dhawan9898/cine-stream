@@ -90,6 +90,12 @@ export class HostRateLimiter {
     b.tokens = 0;
   }
 
+  /** How much longer the host stays closed (0 when open). */
+  closedForMs(url: string): number {
+    const host = hostOf(url);
+    return host ? Math.max(0, (this.buckets.get(host)?.closedUntil ?? 0) - this.now()) : 0;
+  }
+
   isClosed(url: string): boolean {
     const host = hostOf(url);
     return Boolean(host) && this.now() < (this.buckets.get(host)?.closedUntil ?? 0);

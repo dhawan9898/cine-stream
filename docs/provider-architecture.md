@@ -33,9 +33,9 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 | | `sniffQueue.ts` | Hedged WebView queue: favourite first, then expected time; 2 at once, a 3rd after the hedge delay |
 | | `election.ts` | **Pure.** Which stream plays first (theatre prints are dropped before it, see printClassifier.ts): print > the title's language > resolution > fixed provider order |
 | | `webSniffer.ts` | Bridge to the native pooled WebView sniffer |
-| sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts` | Direct JSON APIs (TMDB id, ~1 s) |
+| sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts`, `moanatv.ts`, `vidbolt.ts`, `filesun.ts` | Direct JSON APIs (TMDB id, ~1 s; FileSuN by title and year) |
 | | `movierulz.ts` | Indian-language catalog (title search; per-language releases; Movierulz theatre-print releases skipped) |
-| | `flixeo.ts` | Player-page scraping |
+| | `flixeo.ts`, `flixhq.ts` | Player-page scraping; FlixHQ's embeds are always sniffed (no decrypt service) |
 | | `catalog.ts` | **The one list of built-in sources**, read by the registry and the benchmark |
 | | `jellyfin.ts`, `apiProvider.ts` | The viewer's own server; JSON APIs described by remote config |
 | | `base.ts`, `idMapper.ts`, `kunaiCommon.ts`, ... | Shared source helpers: HTTP helpers, probe, page walker, TMDB→site id mapping |
@@ -113,6 +113,20 @@ for the site's own release title (it is how a theatrical print is told).
 
 - **Device codec support** (HEVC/AV1) could feed the election; today a stream the device cannot decode
   fails over in the player.
+
+## Why a provider found nothing (4.2.0)
+
+Providers swallow their own failures (a 429, a payload that will not decrypt, a dead CDN) and answer
+null. `core/trace.ts` lets them name the reason; nobody listens in the app, the benchmark puts it in its
+failure list. A host resting after a 429 says how long, and the benchmark waits that out (up to 90 s)
+instead of counting every title in the meantime as missing. `maxConcurrent` in a manifest paces the
+benchmark for APIs that throttle bursts.
+
+## FlixHQ restored (4.2.0)
+
+Back as `flixhq2` (the old `flixhq` id stays switched off in provider-config.json for pre-4.0 apps).
+Embeds only, sniffed in the WebView: no decrypt service sees the viewer's links or IP. Search cards
+badged as theatre prints (CAM, TS, ...) are never matched.
 
 ## Removed sources (December 2026)
 

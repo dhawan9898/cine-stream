@@ -81,6 +81,11 @@ export interface SourceManifest {
    * the main one only when no other provider has the title; otherwise its languages are added to it.
    */
   languagesOnly?: boolean;
+  /**
+   * How many lookups the provider's API takes at once before it answers 429 (and then closes for
+   * minutes). The app runs one lookup at a time anyway; the benchmark holds itself to this.
+   */
+  maxConcurrent?: number;
 }
 
 /** What a title lookup knows about the title, beyond its TMDB id (used by search-based sources). */
