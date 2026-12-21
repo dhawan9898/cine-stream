@@ -2,9 +2,9 @@
 //   1. enc-dec.app/api/enc-vidlink?text=<tmdbId>  -> { result: "<encrypted id>" }
 //   2. vidlink.pro/api/b/movie/<enc>  or  /tv/<enc>/<season>/<episode>  -> { stream: { playlist, captions, headers... } }
 // The encrypted id depends only on the TMDB id, so it is remembered for 30 minutes.
-import { qualityRank } from './kunaiCommon.ts';
+import { byQualityDesc, setBounded, toSubtitles } from './common.ts';
 import { BaseExtractor } from './base.ts';
-import type { ExtractedStream, ExtractorSubtitle, SourceManifest, ExtractParams } from '../core/types.ts';
+import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
 import { isRateLimited } from '../core/http.ts';
 import { restingNote, traceNote } from '../core/trace.ts';
@@ -37,13 +37,15 @@ export class VidLinkExtractor extends BaseExtractor {
     const { id, type, season = 1, episode = 1, signal } = params;
     const enc = await this.encrypt(id, signal);
     if (!enc) return null;
+    // The encrypted id takes the TMDB id's place in the usual path.
     const path = type === 'tv' ? `tv/${enc}/${season}/${episode}` : `movie/${enc}`;
     const body = await this.httpGet(
       `${this.mainUrl}/api/b/${path}`,
       { Referer: `${this.mainUrl}/`, Origin: this.mainUrl, Accept: '*/*', 'x-playback-environment': 'webkit' },
       { signal, timeoutMs: 6000 }
     );
-    const stream: VidlinkStream | undefined = JSON.parse(body)?.stream;
+    let stream: VidlinkStream | undefined;
+    try { stream = JSON.parse(body)?.stream; } catch { /* not JSON: noted below */ }
     if (!stream) { traceNote(this.id, `api: no stream (${body.slice(0, 60).replace(/\s+/g, ' ')})`); return null; }
 
     const headers: Record<string, string> = {
@@ -52,9 +54,7 @@ export class VidLinkExtractor extends BaseExtractor {
       ...stream.playlistHeaders,
       ...stream.headers
     };
-    const subtitles: ExtractorSubtitle[] = (stream.captions ?? [])
-      .filter(c => c.url)
-      .map(c => ({ url: c.url!, lang: c.language || 'und', label: c.language || 'Subtitle' }));
+    const subtitles = toSubtitles(stream.captions);
 
     if (stream.playlist) {
       const isHls = /\.m3u8(?:[?#]|$)/i.test(stream.playlist) || stream.type === 'hls' || stream.type === undefined;
@@ -67,7 +67,7 @@ export class VidLinkExtractor extends BaseExtractor {
     if (files.length === 0) { traceNote(this.id, 'api: no playlist or files'); return null; }
     // Object keys that look like numbers come out in ascending order ("360", "480", "720"), so without
     // sorting the lowest quality played. Best first.
-    const qualities = files.map(([quality, f]) => ({ quality, url: f!.url! })).sort((x, y) => qualityRank(y.quality) - qualityRank(x.quality));
+    const qualities = files.map(([quality, f]) => ({ quality, url: f!.url! })).sort(byQualityDesc);
     const found: ExtractedStream = { url: qualities[0].url, quality: qualities[0].quality, format: 'mp4', headers, subtitles, qualities, serverId: this.id, serverName: this.name };
     if (await this.probe(found, signal)) return found;
     traceNote(this.id, 'mp4 file did not load');
@@ -83,17 +83,15 @@ export class VidLinkExtractor extends BaseExtractor {
     let value: string | undefined;
     try {
       const body = await this.httpGet(`${ENC_DEC}?text=${tmdbId}`, { Accept: 'application/json' }, { signal, timeoutMs: 8000 });
-      value = JSON.parse(body)?.result;
+      try { value = JSON.parse(body)?.result; } catch { /* not JSON: noted below */ }
       if (!value) traceNote(this.id, `enc-dec.app: no result (${body.slice(0, 80).replace(/\s+/g, ' ')})`);
     } catch (e) {
       if (!signal?.aborted && !isRateLimited(e)) hostLimiter.penalize(ENC_DEC, ENC_DEC_DOWN_MS);
       throw e;
     }
     if (!value) { hostLimiter.penalize(ENC_DEC, ENC_DEC_DOWN_MS); return null; }
-    encCache.delete(tmdbId);
-    encCache.set(tmdbId, { value, expires: Date.now() + ENC_TTL_MS });
     // Bounded: a long session touches many titles (oldest dropped first).
-    while (encCache.size > ENC_CACHE_MAX) encCache.delete(encCache.keys().next().value as number);
+    setBounded(encCache, tmdbId, { value, expires: Date.now() + ENC_TTL_MS }, ENC_CACHE_MAX);
     return value;
   }
 }

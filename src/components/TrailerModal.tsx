@@ -3,7 +3,7 @@ import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useBackHandler } from 'streamkit/core/backStack.ts';
 import { useDialogFocus } from 'streamkit/ui/useDialogFocus.ts';
-import type { VideoTrailer } from '../providers/cineHypeCore.ts';
+import type { VideoTrailer } from '../services/tmdb.ts';
 
 interface TrailerModalProps {
   trailer: VideoTrailer | null;

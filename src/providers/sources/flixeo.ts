@@ -3,6 +3,7 @@
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
 import { HttpError } from '../core/http.ts';
+import { titlePath } from './common.ts';
 
 export class FlixeoExtractor extends BaseExtractor {
   id = 'flixeo';
@@ -12,8 +13,7 @@ export class FlixeoExtractor extends BaseExtractor {
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     if (params.signal?.aborted) return null;
-    const { id, type, season = 1, episode = 1 } = params;
-    const page = type === 'tv' ? `${this.mainUrl}/tv/${id}/${season}/${episode}` : `${this.mainUrl}/movie/${id}`;
+    const page = `${this.mainUrl}/${titlePath(params)}`;
     try {
       const html = await this.httpGet(page, { Referer: 'https://flixeo.tv/', Accept: 'text/html,application/xhtml+xml' }, { signal: params.signal, timeoutMs: 3000 });
       const url = parseMasterPlaylist(html);

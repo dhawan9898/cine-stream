@@ -7,8 +7,9 @@
 // Most services have nothing for a given title, so they are walked in batches until one plays.
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
-import { KUNAI_UA, distinctRenditions, formatOf, hedgedWalk, qualityRank, toSubtitles } from './kunaiCommon.ts';
+import { byQualityDesc, distinctRenditions, formatOf, hedgedWalk, toSubtitles } from './common.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
+import { BROWSER_UA } from '../core/http.ts';
 import { PLAYLIST_MEMO_MS, playlistLanguages } from '../core/streamCheck.ts';
 
 const API = 'https://scrapper.rivestream.app';
@@ -123,13 +124,13 @@ export class RivestreamExtractor extends BaseExtractor {
   // Some services hand out placeholder-segment lanes, so the first segment is checked too.
   manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 1500, linkTtlMs: 2 * 60 * 1000, deepProbe: true, trust: 'api' } satisfies SourceManifest;
 
-  private get headers() { return { 'User-Agent': KUNAI_UA, Referer: REFERER }; }
+  private get headers() { return { 'User-Agent': BROWSER_UA, Referer: REFERER }; }
 
   private async services(signal?: AbortSignal): Promise<string[]> {
     if (servicesCache && servicesCache.expires > Date.now()) return servicesCache.list;
     let list = STATIC_SERVICES;
     try {
-      const body = JSON.parse(await this.httpGet(`${API}/api/providers`, this.headers, { signal, timeoutMs: 3000 })) as { data?: unknown };
+      const body = await this.httpGetJson<{ data?: unknown }>(`${API}/api/providers`, this.headers, { signal, timeoutMs: 3000 });
       const found = Array.isArray(body?.data) ? body.data.filter((s): s is string => typeof s === 'string' && /^[a-z0-9_-]{1,40}$/i.test(s)) : [];
       if (found.length) { list = found; servicesCache = { list, expires: Date.now() + SERVICES_TTL_MS }; }
     } catch { /* static list */ }
@@ -148,16 +149,16 @@ export class RivestreamExtractor extends BaseExtractor {
     if (CACHE_BUSTED.has(service.toLowerCase())) url += `&cb=${Math.floor(Date.now() / 3_000_000)}`;
     let answer: Answer;
     try {
-      answer = JSON.parse(await this.httpGet(url, this.headers, { signal, timeoutMs: 6000 })) as Answer;
+      answer = await this.httpGetJson<Answer>(url, this.headers, { signal, timeoutMs: 6000 });
     } catch { return null; }
     const d = answer?.data;
     const rows = (Array.isArray(d) ? d : d?.sources ?? []).filter(r => typeof r?.url === 'string' && r.url.startsWith('http'))
-      .sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
+      .sort(byQualityDesc);
     if (rows.length === 0) return null;
     const best = rows[0];
     // Headers come from the wrapper as given, then the real link is played without it.
-    const headers = proxyHeaders(best.url!) ?? { Referer: REFERER, 'User-Agent': KUNAI_UA };
-    if (!headers['User-Agent']) headers['User-Agent'] = KUNAI_UA;
+    const headers = proxyHeaders(best.url!) ?? { Referer: REFERER, 'User-Agent': BROWSER_UA };
+    if (!headers['User-Agent']) headers['User-Agent'] = BROWSER_UA;
     const streamUrl = unwrapProxyUrl(best.url!);
     const format = formatOf(streamUrl, best.format);
     // Every rendition the service listed (HLS ones too), when they are really different files.

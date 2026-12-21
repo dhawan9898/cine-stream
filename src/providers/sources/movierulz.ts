@@ -9,6 +9,7 @@ import { LANGUAGE_NAMES } from '../core/language.ts';
 import { isTheaterPrint } from '../core/printClassifier.ts';
 import { parseReleases, releasesOf, streamLinks, type Release } from './movierulzSite.ts';
 import { TtlStore } from '../core/ttlStore.ts';
+import { firstSuccess, setBounded, unlessAborted } from './common.ts';
 
 const PAGE_TIMEOUT_MS = 2500;
 const HOSTER_TIMEOUT_MS = 3500;
@@ -19,6 +20,11 @@ const PAGES_PER_WAVE = 8;
 const SIBLING_PAGE_SPREAD = 3;
 const FOUND_TTL_MS = 7 * 24 * 60 * 60_000;
 const NOT_FOUND_TTL_MS = 3 * 60 * 60_000;
+const ORIGIN_TIMEOUT_MS = 4000;
+// Listing pages and release pages kept for the session (lookups of other titles read them again).
+// Bounded so a long session does not keep every page it ever read.
+const LISTINGS_MAX = 600;
+const RELEASE_PAGES_MAX = 200;
 
 // Listing of a year's releases per language ("bollywood" is Hindi, "hollywood" English originals;
 // dubbed releases are listed under the language they are dubbed in).
@@ -78,19 +84,22 @@ export class MovierulzExtractor extends BaseExtractor {
     }
   }
 
-  /** The site's current address: the first of mainUrl / mirrors that answers, read from its own links. */
+  /**
+   * The site's current address, read from its own links on whichever of mainUrl / mirrors answers
+   * first (they all forward to it). Asked of every address at once: one at a time took up to 32 s
+   * when the first ones were down. Shared by every lookup, so it is not tied to the first one's signal.
+   */
   private siteOrigin(signal?: AbortSignal): Promise<string | null> {
-    this.origin ??= (async () => {
-      for (const base of [this.mainUrl, ...this.mirrors]) {
-        const body = await this.get(`${base}/`, `${base}/`, signal, 4000);
-        const own = body?.match(/href\s*=\s*["'](https?:\/\/[^"'/]*movierulz[^"'/]*)\/(?:category|language)\//i)?.[1];
-        if (own) return own;
-        if (signal?.aborted) break;
-      }
-      this.origin = null; // not reachable now: look again on the next title
-      return null;
-    })();
-    return this.origin;
+    if (!this.origin) {
+      const pending: Promise<string | null> = firstSuccess([...new Set([this.mainUrl, ...this.mirrors])].map(async base => {
+        const body = await this.get(`${base}/`, `${base}/`, undefined, ORIGIN_TIMEOUT_MS);
+        return body?.match(/href\s*=\s*["'](https?:\/\/[^"'/]*movierulz[^"'/]*)\/(?:category|language)\//i)?.[1] ?? null;
+      }));
+      // Not reachable now: look again on the next title.
+      void pending.then(own => { if (!own && this.origin === pending) this.origin = null; });
+      this.origin = pending;
+    }
+    return unlessAborted(this.origin, signal);
   }
 
   /**
@@ -111,7 +120,7 @@ export class MovierulzExtractor extends BaseExtractor {
         // Past its last page a category shows the site's latest releases instead: other years.
         return parseReleases(body, true, origin).filter(r => Math.abs(r.year - year) <= 1);
       })();
-      this.listings.set(key, pending);
+      setBounded(this.listings, key, pending, LISTINGS_MAX);
     }
     return pending;
   }
@@ -205,7 +214,7 @@ export class MovierulzExtractor extends BaseExtractor {
         if (body === null) this.pages.delete(release.url);
         return body ? streamLinks(body) : [];
       })();
-      this.pages.set(release.url, pending);
+      setBounded(this.pages, release.url, pending, RELEASE_PAGES_MAX);
     }
     return pending;
   }

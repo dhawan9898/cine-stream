@@ -32,7 +32,7 @@ const json = (body: unknown, status = 200) =>
 
 test('throws a clear error when the TMDB key is not configured', async () => {
   delete process.env.VITE_TMDB_API_KEY;
-  const core = await import('./cineHypeCore.ts?nokey');
+  const core = await import('./tmdb.ts?nokey');
   respondWith = () => json({ results: [] });
   await assert.rejects(core.searchMedia('matrix'), (err: unknown) => core.isTmdbKeyMissing(err));
   assert.equal(urls.length, 0, 'must not hit the network without a key');
@@ -42,7 +42,7 @@ test('throws a clear error when the TMDB key is not configured', async () => {
 
 test('maps search results and drops people / posterless entries', async () => {
   process.env.VITE_TMDB_API_KEY = 'test-key';
-  const core = await import('./cineHypeCore.ts?withkey');
+  const core = await import('./tmdb.ts?withkey');
   respondWith = () => json({
     results: [
       { id: 1, media_type: 'movie', title: 'The Matrix', poster_path: '/m.jpg', release_date: '1999-03-31', vote_average: 8.2345 },
@@ -59,7 +59,7 @@ test('maps search results and drops people / posterless entries', async () => {
 
 test('does not retry a non-retryable 4xx and surfaces the error', async () => {
   process.env.VITE_TMDB_API_KEY = 'test-key';
-  const core = await import('./cineHypeCore.ts?withkey');
+  const core = await import('./tmdb.ts?withkey');
   respondWith = () => json({}, 404);
   await assert.rejects(core.searchMedia('zzz-unique-404'), /404/);
   assert.equal(urls.length, 1);
@@ -67,7 +67,7 @@ test('does not retry a non-retryable 4xx and surfaces the error', async () => {
 
 test('posterSrcSet offers w185/w342/w500 for TMDB posters and leaves other URLs alone', async () => {
   process.env.VITE_TMDB_API_KEY = 'test-key';
-  const core = await import('./cineHypeCore.ts?withkey');
+  const core = await import('./tmdb.ts?withkey');
   const r = core.posterSrcSet('https://image.tmdb.org/t/p/w500/abc.jpg');
   assert.equal(r.src, 'https://image.tmdb.org/t/p/w342/abc.jpg');
   assert.match(r.srcSet!, /w185\/abc\.jpg 185w, .*w342\/abc\.jpg 342w, .*w500\/abc\.jpg 500w/);
@@ -76,15 +76,15 @@ test('posterSrcSet offers w185/w342/w500 for TMDB posters and leaves other URLs 
 });
 
 test('search: known titles first, unrated ones only when they are what was typed', async () => {
-  const { rankSearchResults } = await import('./cineHypeCore.ts');
-  const m = (title: string, voteCount: number) => ({ id: title.length, title, voteCount }) as unknown as import('./cineHypeCore.ts').MediaItem;
+  const { rankSearchResults } = await import('./tmdb.ts');
+  const m = (title: string, voteCount: number) => ({ id: title.length, title, voteCount }) as unknown as import('./tmdb.ts').MediaItem;
   const out = rankSearchResults([m('Interstellar Wanderer', 3), m('Interstellar', 38000), m('Lolita from Interstellar Space', 0), m('Interstellar', 0), m('Inside Interstellar', 40)], 'interstellar');
   assert.deepEqual(out.map(x => `${x.title}:${x.voteCount}`), ['Interstellar:38000', 'Inside Interstellar:40', 'Interstellar Wanderer:3', 'Interstellar:0']);
 });
 
 test('release filter: past and today are released, future / missing / malformed are not', async () => {
   process.env.VITE_TMDB_API_KEY = 'test-key';
-  const core = await import('./cineHypeCore.ts?withkey');
+  const core = await import('./tmdb.ts?withkey');
   const today = '2026-11-19';
   assert.equal(core.isReleased('2026-11-18', today), true);
   assert.equal(core.isReleased('2026-11-19', today), true);
@@ -97,7 +97,7 @@ test('release filter: past and today are released, future / missing / malformed 
 
 test('lists, search and discover leave out titles that are not out yet', async () => {
   process.env.VITE_TMDB_API_KEY = 'test-key';
-  const core = await import('./cineHypeCore.ts?withkey');
+  const core = await import('./tmdb.ts?withkey');
   const results = [
     { id: 11, media_type: 'movie', title: 'Out', poster_path: '/a.jpg', release_date: '2000-01-01', vote_count: 50 },
     { id: 12, media_type: 'movie', title: 'Out Later', poster_path: '/b.jpg', release_date: '2999-01-01', vote_count: 50 },
@@ -114,7 +114,7 @@ test('lists, search and discover leave out titles that are not out yet', async (
 
 test('unaired episodes and seasons are hidden', async () => {
   process.env.VITE_TMDB_API_KEY = 'test-key';
-  const core = await import('./cineHypeCore.ts?withkey');
+  const core = await import('./tmdb.ts?withkey');
   respondWith = () => json({ episodes: [
     { id: 1, episode_number: 1, season_number: 1, air_date: '2020-01-01' },
     { id: 2, episode_number: 2, season_number: 1, air_date: '2999-01-01' },
@@ -132,7 +132,7 @@ test('unaired episodes and seasons are hidden', async () => {
 
 test('a key TMDB rejects (401) is reported as a key problem and never leaks the key', async () => {
   process.env.VITE_TMDB_API_KEY = 'test-key';
-  const core = await import('./cineHypeCore.ts?withkey');
+  const core = await import('./tmdb.ts?withkey');
   respondWith = () => json({ status_message: 'Invalid API key' }, 401);
   await assert.rejects(core.searchMedia('rejected key probe'), (err: unknown) => {
     assert.ok(core.isTmdbKeyMissing(err));
@@ -142,7 +142,7 @@ test('a key TMDB rejects (401) is reported as a key problem and never leaks the 
 });
 
 test('imageSrcSet: backdrops offer 300/780/1280, posters keep poster sizes, others pass through', async () => {
-  const { imageSrcSet } = await import('./cineHypeCore.ts');
+  const { imageSrcSet } = await import('./tmdb.ts');
   const b = imageSrcSet('https://image.tmdb.org/t/p/w1280/abc.jpg', '96px');
   assert.equal(b.src, 'https://image.tmdb.org/t/p/w780/abc.jpg');
   assert.equal(b.srcSet, 'https://image.tmdb.org/t/p/w300/abc.jpg 300w, https://image.tmdb.org/t/p/w780/abc.jpg 780w, https://image.tmdb.org/t/p/w1280/abc.jpg 1280w');
@@ -155,7 +155,7 @@ test('imageSrcSet: backdrops offer 300/780/1280, posters keep poster sizes, othe
 });
 
 test('lists keep only what can be watched now: no unreleased titles, no films still in theatres', async () => {
-  const { onlyReleased, inTheatricalWindow, todayISO, THEATRICAL_WINDOW_DAYS } = await import('./cineHypeCore.ts');
+  const { onlyReleased, inTheatricalWindow, todayISO, THEATRICAL_WINDOW_DAYS } = await import('./tmdb.ts');
   const daysAgo = (n: number) => todayISO(new Date(Date.now() - n * 24 * 3600 * 1000));
   const items = [
     { id: 1, mediaType: 'movie', releaseDate: daysAgo(-10) },                          // not out yet
@@ -170,7 +170,7 @@ test('lists keep only what can be watched now: no unreleased titles, no films st
 });
 
 test('Where to watch: official services in the viewer region, subscription first, each once', async () => {
-  const { watchProvidersFor, deviceRegion } = await import('./cineHypeCore.ts');
+  const { watchProvidersFor, deviceRegion } = await import('./tmdb.ts');
   const raw = { results: {
     IN: {
       link: 'https://www.themoviedb.org/movie/1/watch?locale=IN',

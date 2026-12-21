@@ -12,6 +12,7 @@ import { reportError } from '../../services/errorReporter.ts';
 import type { ExtractParams, ExtractedStream, StreamExtractor } from '../core/types.ts';
 import { manifestOf } from '../core/manifest.ts';
 import { markBackground } from '../core/hostLimiter.ts';
+import { HttpError, isRateLimited } from '../core/http.ts';
 import { recordTiming } from '../service/timings.ts';
 import { isGoodEnough, normalizeLanguages, wantedLanguage } from './election.ts';
 import type { RacePlan } from './planner.ts';
@@ -55,6 +56,17 @@ export interface RaceDeps {
 }
 
 type Timer = ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * A provider failure that says nothing new about the provider's code: a cancellation, a rate limit
+ * (the host limiter already pauses the site), or the site's firewall refusing this network. These are
+ * not sent to the error report; anything else thrown is (a changed site, a bug).
+ */
+export function isExpectedProviderError(err: unknown): boolean {
+  if (isRateLimited(err)) return true;
+  if (err instanceof HttpError && err.edgeBlocked) return true;
+  return err instanceof Error && /abort|timeout/i.test(`${err.name} ${err.message}`);
+}
 
 export class Race {
   private readonly found: ExtractedStream[] = [];
@@ -215,10 +227,18 @@ export class Race {
   private runProvider(provider: StreamExtractor): void {
     const { params } = this;
     const limitMs = manifestOf(provider).costHint === 'multi-hop' ? this.limits.multiHopTimeoutMs : this.limits.providerTimeoutMs;
+    // Each provider gets its own signal, cancelled with the race or when its time is up. Before, a
+    // provider past its time was only no longer waited for: it kept walking lanes and pages (and spending
+    // host budget other lookups needed) until the whole race ended.
+    const own = new AbortController();
+    const cancel = () => own.abort();
+    if (this.ctl.signal.aborted) own.abort();
+    else this.ctl.signal.addEventListener('abort', cancel, { once: true });
+    if (params.sniffBackground) markBackground(own.signal);
     let timer: Timer;
-    const timeout = new Promise<null>(r => { timer = setTimeout(() => r(null), limitMs); });
+    const timeout = new Promise<null>(r => { timer = setTimeout(() => { r(null); own.abort(); }, limitMs); });
     const startedAt = Date.now();
-    const call: ExtractParams = { ...params, signal: this.ctl.signal };
+    const call: ExtractParams = { ...params, signal: own.signal };
     // Providers that report every server/lane they found hand all of them over (alternates for the
     // player); the rest give their single best.
     const attempt = (async (): Promise<ExtractedStream[]> => {
@@ -229,10 +249,8 @@ export class Race {
 
     Promise.race([attempt, timeout])
       .catch(err => {
-        // Thrown, not just "nothing found": a broken provider or site. Cancelled ones (another provider
-        // already won) and rate limits (the host limiter already gives the site its pause) are expected.
-        const expected = err instanceof Error && (/abort/i.test(err.name + err.message) || /\b429\b|rate limited/i.test(err.message));
-        if (!this.ctl.signal.aborted && !expected) {
+        // Thrown, not just "nothing found": a broken provider or site (see isExpectedProviderError).
+        if (!own.signal.aborted && !isExpectedProviderError(err)) {
           reportError('provider', err, { provider: provider.id, title: params.title, id: params.id, type: params.type, season: params.season, episode: params.episode, ms: Date.now() - startedAt });
         }
         return null;
@@ -270,6 +288,7 @@ export class Race {
         }
       })
       .finally(() => {
+        this.ctl.signal.removeEventListener('abort', cancel);
         this.pendingExtract--;
         this.sniffs.pump();
         this.maybeFinish();

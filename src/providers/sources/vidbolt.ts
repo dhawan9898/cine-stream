@@ -5,8 +5,9 @@
 // Each answer names one server; asking again with it excluded gives the next one.
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, ExtractParams, SourceManifest } from '../core/types.ts';
-import { KUNAI_UA, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
+import { byQualityDesc, formatOf, titlePath, toSubtitles } from './common.ts';
 import { traceNote } from '../core/trace.ts';
+import { BROWSER_UA } from '../core/http.ts';
 
 const ORIGIN = 'https://vidbolt.pro';
 const MAX_SERVER_STEPS = 6;
@@ -22,7 +23,7 @@ interface VidboltAnswer {
 
 /** VidBolt's own player page for a title (also where its API token comes from). */
 export function vidboltWatchPage(type: 'movie' | 'tv', id: number, season = 1, episode = 1): string {
-  return type === 'tv' ? `${ORIGIN}/embed/tv/${id}/${season}/${episode}` : `${ORIGIN}/embed/movie/${id}`;
+  return `${ORIGIN}/embed/${titlePath({ id, type, season, episode })}`;
 }
 
 export class VidBoltExtractor extends BaseExtractor {
@@ -36,24 +37,24 @@ export class VidBoltExtractor extends BaseExtractor {
     const page = vidboltWatchPage(type, id, season, episode);
     const token = await this.token(page, signal);
     const excluded: string[] = [];
-    const headers = { Accept: '*/*', Origin: ORIGIN, Referer: `${ORIGIN}/`, 'User-Agent': KUNAI_UA };
+    const headers = { Accept: '*/*', Origin: ORIGIN, Referer: `${ORIGIN}/`, 'User-Agent': BROWSER_UA };
 
     for (let step = 0; step < MAX_SERVER_STEPS; step++) {
       if (signal?.aborted) return null;
       const q = new URLSearchParams({ type, id: String(id) });
       if (type === 'tv') { q.set('season', String(season)); q.set('episode', String(episode)); }
       if (excluded.length) q.set('exclude', excluded.join(','));
-      const body = await this.httpGet(`${ORIGIN}/api/resolve?${q}`, {
-        Accept: 'application/json', Referer: page, 'Sec-Fetch-Site': 'same-origin', 'User-Agent': KUNAI_UA,
+      const answer = await this.httpGetJson<VidboltAnswer>(`${ORIGIN}/api/resolve?${q}`, {
+        Accept: 'application/json', Referer: page, 'Sec-Fetch-Site': 'same-origin', 'User-Agent': BROWSER_UA,
         ...(token ? { 'x-vb-token': token } : {})
       }, { signal, timeoutMs: 8000 });
-      const stream = (JSON.parse(body) as VidboltAnswer)?.stream;
+      const stream = answer?.stream;
       const server = stream?.server?.trim();
       if (!stream || !server || excluded.includes(server)) break;
       excluded.push(server);
 
       const rows = (stream.sources ?? []).filter(s => s.url?.startsWith('http'));
-      rows.sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
+      rows.sort(byQualityDesc);
       const subtitles = toSubtitles((stream.subtitles ?? []).map(s => ({ url: s.url, lang: s.lang, label: s.label })));
       for (const row of rows.slice(0, 2)) {
         const found: ExtractedStream = {
@@ -72,7 +73,7 @@ export class VidBoltExtractor extends BaseExtractor {
   /** The page's API token. Without one the API still answers for some titles, so a miss is not fatal. */
   private async token(page: string, signal?: AbortSignal): Promise<string | undefined> {
     try {
-      const html = await this.httpGet(page, { Accept: 'text/html,*/*;q=0.8', 'User-Agent': KUNAI_UA }, { signal, timeoutMs: 6000 });
+      const html = await this.httpGet(page, { Accept: 'text/html,*/*;q=0.8', 'User-Agent': BROWSER_UA }, { signal, timeoutMs: 6000 });
       return /\bwindow\.__vbTok\s*=\s*["']([^"']{8,256})["']/.exec(html)?.[1];
     } catch {
       return undefined;

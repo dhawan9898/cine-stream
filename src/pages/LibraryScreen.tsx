@@ -1,7 +1,7 @@
 // LibraryScreen.tsx - Watch history and My List.
 import React, { useEffect, useState } from 'react';
 import { Bookmark, Clock, Download, Play, Trash2, X } from 'lucide-react';
-import type { MediaItem } from '../providers/cineHypeCore.ts';
+import type { MediaItem } from '../services/tmdb.ts';
 import {
   clearWatchHistory,
   getBookmarks,
@@ -18,7 +18,7 @@ import type { DownloadRecord } from '../services/downloadService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '../services/hapticsService.ts';
 import { EmptyState } from 'streamkit/ui/EmptyState.tsx';
-import { imageSrcSet } from '../providers/cineHypeCore.ts';
+import { imageSrcSet } from '../services/tmdb.ts';
 
 interface LibraryScreenProps {
   onPlayMedia: (item: MediaItem, season?: number, episode?: number) => void;

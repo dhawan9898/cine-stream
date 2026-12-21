@@ -4,6 +4,7 @@ import type { StreamExtractor, ExtractedStream, ExtractParams, ExtractorSubtitle
 import { BROWSER_UA, http, type RequestOptions } from '../core/http.ts';
 import { PLAYLIST_MEMO_MS } from '../core/streamCheck.ts';
 import { discover, pickBest, type FoundStream } from '../core/streamDiscovery.ts';
+import { isPreviewClip } from './common.ts';
 
 const PROBE_TIMEOUT_MS = 3500;
 
@@ -28,6 +29,14 @@ export function looksLikeMediaSegment(b: Uint8Array): boolean {
   return false;
 }
 
+/** A site answered a JSON request with something else: usually an HTML block or maintenance page. */
+export class NotJsonError extends Error {
+  constructor(host: string, body: string) {
+    super(`${host}: answer is not JSON (${body.slice(0, 40).replace(/\s+/g, ' ').trim() || 'empty'})`);
+    this.name = 'NotJsonError';
+  }
+}
+
 export abstract class BaseExtractor implements StreamExtractor {
   abstract id: string;
   abstract name: string;
@@ -45,6 +54,21 @@ export abstract class BaseExtractor implements StreamExtractor {
   // for one provider's network without touching the others.
   protected httpGet(url: string, headers: Record<string, string> = {}, options: Omit<RequestOptions, 'headers'> = {}): Promise<string> {
     return http.text(url, { ...options, headers });
+  }
+
+  /**
+   * GET and parse JSON. A site that answers with something else (a block page, a maintenance page)
+   * throws a short error that names the host, instead of a bare SyntaxError from deep in the parser.
+   */
+  protected async httpGetJson<T>(url: string, headers: Record<string, string> = {}, options: Omit<RequestOptions, 'headers'> = {}): Promise<T> {
+    const body = await this.httpGet(url, headers, options);
+    try {
+      return JSON.parse(body) as T;
+    } catch {
+      let host = '?';
+      try { host = new URL(url).hostname; } catch { /* keep '?' */ }
+      throw new NotJsonError(host, body);
+    }
   }
 
   protected httpPostJson(url: string, body: unknown, headers: Record<string, string> = {}, options: Omit<RequestOptions, 'headers'> = {}): Promise<string> {
@@ -69,8 +93,7 @@ export abstract class BaseExtractor implements StreamExtractor {
    */
   protected async probe(stream: { url: string; format: StreamFormat; headers?: Record<string, string> }, signal?: AbortSignal, deep = this.manifest?.deepProbe ?? false): Promise<boolean> {
     if (signal?.aborted) return false;
-    // Reject preview clips, samples, and trailers so full movies are never cut off early
-    if (/preview|_preview|preview\.m3u8|_trailer|trailer\.m3u8/i.test(stream.url)) return false;
+    if (isPreviewClip(stream.url)) return false;
     try {
       if (stream.format === 'mp4') {
         await this.httpGet(stream.url, { ...stream.headers, Range: 'bytes=0-1' }, { signal, timeoutMs: PROBE_TIMEOUT_MS });

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, WifiOff, PlayCircle, AlertTriangle } from 'lucide-react';
 import { StreamLoading } from './StreamLoading.tsx';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
-import { getTVSeasonEpisodes, type MediaItem, type EpisodeItem } from '../providers/cineHypeCore.ts';
+import { getTVSeasonEpisodes, type MediaItem, type EpisodeItem } from '../services/tmdb.ts';
 import { isMeteredConnection, maxHeightFor } from '../services/trackMenus.ts';
 import { subtitlesForPlayer, applyPreferredQuality, chooseStartAudio } from '../services/playbackPrefs.ts';
 import { getResumePositionMs, getUserPreferences, saveWatchProgress } from '../services/historyService.ts';

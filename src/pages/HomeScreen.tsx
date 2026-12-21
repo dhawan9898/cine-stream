@@ -4,7 +4,7 @@
 import React, { useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown, X, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
-import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverMedia, type MediaItem, imageSrcSet } from '../providers/cineHypeCore.ts';
+import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverMedia, type MediaItem, imageSrcSet } from '../services/tmdb.ts';
 import { getWatchHistory, getBookmarks, removeWatchHistory, subscribeLibraryChanges, type WatchHistoryItem } from '../services/historyService.ts';
 import {
   ON_THE_AIR,

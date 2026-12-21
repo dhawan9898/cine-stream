@@ -6,6 +6,7 @@
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, ExtractParams } from '../core/types.ts';
 import { safeUrl, type ApiProviderSpec } from '../core/providerConfig.ts';
+import { formatOf } from './common.ts';
 
 /** Reads `a.b.0.c` out of parsed JSON. */
 export function readPath(data: unknown, path: string): unknown {
@@ -45,13 +46,13 @@ export class ApiExtractor extends BaseExtractor {
     const url = this.urlFor(params);
     if (!url) return null;
     try {
-      const body = await this.httpGet(url, { Accept: 'application/json', ...(this.spec.headers ?? {}) }, { signal: params.signal });
-      const stream = readPath(JSON.parse(body), this.spec.streamPath);
+      const data = await this.httpGetJson<unknown>(url, { Accept: 'application/json', ...(this.spec.headers ?? {}) }, { signal: params.signal });
+      const stream = readPath(data, this.spec.streamPath);
       const streamUrl = safeUrl(typeof stream === 'string' ? stream : undefined);
       if (!streamUrl) return null;
       return {
         url: streamUrl,
-        format: this.spec.format ?? (/\.mpd(\?|$)/i.test(streamUrl) ? 'dash' : /\.mp4(\?|$)/i.test(streamUrl) ? 'mp4' : 'hls'),
+        format: this.spec.format ?? formatOf(streamUrl),
         headers: this.spec.streamHeaders,
         serverId: this.id,
         serverName: this.name

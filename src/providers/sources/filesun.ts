@@ -55,7 +55,7 @@ export class FileSunExtractor extends BaseExtractor {
     if (!title.trim() || !year) { traceNote(this.id, 'needs a title and year'); return null; }
     const q = new URLSearchParams({ title: title.trim(), year: String(year), type });
     if (type === 'tv') { q.set('seasonId', String(season)); q.set('episodeId', String(episode)); }
-    const lookup = JSON.parse(await this.httpGet(`${LOOKUP}?${q}`, { ...ATLANTIC, Accept: 'application/json' }, { signal, timeoutMs: 8000 })) as Lookup;
+    const lookup = await this.httpGetJson<Lookup>(`${LOOKUP}?${q}`, { ...ATLANTIC, Accept: 'application/json' }, { signal, timeoutMs: 8000 });
     if (lookup?.found !== true || !Array.isArray(lookup.embeds)) { traceNote(this.id, 'lookup: not found'); return null; }
     const embed = httpsUrl(lookup.embeds.find(e => e?.name === 'FileSuN')?.url);
     if (!embed || embed.origin !== EMBED_ORIGIN || !/^\/embed-[a-z0-9]+\.html$/i.test(embed.pathname)) {

@@ -6,12 +6,7 @@
 // fails (and GitHub mails the repository owner) when a provider that should give direct streams
 // gives none - usually the site has moved or changed, which provider-config.json or a release fixes.
 import { appendFileSync, writeFileSync } from 'node:fs';
-import { MovierulzExtractor } from '../src/providers/sources/movierulz.ts';
-import { FlixeoExtractor } from '../src/providers/sources/flixeo.ts';
-import { VidLinkExtractor } from '../src/providers/sources/vidlink.ts';
-import { VidRockExtractor } from '../src/providers/sources/vidrock.ts';
-import { RivestreamExtractor } from '../src/providers/sources/rivestream.ts';
-import { MovyExtractor } from '../src/providers/sources/movy.ts';
+import { publicSources } from '../src/providers/sources/catalog.ts';
 import type { StreamExtractor } from '../src/providers/core/types.ts';
 import { BaseExtractor } from '../src/providers/sources/base.ts';
 import { HttpError } from '../src/providers/core/http.ts';
@@ -42,20 +37,21 @@ const REGIONAL: Title[] = [
   { name: 'Maharaja', id: 1160018, type: 'movie', year: 2024, language: 'ta' }
 ];
 
-// `direct`: the provider is expected to hand out a playable stream by itself (no WebView needed).
-const providers: Array<{ extractor: StreamExtractor; direct: boolean; titles: Title[] }> = [
-  { extractor: new VidLinkExtractor(), direct: true, titles: WORLD },
-  { extractor: new VidRockExtractor(), direct: true, titles: WORLD },
-  { extractor: new RivestreamExtractor(), direct: true, titles: WORLD },
-  { extractor: new MovyExtractor(), direct: true, titles: WORLD },
-  { extractor: new MovierulzExtractor(), direct: true, titles: REGIONAL },
-  { extractor: new FlixeoExtractor(), direct: false, titles: WORLD }
-];
+// Every public source in the catalog (sources/catalog.ts), so a new provider is checked from its first
+// day. `direct`: expected to hand out a playable stream by itself (no WebView needed). An unverified
+// provider is reported but does not fail the run until it has proven itself on the live sites.
+const providers: Array<{ extractor: StreamExtractor; direct: boolean; verified: boolean; titles: Title[] }> = publicSources().map(s => ({
+  extractor: s.create(),
+  direct: s.direct,
+  verified: s.verified,
+  titles: s.focus === 'regional' ? REGIONAL : s.focus === 'both' ? [...WORLD, ...REGIONAL] : WORLD
+}));
 
 const rows: string[] = [];
 let broken = 0;
 let blocked = 0;
-for (const { extractor, direct, titles } of providers) {
+let unverifiedFailing = 0;
+for (const { extractor, direct, verified, titles } of providers) {
   let directs = 0;
   let answers = 0;
   const notes: string[] = [];
@@ -80,12 +76,13 @@ for (const { extractor, direct, titles } of providers) {
   // is reported but does not fail the run (the app on a phone is usually let through).
   const isBlocked = !ok && seen.edge > 0 && seen.other === 0;
   if (isBlocked) { blocked++; notes.push(`refused by the site's firewall ${seen.edge}x from this network`); }
+  else if (!ok && !verified) { unverifiedFailing++; notes.push('unverified provider: reported, not counted as broken'); }
   else if (!ok) broken++;
-  const status = ok ? 'OK  ' : isBlocked ? 'BLKD' : 'FAIL';
+  const status = ok ? 'OK  ' : isBlocked ? 'BLKD' : verified ? 'FAIL' : 'NEW ';
   const line = `${status} ${extractor.id.padEnd(11)} ${direct ? `${directs}/${titles.length} direct` : `${answers}/${titles.length} answered`}`;
   console.log(line);
   notes.forEach(n => console.log(`       ${n}`));
-  rows.push(`| ${ok ? '✅' : isBlocked ? '🚧' : '❌'} | ${extractor.id} | ${direct ? `${directs}/${titles.length} direct` : `${answers}/${titles.length} answered`} | ${notes.join('<br>')} |`);
+  rows.push(`| ${ok ? '✅' : isBlocked ? '🚧' : verified ? '❌' : '🆕'} | ${extractor.id} | ${direct ? `${directs}/${titles.length} direct` : `${answers}/${titles.length} answered`} | ${notes.join('<br>')} |`);
 }
 
 const report = `## CineStream providers\n\n| | Provider | Result | Details |\n|---|---|---|---|\n${rows.join('\n')}\n`;
@@ -95,6 +92,7 @@ if (process.env.HEALTH_REPORT) {
   const brokenIds = rows.filter(r => r.startsWith('| ❌')).map(r => r.split('|')[2].trim());
   writeFileSync(process.env.HEALTH_REPORT, `${brokenIds.length ? `**Not giving streams:** ${brokenIds.join(', ')}\n\n` : ''}${report}`);
 }
+if (unverifiedFailing) console.log(`\n${unverifiedFailing} unverified provider(s) gave nothing (not counted as broken)`);
 if (blocked) console.log(`\n${blocked} provider(s) refused this network at the firewall (not counted as broken)`);
 console.log(broken ? `\n${broken} provider(s) are not giving streams` : '\nNo provider is broken');
 process.exit(broken ? 1 : 0);

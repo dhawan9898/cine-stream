@@ -2,8 +2,8 @@
 // poster grids (browse pages, More Like This). Same squircle poster, sheen and
 // bouncy press feel as AniStream's tiles.
 import React, { memo, useEffect, useRef } from 'react';
-import type { MediaItem } from '../providers/cineHypeCore.ts';
-import { prefetchMediaDetails, posterSrcSet } from '../providers/cineHypeCore.ts';
+import type { MediaItem } from '../services/tmdb.ts';
+import { prefetchMediaDetails, posterSrcSet } from '../services/tmdb.ts';
 import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 import { hapticMedium } from '../services/hapticsService.ts';
 import { openPreview } from '../services/previewService.ts';
