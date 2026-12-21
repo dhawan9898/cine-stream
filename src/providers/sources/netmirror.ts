@@ -12,9 +12,10 @@
 // A client the site does not trust gets "status: otp", or a teaser video (id 220884) in place of the
 // title; both count as "nothing here".
 import { BaseExtractor } from './base.ts';
-import type { ExtractedStream, ExtractParams, SourceManifest } from '../core/types.ts';
+import type { AudioVariant, ExtractedStream, ExtractParams, SourceManifest } from '../core/types.ts';
 import { setBounded, unlessAborted } from './common.ts';
 import { traceNote } from '../core/trace.ts';
+import { LANGUAGE_NAMES, languageName } from '../core/language.ts';
 
 /** The three catalogs, by the site's `Ott` header. */
 export type NetMirrorOtt = 'nf' | 'pv' | 'hs';
@@ -59,15 +60,39 @@ export function titleKey(text: string | undefined): string {
   return (text ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '');
 }
 
+/** A search hit for the title asked for; `language` when the site lists each dub as its own title ("Salaar (Telugu )"). */
+export interface Hit { id: string; language?: string }
+
+/** A title without a trailing "(Telugu)" dub marker, and that marker's language. */
+export function splitDubMarker(text: string | undefined): { title: string; language?: string } {
+  const t = (text ?? '').trim();
+  const m = t.match(/^(.*?)\s*\(\s*([A-Za-z]+)\s*\)$/);
+  const language = m ? languageName(m[2]) : undefined;
+  return language ? { title: m![1], language } : { title: t };
+}
+
 /** Search hits whose title is the one asked for (or its original-language title), in the site's order. */
-export function matchingHits(answer: SearchAnswer | undefined, titles: (string | undefined)[]): string[] {
+export function matchingHits(answer: SearchAnswer | undefined, titles: (string | undefined)[]): Hit[] {
   const keys = new Set(titles.map(titleKey).filter(Boolean));
-  const out: string[] = [];
-  for (const hit of answer?.searchResult ?? []) {
-    const id = hit.id == null ? '' : String(hit.id);
-    if (id && keys.has(titleKey(hit.t)) && !out.includes(id)) out.push(id);
+  const out: Hit[] = [];
+  for (const row of answer?.searchResult ?? []) {
+    const id = row.id == null ? '' : String(row.id);
+    const { title, language } = splitDubMarker(row.t);
+    if (id && keys.has(titleKey(title)) && !out.some(h => h.id === id)) out.push(language ? { id, language } : { id });
   }
   return out;
+}
+
+/**
+ * Which hit plays and which become the other audio choices. Dub-marked hits of one title are one
+ * film; the one in the title's own language plays, else the first. Unmarked hits are separate
+ * candidates (remakes, same-named films) and are told apart by the post's year.
+ */
+export function splitLanguages(hits: Hit[], wanted: string | undefined): { main: Hit; others: Hit[] } | null {
+  const dubs = hits.filter(h => h.language);
+  if (dubs.length < 2) return hits.length ? { main: hits[0], others: [] } : null;
+  const main = dubs.find(h => h.language === wanted) ?? dubs[0];
+  return { main, others: dubs.filter(h => h !== main) };
 }
 
 /** The number in "Season 2", "S2", "E05", 3. */
@@ -106,6 +131,10 @@ export function playableLink(answer: PlayerAnswer | undefined): { url: string; r
 /** Catalog order for a title: Hotstar first for Indian-language titles, Netflix first otherwise. */
 export function ottOrder(language: string | undefined): NetMirrorOtt[] {
   return language && INDIAN_LANGUAGES.includes(language) ? ['hs', 'pv', 'nf'] : ['nf', 'pv', 'hs'];
+}
+
+function playHeaders(referer: string): Record<string, string> {
+  return { Referer: referer, Origin: new URL(referer).origin };
 }
 
 // ---- the source -------------------------------------------------------------------------
@@ -155,18 +184,23 @@ export class NetMirrorSource extends BaseExtractor {
     const get = <T>(path: string) => this.httpGetJson<T>(`${base}/newtv/${path}`, headers, { signal, timeoutMs: REQUEST_TIMEOUT_MS });
 
     const search = await get<SearchAnswer>(`search.php?s=${encodeURIComponent(params.title!)}`);
-    const hits = matchingHits(search, [params.title, params.originalTitle]).slice(0, 3);
-    if (!hits.length) return null;
+    const hits = matchingHits(search, [params.title, params.originalTitle]);
+    const wanted = params.language ? LANGUAGE_NAMES[params.language] : undefined;
+    const split = splitLanguages(hits, wanted);
+    if (!split) return null;
+    // Dubs of one film share its post: the main one is checked; otherwise each candidate in turn.
+    const candidates = split.others.length ? [split.main] : hits.slice(0, 3);
 
     let postId: string | undefined;
     let post: PostAnswer | undefined;
-    for (const id of hits) {
+    for (const { id } of candidates) {
       const key = `${ott}:${id}`;
       const p = this.posts.get(key) ?? await get<PostAnswer>(`post.php?id=${encodeURIComponent(id)}`);
       setBounded(this.posts, key, p, POST_CACHE_MAX);
       if (postFits(p, type, params.year)) { postId = id; post = p; break; }
     }
     if (!postId || !post) { traceNote(this.id, `${OTT_NAMES[ott]}: no hit of the right kind and year`); return null; }
+    const mainLanguage = split.others.length ? split.main.language : undefined;
 
     let playId = postId;
     if (type === 'tv') {
@@ -184,13 +218,26 @@ export class NetMirrorSource extends BaseExtractor {
 
     const link = playableLink(await get<PlayerAnswer>(`player.php?id=${encodeURIComponent(playId)}`));
     if (!link) { traceNote(this.id, `${OTT_NAMES[ott]}: player refused (verification or teaser)`); return null; }
-    const referer = link.referer ?? `${base}/`;
-    const streamHeaders: Record<string, string> = { Referer: referer, Origin: new URL(referer).origin };
     const stream: ExtractedStream = {
-      url: link.url, format: 'hls', headers: streamHeaders, revalidateAfterMs: this.manifest.linkTtlMs,
+      url: link.url, format: 'hls', headers: playHeaders(link.referer ?? `${base}/`), revalidateAfterMs: this.manifest.linkTtlMs,
       serverId: this.id, serverName: `${this.name} ${OTT_NAMES[ott]}`
     };
     if (!(await this.probe(stream, signal))) { traceNote(this.id, `${OTT_NAMES[ott]}: stream did not load`); return null; }
+    if (mainLanguage) stream.languages = [mainLanguage];
+    if (type === 'movie' && split.others.length) {
+      // The other dubs, each its own playlist; one that is refused is left out.
+      const audios = await Promise.all(split.others.map(async (hit): Promise<AudioVariant | null> => {
+        try {
+          const other = playableLink(await get<PlayerAnswer>(`player.php?id=${encodeURIComponent(hit.id)}`));
+          return other ? { label: hit.language!, language: hit.language!, url: other.url, headers: playHeaders(other.referer ?? `${base}/`) } : null;
+        } catch (e) {
+          if (signal?.aborted) throw e;
+          return null;
+        }
+      }));
+      const found = audios.filter((a): a is AudioVariant => a !== null);
+      if (found.length) stream.audios = found;
+    }
     return stream;
   }
 
