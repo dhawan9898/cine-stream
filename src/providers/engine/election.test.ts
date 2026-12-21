@@ -141,3 +141,15 @@ test('a theatrical 1080p does not end the race: an original print arriving later
   const all = await reg.resolveAllStreams({ id: 9, type: 'movie', fresh: true, allowSniff: false });
   assert.equal((await reg.resolveBestStream({ id: 9, type: 'movie' }, all))?.serverId, 'web');
 });
+
+test('playback record: a provider whose streams keep failing once playing goes after the others of the same print and language', () => {
+  const flaky = s('a', { height: 1080 });
+  const steady = s('b', { height: 720 });
+  const demotedCtx = electionContext('en', { providerOrder: () => [0], demoted: id => id === 'a' });
+  assert.equal(elect([flaky, steady], ctx('en'))?.serverId, 'a', 'without a record, resolution decides');
+  assert.equal(elect([flaky, steady], demotedCtx)?.serverId, 'b');
+  // It never beats the print or language rules: a demoted original still beats a theatre print.
+  const cam = s('c', { height: 1080, releaseName: 'Film (2025) HDCAM' });
+  assert.equal(elect([flaky, cam], demotedCtx)?.serverId, 'a');
+  assert.equal(elect([flaky], demotedCtx)?.serverId, 'a', 'still played when it is all there is');
+});
