@@ -27,6 +27,7 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
 | | `speculation.ts` | Whether a background lookup may use the WebView sniffer (data saver, battery, visibility) |
 | | `revalidator.ts` | While the app is idle, re-checks saved links; a dead one is queued for a fresh lookup |
 | | `serverOptions.ts` | **Pure.** The player's Servers tile: one row per provider with a playable stream (audio tracks, qualities, health index from how fast its stream was found and the provider's learned success rate) |
+| | `healthCheck.ts` | Settings > Sources > Provider Health Check: asks every provider for one title on the phone (nothing raced, nothing recorded into learned health) and reports per stream its qualities, audio languages, subtitles, server response time and download speed against the video's bitrate |
 | | `serverPicks.ts` | The server the viewer picked by hand for a show: asked first for its next episodes, dropped when that server's stream fails |
 | | `subtitles.ts`, `timings.ts` | External subtitles (OpenSubtitles), per-phase timings for Settings |
 | engine | `registry.ts` | The provider list (`sources/catalog.ts` + remote config), learned health, last-good provider; plans, runs, checks and elects |
@@ -131,6 +132,8 @@ for the site's own release title (it is how a theatrical print is told).
 - Live: `scripts/health-check.ts` (daily, a few titles per provider; every public source in
   `catalog.ts`, unverified ones reported without failing the run) and the provider benchmark in `bench/`
   (every provider against 400+ titles in `bench/titles/`, Indian regional and world; see `bench/README.md`).
+- On the phone: Settings > Sources > Provider Health Check (`service/healthCheck.ts`) runs every provider
+  for a title the viewer picks, on the phone's own network, with the WebView sniffer for player pages.
 
 ## Open questions
 
