@@ -71,7 +71,9 @@ export class AllmovielandExtractor extends BaseExtractor {
   mainUrl = SITE;
   manifest = {
     idKind: 'search', costHint: 'multi-hop', priorMs: 5000, trust: 'scraper',
-    strongFor: { languages: ['hi', 'ta', 'te', 'ml', 'kn', 'bn'] }, linkTtlMs: 10 * 60_000
+    strongFor: { languages: ['hi', 'ta', 'te', 'ml', 'kn', 'bn'] }, linkTtlMs: 10 * 60_000,
+    // The site answers 429 to parallel lookups (seen in the benchmark).
+    maxConcurrent: 1
   } satisfies SourceManifest;
 
   private page(url: string, referer: string, signal?: AbortSignal): Promise<string> {
