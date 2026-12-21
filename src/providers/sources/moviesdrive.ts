@@ -85,6 +85,7 @@ export class MoviesDriveExtractor extends BaseExtractor {
     const { type, signal } = params;
     if (type !== 'movie' || !params.title) return null; // the site's series are season packs
     const imdb = await imdbIdOf(params.id, 'movie');
+    if (!imdb) traceNote(this.id, 'no IMDb id for the title');
     if (!imdb || signal?.aborted) return null;
     const base = this.mainUrl.replace(/\/+$/, '');
 

@@ -58,7 +58,9 @@ export class MovieBoxExtractor extends BaseExtractor {
   mainUrl = API;
   manifest = {
     idKind: 'search', costHint: 'multi-hop', priorMs: 4000, trust: 'scraper',
-    strongFor: { languages: ['hi', 'te', 'ta', 'ml', 'kn'] }, linkTtlMs: 30 * 60_000
+    strongFor: { languages: ['hi', 'te', 'ta', 'ml', 'kn'] }, linkTtlMs: 30 * 60_000,
+    // Its search answers 429 (and stays closed for minutes) to more than one lookup at a time.
+    maxConcurrent: 1
   } satisfies SourceManifest;
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {

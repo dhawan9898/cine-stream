@@ -87,6 +87,7 @@ export class AllmovielandExtractor extends BaseExtractor {
     const { signal } = params;
     if (!params.title) return [];
     const imdb = await imdbIdOf(params.id, params.type);
+    if (!imdb) traceNote(this.id, 'no IMDb id for the title');
     if (!imdb || signal?.aborted) return [];
     const base = this.mainUrl.replace(/\/+$/, '');
 

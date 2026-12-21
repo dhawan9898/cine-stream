@@ -10,6 +10,8 @@ export const CINEHYPE_TMDB_KEY: string =
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_TMDB_API_KEY) ||
   // CLI test scripts run under Node, where Vite's import.meta.env does not exist.
   (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.VITE_TMDB_API_KEY ||
+  // The provider benchmark's name for it (bench/run.ts, the CI secret).
+  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.TMDB_API_KEY ||
   '';
 /** Whether this build was given a TMDB key; without one the catalog (lists, search, details) cannot load. */
 export const hasTmdbKey = (): boolean => CINEHYPE_TMDB_KEY.length > 0;
