@@ -12,6 +12,7 @@ import { VidBoltExtractor } from './vidbolt.ts';
 import { MoanaTvExtractor } from './moanatv.ts';
 import { FileSunExtractor } from './filesun.ts';
 import { FlixHQSource } from './flixhq.ts';
+import { NetMirrorSource } from './netmirror.ts';
 
 export interface SourceEntry {
   id: string;
@@ -45,6 +46,8 @@ export const SOURCES: readonly SourceEntry[] = [
   { id: 'filesun', create: () => new FileSunExtractor(), focus: 'world', direct: true, verified: false },
   // Lobster's source, restored in 4.2.0: embeds only (sniffed in the app), theatre-print titles skipped.
   { id: 'flixhq2', create: () => new FlixHQSource(), focus: 'world', direct: false, verified: false },
+  // Netflix / Prime Video / Hotstar mirror (OTT web releases, Indian audio tracks), added in 4.3.0.
+  { id: 'netmirror', create: () => new NetMirrorSource(), focus: 'both', direct: true, verified: false },
   // mov-cli's jellyplex idea: the viewer's own Jellyfin server, when they set one up (Settings).
   { id: 'jellyfin', create: () => new JellyfinSource(), focus: 'both', direct: true, verified: true, selfHosted: true }
 ];
