@@ -7,7 +7,7 @@ import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, ExtractorSubtitle, SourceManifest, ExtractParams } from '../core/types.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
 import { isRateLimited } from '../core/http.ts';
-import { traceNote } from '../core/trace.ts';
+import { restingNote, traceNote } from '../core/trace.ts';
 
 const ENC_DEC = 'https://enc-dec.app/api/enc-vidlink';
 const ORIGIN = 'https://vidlink.pro';
@@ -79,10 +79,10 @@ export class VidLinkExtractor extends BaseExtractor {
     if (hit && hit.expires > Date.now()) return hit.value;
     // enc-dec.app is a third party VidLink cannot work without: while it is down (or refusing us) its
     // host is closed for a while, and VidLink answers nothing at once instead of timing out on every title.
-    if (hostLimiter.isClosed(ENC_DEC)) { traceNote(this.id, 'enc-dec.app resting after a failure'); return null; }
+    if (hostLimiter.isClosed(ENC_DEC)) { traceNote(this.id, restingNote('enc-dec.app', hostLimiter.closedForMs(ENC_DEC))); return null; }
     let value: string | undefined;
     try {
-      const body = await this.httpGet(`${ENC_DEC}?text=${tmdbId}`, { Accept: 'application/json' }, { signal, timeoutMs: 4000 });
+      const body = await this.httpGet(`${ENC_DEC}?text=${tmdbId}`, { Accept: 'application/json' }, { signal, timeoutMs: 8000 });
       value = JSON.parse(body)?.result;
       if (!value) traceNote(this.id, `enc-dec.app: no result (${body.slice(0, 80).replace(/\s+/g, ' ')})`);
     } catch (e) {

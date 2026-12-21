@@ -19,3 +19,14 @@ export function setTraceSink(next: TraceSink | null): void {
 export function traceNote(providerId: string, note: string): void {
   sink?.(providerId, note);
 }
+
+/** The note for a host that is resting after a 429 or an outage. The benchmark reads the seconds back. */
+export function restingNote(what: string, ms: number): string {
+  return `${what} resting ${Math.ceil(ms / 1000)}s`;
+}
+
+/** Seconds a resting note names, or null for any other note. */
+export function restingSeconds(note: string): number | null {
+  const m = / resting (\d+)s/.exec(note);
+  return m ? Number(m[1]) : null;
+}

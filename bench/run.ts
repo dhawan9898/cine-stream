@@ -16,7 +16,7 @@ import { publicSources } from '../src/providers/sources/catalog.ts';
 import type { ExtractedStream, StreamExtractor } from '../src/providers/core/types.ts';
 import { HttpError, http } from '../src/providers/core/http.ts';
 import { BaseExtractor } from '../src/providers/sources/base.ts';
-import { setTraceSink } from '../src/providers/core/trace.ts';
+import { restingSeconds, setTraceSink } from '../src/providers/core/trace.ts';
 import { inspectStream } from '../src/providers/core/streamCheck.ts';
 import { classify, failureOutcome, hostOf, streamInfo } from './classify.ts';
 import { buildReport } from './report.ts';
@@ -178,6 +178,23 @@ async function lookup(e: StreamExtractor, t: ResolvedTitle, sniffer?: Sniffer): 
   return row;
 }
 
+// A provider whose host is resting after a 429 answers nothing at once, for every title, until the
+// rest ends: without waiting, one 429 turned the rest of the run into "not found". Short rests are
+// waited out and the title asked again; a long one counts as blocked (rate limited), not as a miss.
+const MAX_REST_WAIT_S = 90;
+async function lookupThroughRests(e: StreamExtractor, t: ResolvedTitle, sniffer?: Sniffer): Promise<BenchRow> {
+  let row = await lookup(e, t, sniffer);
+  for (let tries = 0; tries < 3; tries++) {
+    const secs = row.outcome === 'none' && row.error ? restingSeconds(row.error) : null;
+    if (secs === null) return row;
+    if (secs > MAX_REST_WAIT_S) break;
+    await new Promise(r => setTimeout(r, (secs + 1) * 1000));
+    row = await lookup(e, t, sniffer);
+  }
+  if (row.outcome === 'none' && row.error && restingSeconds(row.error) !== null) row = { ...row, outcome: 'blocked', error: `rate limited (${row.error.replace(/^nothing: /, '')})` };
+  return row;
+}
+
 const startedAt = new Date().toISOString();
 const t0 = Date.now();
 const { titles, unresolved } = await loadTitles();
@@ -209,7 +226,7 @@ await Promise.all(sources.map(async source => {
   // A provider whose API throttles bursts is asked no faster than it allows (the app asks one at a time).
   const concurrency = Math.min(CONCURRENCY, extractor.manifest?.maxConcurrent ?? CONCURRENCY);
   await pool(titles, concurrency, async t => {
-    const row = await lookup(extractor, t, sniffer);
+    const row = await lookupThroughRests(extractor, t, sniffer);
     rows.push(row);
     appendFileSync(live, JSON.stringify(row) + '\n');
     if (++done % 25 === 0 || done === titles.length) {

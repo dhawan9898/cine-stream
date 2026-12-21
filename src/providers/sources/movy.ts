@@ -8,7 +8,7 @@ import { KUNAI_UA, distinctRenditions, formatOf, hedgedWalk, qualityRank, toSubt
 import { hostLimiter } from '../core/hostLimiter.ts';
 import { HttpError, isRateLimited } from '../core/http.ts';
 import { decryptMovyPayload } from './movyCrypto.ts';
-import { traceNote } from '../core/trace.ts';
+import { restingNote, traceNote } from '../core/trace.ts';
 
 const API = 'https://api.wecollege.net';
 const REFERER = 'https://www.movy.sx/';
@@ -72,7 +72,7 @@ export class MovyExtractor extends BaseExtractor {
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { id, type, season = 1, episode = 1, title = '', signal } = params;
-    if (hostLimiter.isClosed(API)) { traceNote(this.id, 'host resting after a 429'); return null; }
+    if (hostLimiter.isClosed(API)) { traceNote(this.id, restingNote('api', hostLimiter.closedForMs(API))); return null; }
     const laneParams: Record<string, string> = {
       // The site encodes the title before the query layer encodes it again.
       title: encodeURIComponent(title),
@@ -115,7 +115,7 @@ export class MovyExtractor extends BaseExtractor {
       return null;
     }, { batch: LANES_AT_ONCE, hedgeMs: LANE_HEDGE_MS, signal, stop: () => hostLimiter.isClosed(API) });
     if (hit) return hit;
-    if (hostLimiter.isClosed(API)) traceNote(this.id, 'host resting after a 429');
+    if (hostLimiter.isClosed(API)) traceNote(this.id, restingNote('api', hostLimiter.closedForMs(API)));
     return null;
   }
 }
