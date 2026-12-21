@@ -8,6 +8,9 @@ import { MovyExtractor } from './movy.ts';
 import { MovierulzExtractor } from './movierulz.ts';
 import { FlixeoExtractor } from './flixeo.ts';
 import { JellyfinSource } from './jellyfin.ts';
+import { VidBoltExtractor } from './vidbolt.ts';
+import { MoanaTvExtractor } from './moanatv.ts';
+import { FileSunExtractor } from './filesun.ts';
 
 export interface SourceEntry {
   id: string;
@@ -35,6 +38,10 @@ export const SOURCES: readonly SourceEntry[] = [
   { id: 'movy', create: () => new MovyExtractor(), focus: 'world', direct: true, verified: true },
   { id: 'movierulz', create: () => new MovierulzExtractor(), focus: 'regional', direct: true, verified: true },
   { id: 'flixeo', create: () => new FlixeoExtractor(), focus: 'world', direct: false, verified: true },
+  // Ported from Kunai in 4.2.0. Unverified until the benchmark has seen them on the live sites.
+  { id: 'moanatv', create: () => new MoanaTvExtractor(), focus: 'world', direct: true, verified: false },
+  { id: 'vidbolt', create: () => new VidBoltExtractor(), focus: 'world', direct: true, verified: false },
+  { id: 'filesun', create: () => new FileSunExtractor(), focus: 'world', direct: true, verified: false },
   // mov-cli's jellyplex idea: the viewer's own Jellyfin server, when they set one up (Settings).
   { id: 'jellyfin', create: () => new JellyfinSource(), focus: 'both', direct: true, verified: true, selfHosted: true }
 ];
