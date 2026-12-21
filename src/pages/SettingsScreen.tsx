@@ -1,7 +1,7 @@
 // SettingsScreen.tsx - Laid out like AniStream's and Mangapill's: Appearance, Playback, Sources,
 // Downloads, Haptic Feedback, Data, About (with updates and stream diagnostics).
 import React, { useState, useEffect, useRef } from 'react';
-import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical } from 'lucide-react';
+import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical, Stethoscope } from 'lucide-react';
 import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows } from 'streamkit/ui/Settings.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, saveUserPreferences, getWatchHistory, getEpisodeLogCount, exportBackup, importBackup, subscribeLibraryChanges } from '../services/historyService.ts';
@@ -21,6 +21,7 @@ import { NOT_INTERESTED_KEY } from '../services/suggestionPrefs.ts';
 import { SourceStatusList } from 'streamkit/ui/SourceStatusList.tsx';
 import { stateFromCounts, type SourceStatusRow } from 'streamkit/core/sourceStatus.ts';
 import { clearRecentProblems, recentProblems } from '../services/errorReporter.ts';
+import { ProviderHealthCheck } from '../components/ProviderHealthCheck.tsx';
 
 const THEMES: { id: Theme; label: string }[] = [
   { id: 'dark', label: 'Dark' },
@@ -97,6 +98,7 @@ export const SettingsScreen: React.FC = () => {
   const [reportCopied, setReportCopied] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [showJellyfin, setShowJellyfin] = useState(false);
+  const [showHealthCheck, setShowHealthCheck] = useState(false);
   const [jfUrl, setJfUrl] = useState(() => getUserPreferences().jellyfinUrl ?? '');
   const [jfKey, setJfKey] = useState(() => getUserPreferences().jellyfinApiKey ?? '');
   const [jfStatus, setJfStatus] = useState<{ ok: boolean; message: string } | null>(null);
@@ -284,6 +286,14 @@ export const SettingsScreen: React.FC = () => {
             trailing={showSources ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
           />
           {showSources && <SourceStatusList rows={sourceRows(timings)} />}
+          <SettingsRow
+            icon={<Stethoscope size={18} />}
+            title="Provider Health Check"
+            hint="Test every provider with a title: qualities, audio, server speed"
+            onClick={() => { hapticLight(); setShowHealthCheck(v => !v); }}
+            trailing={showHealthCheck ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
+          />
+          {showHealthCheck && <ProviderHealthCheck />}
           <SettingsRow
             icon={<AlertTriangle size={18} />}
             title="Recent Problems"

@@ -171,7 +171,11 @@ function audioOf(stream: ExtractedStream): string[] {
 
 function errorText(e: unknown): string {
   if (e instanceof HttpError) return e.message;
-  if (e instanceof Error) return e.name === 'AbortError' || /timed? ?out|abort/i.test(e.message) ? 'timed out' : e.message;
+  if (e instanceof Error) {
+    if (e.name === 'AbortError' || /timed? ?out|abort/i.test(e.message)) return 'timed out';
+    if (/fetch failed|failed to fetch|network|ENOTFOUND|ECONNRE/i.test(e.message)) return `could not reach the site (${e.message})`;
+    return e.message;
+  }
   return String(e);
 }
 
