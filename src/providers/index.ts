@@ -28,6 +28,7 @@ export {
   formatHealthReport, runHealthCheck, sortReports, SPEED_LABELS, VERDICT_LABELS,
   type HealthCheckTitle, type ProviderReport, type ProviderVerdict, type SpeedRating, type StreamReport
 } from './service/healthCheck.ts';
+export { forgetNetMirrorSession, getNetMirrorSession, sessionExpiresAt, verifyNetMirror, type NetMirrorSession } from './sources/netmirrorSession.ts';
 export { forgetServerPick, rememberServerPick, serverPickFor } from './service/serverPicks.ts';
 export { LANGUAGE_NAMES, languageName } from './core/language.ts';
 export type { ExtractedStream, ExtractorSubtitle } from './core/types.ts';
