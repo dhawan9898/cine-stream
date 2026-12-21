@@ -22,7 +22,7 @@
     "@capacitor/preferences": "^9.0.2",
     "@capacitor/screen-orientation": "^9.0.2",
     "@fontsource/outfit": "^5.3.1",
-    "hls.js": "^1.7.4",
+    "hls.js": "^1.7.5",
     "lucide-react": "^1.88.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
