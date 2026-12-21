@@ -16,7 +16,11 @@ import type { StreamSource, EpisodeItem as PlayerEpisode } from './WebPlayer.tsx
 // The web player (and hls.js, ~600 kB) loads only when a stream plays in the WebView: on the phone the
 // native player plays it, and parsing hls.js there cost memory and time on every first open.
 const WebPlayer = React.lazy(() => import('./WebPlayer.tsx').then(m => ({ default: m.WebPlayer })));
-import { getTimings, resolveStream, forgetStream, prefetchUpcomingEpisodes, serverOptionsFor, discoverMoreServers, onServersChanged, type ResolvedStream, type ServerOption } from '../providers/index.ts';
+import { getTimings, resolveStream, forgetStream, prefetchUpcomingEpisodes, serverOptionsFor, discoverMoreServers, onServersChanged, reportPlayback, rememberServerPick, forgetServerPick, serverPickFor, type ResolvedStream, type ServerOption } from '../providers/index.ts';
+
+// A stream counts as having played well once this much of it was watched (by the clock and by the
+// position, so a seek does not count) without the player giving up on it.
+const PLAYED_AFTER_MS = 3 * 60 * 1000;
 
 interface VideoPlayerProps {
   media: MediaItem;
@@ -82,7 +86,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // Bumped when the background search finds another server for this title (the Servers tile re-reads the list).
   const [serversVersion, setServersVersion] = useState<number>(0);
   const [langMode] = useState<string>('sub');
-  const [selectedServerId, setSelectedServerId] = useState<string | undefined>(undefined);
+  // A server the viewer picked for this show earlier is asked first (see serverPicks.ts).
+  const [selectedServerId, setSelectedServerId] = useState<string | undefined>(() => serverPickFor({ type: media.mediaType, id: media.id }));
+  const show = { type: media.mediaType, id: media.id };
   // Where the stream now loaded should start (the web player reads it; native gets it with play()).
   const [startMs, setStartMs] = useState<number>(0);
   const sourceRef = useRef<ResolvedStream | null>(null);
@@ -191,8 +197,28 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     [media.id, media.mediaType, season, episode]
   );
 
+  // How long the current stream has played, to tell the provider's record it played well.
+  const playedRef = useRef<{ url?: string; fromMs: number; since: number; counted: boolean }>({ fromMs: 0, since: 0, counted: false });
+  const notePlaying = (positionMs: number) => {
+    const s = sourceRef.current;
+    if (!s?.serverId) return;
+    const r = playedRef.current;
+    if (r.url !== s.url) { playedRef.current = { url: s.url, fromMs: positionMs, since: Date.now(), counted: false }; return; }
+    if (!r.counted && positionMs - r.fromMs >= PLAYED_AFTER_MS && Date.now() - r.since >= PLAYED_AFTER_MS) {
+      r.counted = true;
+      reportPlayback(s.serverId, true);
+    }
+  };
+  // The player gave up on a server's stream: its record learns it, and it stops being the show's pick.
+  const noteFailed = (serverId: string | undefined, target = show) => {
+    if (!serverId) return;
+    reportPlayback(serverId, false);
+    forgetServerPick(target, serverId);
+  };
+
   // Track watch progress
   const saveProgress = useCallback((positionMs: number, durationMs: number, epOverride?: number) => {
+    notePlaying(positionMs);
     if (durationMs <= 0) return;
     const activeEp = epOverride ?? episode;
     const epData = episodes.find(e => e.episodeNumber === activeEp);
@@ -286,6 +312,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             ? `${L.media.mediaType}|${L.media.id}|${L.season}|${reqEp}`
             : L.contentKey;
           markServerFailed(failedServer, failedKey);
+          noteFailed(failedServer, { type: L.media.mediaType, id: L.media.id });
           forgetStream({ id: L.media.id, type: L.media.mediaType, season: L.season, episode: !isNaN(reqEp) ? reqEp : L.episode, languageMode: L.langMode, language: L.media.language, title: L.media.title, preferredServerId: L.selectedServerId }, failedServer);
           setSelectedServerId(undefined);
           setAttempt(n => n + 1);
@@ -295,6 +322,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         const h7 = await ExoPlayerPlugin.addListener('serverSwitched', (e) => {
           const L = latestRef.current;
           markServerFailed(e.failedServerId, L.contentKey);
+          noteFailed(e.failedServerId, { type: L.media.mediaType, id: L.media.id });
           if (sourceRef.current) sourceRef.current = { ...sourceRef.current, url: e.url, serverId: e.serverId };
         });
         // The viewer picked a server in the player's Servers tile: look the title up on that one
@@ -302,6 +330,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         const h8 = await ExoPlayerPlugin.addListener('serverSelected', (e) => {
           reloadResumeMsRef.current = e.positionMs > 0 ? e.positionMs : null;
           nativePrefetchStartedEpRef.current = null;
+          const L = latestRef.current;
+          rememberServerPick({ type: L.media.mediaType, id: L.media.id }, e.serverId);
           setSelectedServerId(e.serverId);
         });
         // Audio / subtitle picks are the viewer's preference from now on (next server, episode, title).
@@ -748,10 +778,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         onSelectServer={(serverId, positionSec) => {
           if (serverId === source?.serverId) return;
           reloadResumeMsRef.current = positionSec > 0 ? Math.round(positionSec * 1000) : null;
+          rememberServerPick(show, serverId);
           setSelectedServerId(serverId);
         }}
         onFailover={() => {
-          if (source?.serverId) markServerFailed(source.serverId);
+          if (source?.serverId) { markServerFailed(source.serverId); noteFailed(source.serverId); }
           setAttempt(n => n + 1);
         }}
       />

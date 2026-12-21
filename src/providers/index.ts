@@ -12,6 +12,7 @@ import { TtlStore } from './core/ttlStore.ts';
 import { clearResolvedStreams } from './service/resolver.ts';
 import { clearStreamStore } from './service/streamStore.ts';
 import { JellyfinSource } from './sources/jellyfin.ts';
+import { playbackRecord } from './core/playbackRecord.ts';
 
 export {
   Priority, discoverMoreServers, forgetStream, onServersChanged, prefetchStream, prefetchUpcomingEpisodes, refreshSavedStream, resolveStream, serverOptionsFor, warmStreams,
@@ -23,6 +24,7 @@ export { setStreamPlaying, startStreamRevalidator } from './service/revalidator.
 export { initSpeculation } from './service/speculation.ts';
 export { clearTimings, formatTimingReport, getTimings, summarize } from './service/timings.ts';
 export { loadProviderConfig } from './core/providerConfig.ts';
+export { forgetServerPick, rememberServerPick, serverPickFor } from './service/serverPicks.ts';
 export { LANGUAGE_NAMES, languageName } from './core/language.ts';
 export type { ExtractedStream, ExtractorSubtitle } from './core/types.ts';
 
@@ -40,4 +42,14 @@ export async function clearProviderCaches(): Promise<void> {
 /** Settings > Sources > Jellyfin "Test": the server's name, or what went wrong. */
 export function testJellyfinConnection(): Promise<{ ok: boolean; message: string }> {
   return new JellyfinSource().testConnection();
+}
+
+/**
+ * What the player saw of a provider's stream: `ok` after a few minutes watched without a failure,
+ * not ok when it gave up on the stream (a reload, a switch to another server). Providers whose
+ * streams keep failing once playing are then picked after the others (see core/playbackRecord.ts).
+ */
+export function reportPlayback(serverId: string | undefined, ok: boolean): void {
+  if (ok) playbackRecord.played(serverId);
+  else playbackRecord.failed(serverId);
 }

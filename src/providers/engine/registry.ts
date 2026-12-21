@@ -17,6 +17,7 @@ import { ApiExtractor } from '../sources/apiProvider.ts';
 import { SOURCES } from '../sources/catalog.ts';
 import { filterBestPrintStreams } from '../core/printClassifier.ts';
 import { inspectStream, isWrongLength } from '../core/streamCheck.ts';
+import { playbackRecord } from '../core/playbackRecord.ts';
 
 
 const HEALTH_KEY = 'cinestream_provider_stats_v2';
@@ -75,7 +76,7 @@ export class ExtractorRegistry {
   }
 
   private election(params: { id: number; type: 'movie' | 'tv'; language?: string }): ElectionContext {
-    return electionContext(params.language, { providerOrder: this.providerOrder(params) });
+    return electionContext(params.language, { providerOrder: this.providerOrder(params), demoted: id => playbackRecord.demoted(id) });
   }
 
   /**
