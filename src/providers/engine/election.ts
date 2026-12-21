@@ -4,10 +4,13 @@
 //
 //   1. Print       original (WEB-DL, HDRip, BluRay, the API sources) before theatrical (CAM, TS, PreDVD)
 //   2. Language    a stream with the title's language (when known) before one without
-//   3. Resolution  2160p > 1440p > 1080p > 720p > 480p > less   (unknown counts as 720p)
-//   4. Provider    a fixed order (suits the title, trust, expected speed from the manifest, registration)
+//   3. Playback    a provider whose streams keep failing once playing goes after the others
+//                  (core/playbackRecord.ts: what the player saw, over several plays)
+//   4. Resolution  2160p > 1440p > 1080p > 720p > 480p > less   (unknown counts as 720p)
+//   5. Provider    a fixed order (suits the title, trust, expected speed from the manifest, registration)
 //
-// Nothing learned at run time takes part, so the same streams always elect the same winner. It only
+// No lookup-time measurement (speed, which answered first) takes part, so the same streams always
+// elect the same winner; the playback record only changes after a whole play or failure. It only
 // decides what starts: every server that has the title is listed in the player's Servers tile, each
 // with its own audio tracks and qualities, and the viewer can switch.
 //
@@ -28,6 +31,8 @@ const UNKNOWN_HEIGHT = 720;
 export interface ElectionContext {
   /** Display name of the title's original language ("Telugu"), when known. */
   wanted?: string;
+  /** Providers whose streams keep failing once playing (see core/playbackRecord.ts). */
+  demoted?: (serverId: string | undefined) => boolean;
   /** Fixed provider order (lower first); see ExtractorRegistry#providerOrder. */
   providerOrder: (serverId: string | undefined) => number[];
 }
@@ -112,7 +117,7 @@ export function languageRank(s: ExtractedStream, wanted: string | undefined): nu
 }
 
 function keys(s: ExtractedStream, ctx: ElectionContext): number[] {
-  return [printOf(s) === 'original' ? 0 : 1, languageRank(s, ctx.wanted), -resolutionClass(s), ...ctx.providerOrder(s.serverId)];
+  return [printOf(s) === 'original' ? 0 : 1, languageRank(s, ctx.wanted), ctx.demoted?.(s.serverId) ? 1 : 0, -resolutionClass(s), ...ctx.providerOrder(s.serverId)];
 }
 
 export function compareStreams(a: ExtractedStream, b: ExtractedStream, ctx: ElectionContext): number {
