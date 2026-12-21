@@ -8,7 +8,7 @@
 import type { ExtractedStream } from './types.ts';
 
 // In names written by people (release titles, server names, quality labels).
-const THEATER_PRINT_RE = /\b(cam|camrip|cam-?rip|hdcam|hd-?cam|ts|hdts|hd-?ts|telesync|tc|hdtc|hd-?tc|telecine|dvdscr|dvd-?scr|scr|screener|predvd|pre-?dvd|pre-?hd|hq-?s-?print|s-?print|line-?audio)\b/i;
+const THEATER_PRINT_RE = /\b(cam|camrip|cam-?rip|hdcam|hd-?cam|ts|hdts|hd-?ts|telesync|tc|hdtc|hd-?tc|telecine|dvdscr|dvd-?scr|scr|screener|predvd|pre-?dvd(?:-?rip)?|dvd-?scr-?rip|hd-?ts-?rip|hd-?tc-?rip|pre-?hd|hq-?s-?print|s-?print|line-?audio)\b/i;
 // In URLs only the unmistakable tokens count ("ts" and "tc" are everywhere in paths: segments, hosts).
 const THEATER_IN_URL_RE = /(?:^|[/_.-])(camrip|hdcam|hdts|telesync|hdtc|telecine|dvdscr|predvd|pre-dvd|s-print)(?=$|[/_.-])/i;
 const HD_PRINT_RE = /\b(hdrip|webrip|web-?dl|webdl|bluray|blu-?ray|brrip|bdrip|hd|hq|1080p|720p|2160p|4k|ott)\b/i;
