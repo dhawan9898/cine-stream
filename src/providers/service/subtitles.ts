@@ -1,8 +1,8 @@
 // subtitles.ts - External subtitles for a TMDB title, looked up by IMDb id
 // from the public OpenSubtitles Stremio addon (no API key). Never throws.
-import { CINEHYPE_TMDB_KEY, TMDB_API_BASE } from '../../services/tmdb.ts';
 import type { ExtractorSubtitle } from '../core/types.ts';
 import { http } from '../core/http.ts';
+import { imdbIdOf } from '../core/externalIds.ts';
 
 const ADDON = 'https://opensubtitles-v3.strem.io/subtitles';
 const TIMEOUT_MS = 5000;
@@ -15,8 +15,6 @@ const LANGUAGES: Array<[string, string]> = [
   ['ara', 'Arabic'], ['por', 'Portuguese'], ['ger', 'German']
 ];
 
-const imdbCache = new Map<string, Promise<string | null>>();
-
 async function getJson<T>(url: string): Promise<T | null> {
   try {
     // Plain cross-origin JSON APIs: no extra headers (a CORS preflight would only slow them down).
@@ -24,20 +22,6 @@ async function getJson<T>(url: string): Promise<T | null> {
   } catch {
     return null;
   }
-}
-
-function imdbIdOf(id: number, type: 'movie' | 'tv'): Promise<string | null> {
-  // Without a TMDB key the request can only fail (401), on every lookup.
-  if (!CINEHYPE_TMDB_KEY) return Promise.resolve(null);
-  const key = `${type}${id}`;
-  let p = imdbCache.get(key);
-  if (!p) {
-    p = getJson<{ imdb_id?: string }>(`${TMDB_API_BASE}/${type}/${id}/external_ids?api_key=${CINEHYPE_TMDB_KEY}`)
-      .then(d => d?.imdb_id || null);
-    imdbCache.set(key, p);
-    p.then(v => { if (!v) imdbCache.delete(key); });
-  }
-  return p;
 }
 
 export async function fetchSubtitles(params: {
