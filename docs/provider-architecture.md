@@ -36,6 +36,7 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
 | | `webSniffer.ts` | Bridge to the native pooled WebView sniffer |
 | sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts`, `moanatv.ts`, `vidbolt.ts`, `filesun.ts` | Direct JSON APIs (TMDB id, ~1 s; FileSuN by title and year) |
 | | `movierulz.ts` | Indian-language catalog (title search; per-language releases; Movierulz theatre-print releases skipped) |
+| | `netmirror.ts` | Netflix / Prime Video / Hotstar mirror through the site's TV-app API (title search; one stream per catalog, Hotstar first for Indian titles; the verification wall and teaser stand-in count as no stream) |
 | | `flixeo.ts`, `flixhq.ts` | Player-page scraping; FlixHQ's embeds are always sniffed (no decrypt service) |
 | | `catalog.ts` | **The one list of built-in sources**, read by the registry and the benchmark |
 | | `jellyfin.ts`, `apiProvider.ts` | The viewer's own server; JSON APIs described by remote config |
