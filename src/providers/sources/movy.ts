@@ -4,9 +4,9 @@
 // Each lane is a different upstream scraper, so lanes are tried a few at a time and the first with a stream wins.
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
-import { KUNAI_UA, distinctRenditions, formatOf, hedgedWalk, qualityRank, toSubtitles } from './kunaiCommon.ts';
+import { byQualityDesc, distinctRenditions, formatOf, hedgedWalk, setBounded, titlePath, toSubtitles } from './common.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
-import { HttpError, isRateLimited } from '../core/http.ts';
+import { BROWSER_UA, HttpError, isRateLimited } from '../core/http.ts';
 import { decryptMovyPayload } from './movyCrypto.ts';
 import { restingNote, traceNote } from '../core/trace.ts';
 
@@ -26,11 +26,13 @@ interface Payload { sources?: Row[]; subtitles?: { url?: string; file?: string; 
 
 const hostOfUrl = (url: string): string => { try { return new URL(url).hostname; } catch { return '?'; } };
 
+// Seeds per title, bounded: a long session touches many titles.
+const SEED_CACHE_MAX = 128;
 const seeds = new Map<number, { seed: string; expires: number }>();
 
 /** movy.sx's player page for a title (the site's own links, TMDB ids). */
 export function movyWatchPage(type: 'movie' | 'tv', id: number, season = 1, episode = 1): string {
-  return type === 'tv' ? `${ORIGIN}/tv/${id}/${season}/${episode}?play=true` : `${ORIGIN}/movie/${id}?play=true`;
+  return `${ORIGIN}/${titlePath({ id, type, season, episode })}?play=true`;
 }
 
 export class MovyExtractor extends BaseExtractor {
@@ -41,17 +43,15 @@ export class MovyExtractor extends BaseExtractor {
   manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 2600, linkTtlMs: 2 * 60 * 1000, trust: 'api', maxConcurrent: 1 } satisfies SourceManifest;
 
   private get headers() {
-    return { 'User-Agent': KUNAI_UA, Referer: REFERER, Origin: ORIGIN, Accept: '*/*' };
+    return { 'User-Agent': BROWSER_UA, Referer: REFERER, Origin: ORIGIN, Accept: '*/*' };
   }
 
   private async seed(mediaId: number, signal?: AbortSignal, fresh = false): Promise<string> {
     const hit = seeds.get(mediaId);
     if (!fresh && hit && hit.expires - 5000 > Date.now()) return hit.seed;
-    let raw: string;
-    raw = await this.httpGet(`${API}/seed?mediaId=${mediaId}`, this.headers, { signal, timeoutMs: 3000 });
-    const body = JSON.parse(raw) as { seed?: string; ttlMs?: number };
+    const body = await this.httpGetJson<{ seed?: string; ttlMs?: number }>(`${API}/seed?mediaId=${mediaId}`, this.headers, { signal, timeoutMs: 3000 });
     if (!body?.seed) throw new Error('no seed');
-    seeds.set(mediaId, { seed: body.seed, expires: Date.now() + (body.ttlMs && body.ttlMs > 0 ? body.ttlMs : 30_000) });
+    setBounded(seeds, mediaId, { seed: body.seed, expires: Date.now() + (body.ttlMs && body.ttlMs > 0 ? body.ttlMs : 30_000) }, SEED_CACHE_MAX);
     return body.seed;
   }
 
@@ -104,9 +104,9 @@ export class MovyExtractor extends BaseExtractor {
         if (payload) traceNote(this.id, `${lane}: no sources`);
         return null;
       }
-      rows.sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
+      rows.sort(byQualityDesc);
       const best = rows[0];
-      const headers = { Referer: REFERER, Origin: ORIGIN, 'User-Agent': KUNAI_UA };
+      const headers = { Referer: REFERER, Origin: ORIGIN, 'User-Agent': BROWSER_UA };
       // Every rendition the lane listed (HLS ones too), when they are really different files.
       const qualities = distinctRenditions(rows.map(r => ({ quality: String(r.quality ?? ''), url: r.url! })));
       const found: ExtractedStream = { url: best.url!, format: formatOf(best.url!, best.type), quality: best.quality, headers, subtitles: toSubtitles(payload.subtitles), qualities, serverId: this.id, serverName: `${this.name} ${lane}` };

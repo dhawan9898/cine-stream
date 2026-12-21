@@ -1,7 +1,8 @@
-// cineHypeCore.ts - CineHype Core Provider (TMDB API & Media Models)
+// tmdb.ts - The movie and TV catalog (TMDB API) and its media models. Not a stream provider: it lives
+// with the app's services; the provider layer only reads a title's details (runtime) and the API key from it.
 import { request, HttpError } from 'streamkit/core/http.ts';
-import { readPersisted, readPersistedAsync, writePersisted } from '../services/persistentCache.ts';
-import { cachePrune, cacheRead, cacheWrite } from '../services/offlineStore.ts';
+import { readPersisted, readPersistedAsync, writePersisted } from './persistentCache.ts';
+import { cachePrune, cacheRead, cacheWrite } from './offlineStore.ts';
 
 // The TMDB key is supplied at build time (VITE_TMDB_API_KEY in .env locally, a
 // repository secret in CI). It is deliberately not hardcoded in the source.

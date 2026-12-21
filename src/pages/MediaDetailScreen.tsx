@@ -11,7 +11,7 @@ import {
   type MediaItem,
   catalogErrorText,
   hasTmdbKey
-} from '../providers/cineHypeCore.ts';
+} from '../services/tmdb.ts';
 import { episodeWatchState, getEpisodeProgress, getWatchHistory, isBookmarked, isEpisodeFinished, subscribeLibraryChanges, toggleBookmark, type EpisodeProgress, type WatchHistoryItem } from '../services/historyService.ts';
 import { Capacitor } from '@capacitor/core';
 import { getUserPreferences } from '../services/historyService.ts';
@@ -25,7 +25,7 @@ import { useDownloads } from '../services/useDownloads.ts';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '../services/hapticsService.ts';
 import { Priority, prefetchStream, resolveStream } from '../providers/index.ts';
 import { CalendarClock } from 'lucide-react';
-import { isReleased, type WatchProvider } from '../providers/cineHypeCore.ts';
+import { isReleased, type WatchProvider } from '../services/tmdb.ts';
 
 const WATCH_KIND: Record<WatchProvider['kind'], string> = { stream: 'Subscription', free: 'Free', ads: 'Free with ads', rent: 'Rent', buy: 'Buy' };
 import { shortDate } from '../services/following.ts';

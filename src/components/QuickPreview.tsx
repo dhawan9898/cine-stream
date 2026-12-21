@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Play, Plus, Check, Info, X, Star, ThumbsDown } from 'lucide-react';
-import { MOVIE_GENRES, TV_GENRES, type MediaItem, imageSrcSet } from '../providers/cineHypeCore.ts';
+import { MOVIE_GENRES, TV_GENRES, type MediaItem, imageSrcSet } from '../services/tmdb.ts';
 import { useBackHandler } from 'streamkit/core/backStack.ts';
 import { useDialogFocus } from 'streamkit/ui/useDialogFocus.ts';
 import { getBookmarks, subscribeLibraryChanges, toggleBookmark } from '../services/historyService.ts';

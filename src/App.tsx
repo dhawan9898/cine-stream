@@ -8,7 +8,7 @@ import { HomeScreen } from './pages/HomeScreen.tsx';
 import { checkForUpdate, fetchReleaseNotes, type UpdateInfo } from './services/updateService.ts';
 import { ErrorBoundary, ScreenBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
 import { Dock, type DockTab } from 'streamkit/ui/Dock.tsx';
-import type { MediaItem, EpisodeItem } from './providers/cineHypeCore.ts';
+import type { MediaItem, EpisodeItem } from './services/tmdb.ts';
 import type { BrowseSource } from './services/browseSources.ts';
 import { getMediaWatchHistory, getWatchHistory, setPlaybackActive } from './services/historyService.ts';
 import { getSavedTheme, applyTheme } from './services/themeService.ts';

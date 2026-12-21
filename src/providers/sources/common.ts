@@ -1,9 +1,37 @@
-// kunaiCommon.ts - Small helpers shared by the extractors ported from Kunai (github.com/KitsuneKode/kunai, MIT).
+// common.ts - Small helpers shared by the site sources: walking lanes and servers, reading the rows a
+// site lists (formats, qualities, subtitles), and the few rules every source applies the same way.
+// The walk helpers started in the Kunai ports (github.com/KitsuneKode/kunai, MIT).
 import { qualityHeight } from 'streamkit/core/quality.ts';
-import type { ExtractorSubtitle, QualityVariant, StreamFormat } from '../core/types.ts';
+import type { ExtractParams, ExtractorSubtitle, QualityVariant, StreamFormat } from '../core/types.ts';
 
-export const KUNAI_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+/**
+ * A preview clip, sample or trailer rather than the film. Some lanes hand these out in place of the full
+ * title; playing one cuts the film off after a few minutes, so they are never used.
+ */
+export function isPreviewClip(url: string): boolean {
+  return /preview|_trailer|trailer\.m3u8/i.test(url);
+}
+
+/** The path most TMDB-keyed APIs and player pages use: `movie/<id>` or `tv/<id>/<season>/<episode>`. */
+export function titlePath(params: Pick<ExtractParams, 'id' | 'type' | 'season' | 'episode'>): string {
+  const { id, type, season = 1, episode = 1 } = params;
+  return type === 'tv' ? `tv/${id}/${season}/${episode}` : `movie/${id}`;
+}
+
+/** Sorts rows that carry a quality label best first ("4K" before "1080p" before "360"). */
+export function byQualityDesc<T extends { quality?: string }>(a: T, b: T): number {
+  return qualityRank(b.quality) - qualityRank(a.quality);
+}
+
+/**
+ * Stores `value` under `key` as the newest entry and drops the oldest ones past `max`. For the small
+ * per-title caches sources keep for the session, which would otherwise grow with every title opened.
+ */
+export function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value as K);
+}
 
 /** The first promise to give a non-null value wins; null only when every one gave null or failed. */
 export function firstSuccess<T>(tasks: Promise<T | null>[]): Promise<T | null> {
@@ -13,6 +41,20 @@ export function firstSuccess<T>(tasks: Promise<T | null>[]): Promise<T | null> {
     for (const t of tasks) {
       t.then(v => { if (v != null) resolve(v); }, () => undefined).finally(() => { if (--left === 0) resolve(null); });
     }
+  });
+}
+
+/**
+ * `work`, or null as soon as `signal` aborts. For work shared by several lookups (a site's address,
+ * a listing page): one caller leaving must not cancel it for the others, but it stops waiting.
+ */
+export function unlessAborted<T>(work: Promise<T | null>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return work;
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const onAbort = () => resolve(null);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(v => resolve(v), () => resolve(null)).finally(() => signal.removeEventListener('abort', onAbort));
   });
 }
 
@@ -81,7 +123,7 @@ export function toSubtitles(list: { url?: string; file?: string; lang?: string; 
     const url = s.url || s.file;
     if (!url || !/^https?:/.test(url)) continue;
     const lang = s.lang || s.language || 'und';
-    out.push({ url, lang, label: s.label || lang });
+    out.push({ url, lang, label: s.label || (lang === 'und' ? 'Subtitle' : lang) });
   }
   return out;
 }
@@ -104,6 +146,6 @@ export function base64UrlToBytes(payload: string): Uint8Array {
 export function distinctRenditions(rows: QualityVariant[]): QualityVariant[] | undefined {
   const seen = new Set<string>();
   const out = rows.filter(r => r.url && !seen.has(r.url) && Boolean(seen.add(r.url)))
-    .sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
+    .sort(byQualityDesc);
   return out.length > 1 ? out : undefined;
 }

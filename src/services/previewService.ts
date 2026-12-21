@@ -1,6 +1,6 @@
 // previewService.ts - Which title's long-press preview is open. Any poster
 // can open it (PosterCard), and one QuickPreview rendered by App shows it.
-import type { MediaItem } from '../providers/cineHypeCore.ts';
+import type { MediaItem } from './tmdb.ts';
 
 let current: MediaItem | null = null;
 const listeners = new Set<() => void>();

@@ -1,5 +1,5 @@
 // following.ts - New episodes of the shows the viewer follows, and the time of day, for Home.
-import type { EpisodeRef } from '../providers/cineHypeCore.ts';
+import type { EpisodeRef } from './tmdb.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

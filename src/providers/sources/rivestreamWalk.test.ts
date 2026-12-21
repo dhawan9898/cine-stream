@@ -1,7 +1,7 @@
 // Rivestream's service order and the hedged walk that asks them (see bench/rivestream-profile.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hedgedWalk } from './kunaiCommon.ts';
+import { hedgedWalk } from './common.ts';
 import { rankServices } from './rivestream.ts';
 
 const delay = <T>(ms: number, v: T) => new Promise<T>(r => setTimeout(() => r(v), ms));

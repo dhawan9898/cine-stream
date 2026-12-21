@@ -13,8 +13,12 @@ import { hostLimiter, isBackground, retryAfterMs } from './hostLimiter.ts';
 
 export const DEFAULT_TIMEOUT_MS = 5000;
 
+/**
+ * The one browser identity every request and every played stream uses. It used to be malformed
+ * ("KHTML, Gecko" without "like"), which bot filters flag, and three sources each kept their own copy.
+ */
 export const BROWSER_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, Gecko) Chrome/124.0.0.0 Safari/537.36';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 /** A non-2xx answer. The message keeps the "HTTP <status>" form callers match on (e.g. /\b429\b/). */
 export class HttpError extends Error {

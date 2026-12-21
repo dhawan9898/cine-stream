@@ -2,7 +2,7 @@
 // with a genre chip bar and a single Sort control.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpDown, ChevronDown, Loader2 } from 'lucide-react';
-import { discoverMedia, catalogErrorText, type MediaItem } from '../providers/cineHypeCore.ts';
+import { discoverMedia, catalogErrorText, type MediaItem } from '../services/tmdb.ts';
 import { SORT_OPTIONS, type BrowseSource, type SortBy } from '../services/browseSources.ts';
 import {
   GENRES,

@@ -15,7 +15,8 @@ src/providers/
 ```
 
 Dependencies point down only: `service → engine → sources → core`. Nothing outside `src/providers`
-imports a file inside it except `index.ts`; nothing in `core` knows a provider by name.
+imports a file inside it except `index.ts`; nothing in `core` knows a provider by name. The TMDB
+catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to sit here as `cineHypeCore.ts`).
 
 | Layer | File | Job |
 |---|---|---|
@@ -38,7 +39,9 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 | | `flixeo.ts`, `flixhq.ts` | Player-page scraping; FlixHQ's embeds are always sniffed (no decrypt service) |
 | | `catalog.ts` | **The one list of built-in sources**, read by the registry and the benchmark |
 | | `jellyfin.ts`, `apiProvider.ts` | The viewer's own server; JSON APIs described by remote config |
-| | `base.ts`, `idMapper.ts`, `kunaiCommon.ts`, ... | Shared source helpers: HTTP helpers, probe, page walker, TMDB→site id mapping |
+| | `base.ts` | What every source extends: HTTP helpers (`httpGetJson` names the host when a site answers with a block page instead of JSON), the playability probe, the page walker, `embed()` |
+| | `common.ts` | Shared helpers: `titlePath` (movie/tv paths), `byQualityDesc`, `isPreviewClip`, `formatOf`, `toSubtitles`, `distinctRenditions`, lane walks (`hedgedWalk`, `firstSuccess`), `setBounded` for session caches, `unlessAborted` for work shared by several lookups |
+| | `idMapper.ts` | TMDB→site id mapping for search-based sources |
 | core | `http.ts` | The only network path: one transport per platform, per-host budget, timeouts, cancellation, short GET memo |
 | | `hostLimiter.ts` | Token bucket per host; a 429 closes the host for its Retry-After (every provider at once) |
 | | `providerStats.ts` | Learned speed / success rate per provider, and the circuit breaker |
@@ -89,6 +92,16 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 - **The record key identifies content only** (type, id, season, episode, language mode, language). It does
   not include the title's text or the picked server, so the same title asked from two screens is one
   record.
+- **A provider past its time is cancelled.** Each provider in a race gets its own signal, aborted when
+  the race ends or when the provider runs over its timeout (6 s, 9 s for multi-hop). Before, a late
+  provider was only no longer waited for and kept walking lanes and pages, spending host budget.
+- **One browser identity.** `BROWSER_UA` in `core/http.ts` is the only User-Agent; sources import it
+  instead of keeping their own.
+- **Session caches are bounded.** Per-title caches kept in memory (VidLink's encrypted ids, Movy's
+  seeds, Movierulz's listing and release pages) drop their oldest entries past a fixed size.
+- **What is reported.** A provider that throws is sent to the error report unless the failure is
+  expected (`race.ts#isExpectedProviderError`): a cancellation, a rate limit, or the site's firewall
+  refusing this network.
 - **Cancellations are not failures.** A lookup or sniff cut short because the user left, or because the race
   already ended, is never recorded against a provider, its breaker or the negative cache.
 
@@ -96,7 +109,7 @@ imports a file inside it except `index.ts`; nothing in `core` knows a provider b
 
 Write `sources/<site>.ts`: a class with `id`, `name`, `mainUrl`, a `manifest` (`idKind`, `costHint`,
 `priorMs`, `trust`, and optionally `strongFor`, `languagesOnly`, `linkTtlMs`, `deepProbe`) and
-`extract(params: ExtractParams)` (or `extractAll()` for several servers). Extend `BaseExtractor` for `httpGet` /
+`extract(params: ExtractParams)` (or `extractAll()` for several servers). Extend `BaseExtractor` for `httpGet` / `httpGetJson` /
 `probe` / `resolveFromPage` / `embed()`, then add it to `sources/catalog.ts`, and run the benchmark (`bench/`) on it. The planner, race, election, saving and
 failover need no changes. Use `languages` only for what the site states per release, and `releaseName`
 for the site's own release title (it is how a theatrical print is told).
@@ -106,7 +119,8 @@ for the site's own release title (it is how a theatrical print is told).
 - Unit tests sit next to the code (`*.test.ts`). The planner, election, sniff queue, HTTP client and store
   are tested on their own; the race through `engine/registry.test.ts`; the resolver end to end through
   `service/resolver.test.ts` and `sources/fourProviders.test.ts`, with stubbed providers.
-- Live: `scripts/health-check.ts` (daily, a few titles per provider) and the provider benchmark in `bench/`
+- Live: `scripts/health-check.ts` (daily, a few titles per provider; every public source in
+  `catalog.ts`, unverified ones reported without failing the run) and the provider benchmark in `bench/`
   (every provider against 400+ titles in `bench/titles/`, Indian regional and world; see `bench/README.md`).
 
 ## Open questions

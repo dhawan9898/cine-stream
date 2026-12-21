@@ -3,9 +3,10 @@
 // each lane's url decrypts with a fixed key to an HLS master (or a JSON list of renditions).
 import { BaseExtractor } from './base.ts';
 import type { AudioVariant, ExtractedStream, QualityVariant, SourceManifest, ExtractParams } from '../core/types.ts';
-import { KUNAI_UA, base64UrlToBytes, firstSuccess, formatOf, qualityRank } from './kunaiCommon.ts';
+import { base64UrlToBytes, byQualityDesc, firstSuccess, formatOf, isPreviewClip, titlePath } from './common.ts';
 import { LANGUAGE_NAMES, languageName } from '../core/language.ts';
-import { HttpError } from '../core/http.ts';
+import { traceNote } from '../core/trace.ts';
+import { BROWSER_UA, HttpError } from '../core/http.ts';
 
 const ORIGIN = 'https://vidrock.net';
 const KEY_HEX = '7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f';
@@ -26,8 +27,8 @@ export async function decryptVidrockUrl(ciphertext: string): Promise<string> {
 }
 
 /** VidRock's own player page for a title (what a browser opens). */
-export function vidrockWatchPage(type: string, id: number | string, season = 1, episode = 1): string {
-  return type === 'tv' ? `${ORIGIN}/tv/${id}/${season}/${episode}` : `${ORIGIN}/movie/${id}`;
+export function vidrockWatchPage(type: 'movie' | 'tv', id: number, season = 1, episode = 1): string {
+  return `${ORIGIN}/${titlePath({ id, type, season, episode })}`;
 }
 
 interface Lane { url?: string | null; language?: string | null; type?: string }
@@ -41,8 +42,8 @@ export class VidRockExtractor extends BaseExtractor {
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { id, type, season = 1, episode = 1, language, signal } = params;
-    const path = type === 'tv' ? `tv/${id}/${season}/${episode}` : `movie/${id}`;
-    const headers = { Origin: this.mainUrl, Referer: `${this.mainUrl}/`, 'User-Agent': KUNAI_UA };
+    const path = titlePath(params);
+    const headers = { Origin: this.mainUrl, Referer: `${this.mainUrl}/`, 'User-Agent': BROWSER_UA };
     let body: string;
     try {
       body = await this.httpGet(`${this.mainUrl}/api/${path}`, headers, { signal, timeoutMs: 5000 });
@@ -55,24 +56,23 @@ export class VidRockExtractor extends BaseExtractor {
       }
       throw e;
     }
-    const data = JSON.parse(body) as Record<string, Lane | undefined>;
+    let data: Record<string, Lane | undefined>;
+    try { data = JSON.parse(body); } catch { traceNote(this.id, 'api: answer is not JSON'); return null; }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
 
+    // Every lane decrypted side by side (each is its own AES-GCM call). A lane that will not decrypt,
+    // or that is a preview clip, is left out.
     const rawLanes = Object.values(data).filter((l): l is Lane => Boolean(l?.url));
-    const decrypted: Array<{ lane: Lane; url: string }> = [];
-    for (const l of rawLanes) {
+    const decrypted = (await Promise.all(rawLanes.map(async lane => {
       try {
-        const u = await decryptVidrockUrl(l.url!);
-        // Discard short preview clips so full movies never get truncated to 10 minutes
-        if (/^https?:/.test(u) && !/preview|_preview|preview\.m3u8|_trailer|trailer\.m3u8/i.test(u)) {
-          decrypted.push({ lane: l, url: u });
-        }
+        const url = await decryptVidrockUrl(lane.url!);
+        return /^https?:/.test(url) && !isPreviewClip(url) ? { lane, url } : null;
       } catch {
-        // ignore decryption failures
+        return null;
       }
-    }
+    }))).filter((d): d is { lane: Lane; url: string } => d !== null);
 
-    if (decrypted.length === 0) return null;
+    if (decrypted.length === 0) { traceNote(this.id, rawLanes.length ? 'lanes did not decrypt' : 'no lanes'); return null; }
 
     // Lanes come in several languages (Interstellar: two English, two Tamil). Racing them all and
     // playing whichever answered first made the language a coin toss. Each language is resolved on
@@ -95,9 +95,9 @@ export class VidRockExtractor extends BaseExtractor {
         try {
           const list = JSON.parse(await this.httpGet(url, headers, { signal, timeoutMs: 4000 })) as { url?: string; resolution?: string }[];
           const qualities: QualityVariant[] = list
-            .filter(i => i?.url && !/preview|_preview/i.test(i.url))
+            .filter(i => i?.url && !isPreviewClip(i.url))
             .map(i => ({ quality: String(i.resolution ?? ''), url: String(i.url) }))
-            .sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
+            .sort(byQualityDesc);
           if (qualities.length === 0) return null;
           found = { url: qualities[0].url, quality: qualities[0].quality, format: formatOf(qualities[0].url), headers, qualities, serverId: this.id, serverName: this.name };
         } catch { return null; }

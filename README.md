@@ -61,12 +61,11 @@ CineStream/
     ├── index.css                 # App design tokens + app-specific rules (base rules: streamkit)
     ├── providers/                # <- the only provider-specific code (see docs/provider-architecture.md)
     │   ├── index.ts              # The only entry point for the rest of the app
-    │   ├── cineHypeCore.ts       # TMDB catalog client & data models
     │   ├── service/              # resolveStream / prefetch, saved links, scheduler, revalidation, subtitles
     │   ├── engine/               # registry, lookup planner + race, sniff queue, stream election
     │   ├── sources/              # one file per site (Kunai-style JSON APIs, Indian catalogs, Jellyfin)
     │   └── core/                 # types, HTTP client + per-host limits, stream facts, language/print rules
-    ├── services/                 # historyService, themeService, persistentCache config, nativePlayer, ...
+    ├── services/                 # tmdb.ts (TMDB catalog client & data models), historyService, themeService, persistentCache config, nativePlayer, ...
     ├── components/               # Adapters over streamkit (HeroCarousel, GenrePicker) + app widgets
     ├── pages/                    # Home, Browse, Search, MediaDetail, Library, Settings
     └── plugins/                  # Capacitor bridge to the native player

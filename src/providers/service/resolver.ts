@@ -10,7 +10,7 @@
 // is served from that record without asking any provider. A record older than its links' lifetime is
 // checked (briefly) before it is handed out; a dead link falls over to the next saved one.
 import { Capacitor } from '@capacitor/core';
-import { getMediaDetails, type MediaType } from '../cineHypeCore.ts';
+import { getMediaDetails, type MediaType } from '../../services/tmdb.ts';
 import {
   addLinks, dropRecordsWithout, getStreamRecord, markLinkChecked, markStreamDead, putStream, streamStoreReady, updateStreamValue,
   type StreamRecord

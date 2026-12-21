@@ -8,7 +8,7 @@ import { VidLinkExtractor } from './vidlink.ts';
 import { VidRockExtractor, decryptVidrockUrl } from './vidrock.ts';
 import { RivestreamExtractor, proxyHeaders, unwrapProxyUrl } from './rivestream.ts';
 import { looksLikeMediaSegment } from './base.ts';
-import { qualityRank } from './kunaiCommon.ts';
+import { qualityRank } from './common.ts';
 import { isCheap } from '../core/manifest.ts';
 import { MovyExtractor } from './movy.ts';
 import { decryptMovyPayload } from './movyCrypto.ts';
@@ -125,7 +125,7 @@ test('quality labels rank by the height they stand for', () => {
 });
 
 test('every distinct rendition a source lists becomes a Quality choice (HLS too), best first', async () => {
-  const { distinctRenditions } = await import('./kunaiCommon.ts');
+  const { distinctRenditions } = await import('./common.ts');
   const out = distinctRenditions([
     { quality: '720p', url: 'https://cdn.test/720/index.m3u8' }, { quality: '1080p', url: 'https://cdn.test/1080/index.m3u8' },
     { quality: '360p', url: 'https://cdn.test/360/index.m3u8' }, { quality: 'Auto', url: 'https://cdn.test/1080/index.m3u8' }

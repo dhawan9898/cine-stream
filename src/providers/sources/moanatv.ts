@@ -4,12 +4,12 @@
 //   Nothing from the servers: moanatv.live/api/rivestream?id=..       -> { data: { sources, captions } } (its "Citadel" lane)
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, ExtractParams, ExtractorSubtitle, SourceManifest } from '../core/types.ts';
-import { firstSuccess, formatOf, qualityRank, toSubtitles } from './kunaiCommon.ts';
+import { firstSuccess, formatOf, qualityRank, toSubtitles } from './common.ts';
+import { BROWSER_UA } from '../core/http.ts';
 import { traceNote } from '../core/trace.ts';
 
 const SITE = 'https://moanatv.live';
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-const STREAM_HEADERS = { 'User-Agent': UA, Referer: `${SITE}/`, Origin: SITE };
+const STREAM_HEADERS = { 'User-Agent': BROWSER_UA, Referer: `${SITE}/`, Origin: SITE };
 const API_HEADERS = { ...STREAM_HEADERS, Accept: 'application/json' };
 const SERVERS_AT_ONCE = 3;
 
@@ -56,7 +56,7 @@ export class MoanaTvExtractor extends BaseExtractor {
     const q = new URLSearchParams({ t: type, i: String(id), se: String(season), ep: String(episode), ti: title });
     let list: { servers?: Record<string, string>; down?: string[] } | undefined;
     try {
-      list = JSON.parse(await this.httpGet(`${SITE}/api/v/l?${q}`, API_HEADERS, { signal, timeoutMs: 5000 }));
+      list = await this.httpGetJson(`${SITE}/api/v/l?${q}`, API_HEADERS, { signal, timeoutMs: 5000 });
     } catch (e) {
       if (signal?.aborted) throw e;
       traceNote(this.id, 'server list failed');
@@ -70,7 +70,7 @@ export class MoanaTvExtractor extends BaseExtractor {
   }
 
   private async server(label: string, token: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
-    const answer = JSON.parse(await this.httpGet(`${SITE}/api/v/${encodeURIComponent(token)}`, API_HEADERS, { signal, timeoutMs: 5000 })) as ServerAnswer;
+    const answer = await this.httpGetJson<ServerAnswer>(`${SITE}/api/v/${encodeURIComponent(token)}`, API_HEADERS, { signal, timeoutMs: 5000 });
     const subtitles = toSubtitles((answer.subtitles ?? []).map(s => ({ url: moanaAbsolute(s.url ?? s.file) ?? undefined, lang: s.lang ?? s.language, label: s.language ?? s.label })));
     for (const src of (answer.sources ?? []).slice(0, 3)) {
       const url = moanaAbsolute(src.url ?? src.proxyUrl);
@@ -87,7 +87,7 @@ export class MoanaTvExtractor extends BaseExtractor {
     const { id, type, season = 1, episode = 1, signal } = params;
     const q = new URLSearchParams({ id: String(id) });
     if (type === 'tv') { q.set('season', String(season)); q.set('episode', String(episode)); }
-    const answer = JSON.parse(await this.httpGet(`${SITE}/api/rivestream?${q}`, API_HEADERS, { signal, timeoutMs: 6000 })) as CitadelAnswer;
+    const answer = await this.httpGetJson<CitadelAnswer>(`${SITE}/api/rivestream?${q}`, API_HEADERS, { signal, timeoutMs: 6000 });
     const subtitles: ExtractorSubtitle[] = [];
     for (const c of answer?.data?.captions ?? []) {
       const url = moanaAbsolute(c.file);
