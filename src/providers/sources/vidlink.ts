@@ -30,13 +30,13 @@ export class VidLinkExtractor extends BaseExtractor {
   name = 'VidLink';
   mainUrl = ORIGIN;
   // HEVC in DASH: ranked after the H.264 HLS providers (a device may lack the decoder).
-  manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 2200, linkTtlMs: 2 * 60 * 1000, trust: 'api' } satisfies SourceManifest;
+  manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 2200, linkTtlMs: 2 * 60 * 1000, trust: 'api', maxConcurrent: 2 } satisfies SourceManifest;
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     if (params.signal?.aborted) return null;
     const { id, type, season = 1, episode = 1, signal } = params;
     const enc = await this.encrypt(id, signal);
-    if (!enc) { traceNote(this.id, 'enc-dec.app gave no id'); return null; }
+    if (!enc) return null;
     const path = type === 'tv' ? `tv/${enc}/${season}/${episode}` : `movie/${enc}`;
     const body = await this.httpGet(
       `${this.mainUrl}/api/b/${path}`,
@@ -84,6 +84,7 @@ export class VidLinkExtractor extends BaseExtractor {
     try {
       const body = await this.httpGet(`${ENC_DEC}?text=${tmdbId}`, { Accept: 'application/json' }, { signal, timeoutMs: 4000 });
       value = JSON.parse(body)?.result;
+      if (!value) traceNote(this.id, `enc-dec.app: no result (${body.slice(0, 80).replace(/\s+/g, ' ')})`);
     } catch (e) {
       if (!signal?.aborted && !isRateLimited(e)) hostLimiter.penalize(ENC_DEC, ENC_DEC_DOWN_MS);
       throw e;

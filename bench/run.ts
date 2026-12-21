@@ -206,7 +206,9 @@ const rows: BenchRow[] = [];
 await Promise.all(sources.map(async source => {
   const extractor = source.create();
   let done = 0;
-  await pool(titles, CONCURRENCY, async t => {
+  // A provider whose API throttles bursts is asked no faster than it allows (the app asks one at a time).
+  const concurrency = Math.min(CONCURRENCY, extractor.manifest?.maxConcurrent ?? CONCURRENCY);
+  await pool(titles, concurrency, async t => {
     const row = await lookup(extractor, t, sniffer);
     rows.push(row);
     appendFileSync(live, JSON.stringify(row) + '\n');
