@@ -8,6 +8,7 @@ import { KUNAI_UA, distinctRenditions, firstSuccess, formatOf, qualityRank, toSu
 import { hostLimiter } from '../core/hostLimiter.ts';
 import { HttpError, isRateLimited } from '../core/http.ts';
 import { decryptMovyPayload } from './movyCrypto.ts';
+import { traceNote } from '../core/trace.ts';
 
 const API = 'https://api.wecollege.net';
 const REFERER = 'https://www.movy.sx/';
@@ -19,6 +20,8 @@ const MAX_LANES_TRIED = 9;
 
 interface Row { url?: string; quality?: string; type?: string; server?: string }
 interface Payload { sources?: Row[]; subtitles?: { url?: string; file?: string; lang?: string; language?: string; label?: string }[] }
+
+const hostOfUrl = (url: string): string => { try { return new URL(url).hostname; } catch { return '?'; } };
 
 const seeds = new Map<number, { seed: string; expires: number }>();
 
@@ -57,6 +60,7 @@ export class MovyExtractor extends BaseExtractor {
         const cipher = await this.httpGet(`${API}/${lane}/sources?${q}`, this.headers, { signal, timeoutMs: 5000 });
         return JSON.parse(decryptMovyPayload(cipher, seed, mediaId)) as Payload;
       } catch (e) {
+        if (!signal?.aborted) traceNote(this.id, `${lane}: ${e instanceof Error ? e.message.slice(0, 80) : 'failed'}`);
         if (isRateLimited(e) || attempt === 1 || signal?.aborted) return null;
       }
     }
@@ -65,7 +69,7 @@ export class MovyExtractor extends BaseExtractor {
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { id, type, season = 1, episode = 1, title = '', signal } = params;
-    if (hostLimiter.isClosed(API)) return null;
+    if (hostLimiter.isClosed(API)) { traceNote(this.id, 'host resting after a 429'); return null; }
     const laneParams: Record<string, string> = {
       // The site encodes the title before the query layer encodes it again.
       title: encodeURIComponent(title),
@@ -87,6 +91,7 @@ export class MovyExtractor extends BaseExtractor {
       if (e instanceof HttpError && e.edgeChallenge && !signal?.aborted) {
         return this.embed(movyWatchPage(type, id, season, episode));
       }
+      traceNote(this.id, `seed: ${e instanceof Error ? e.message.slice(0, 80) : 'failed'}`);
       return null;
     }
     for (let i = 0; i < MAX_LANES_TRIED; i += LANES_AT_ONCE) {
@@ -95,17 +100,23 @@ export class MovyExtractor extends BaseExtractor {
       const hit = await firstSuccess(batch.map(async lane => {
         const payload = await this.lane(lane, laneParams, id, signal);
         const rows = (payload?.sources ?? []).filter(r => r.url?.startsWith('http'));
-        if (!payload || rows.length === 0) return null;
+        if (!payload || rows.length === 0) {
+          if (payload) traceNote(this.id, `${lane}: no sources`);
+          return null;
+        }
         rows.sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
         const best = rows[0];
         const headers = { Referer: REFERER, Origin: ORIGIN, 'User-Agent': KUNAI_UA };
         // Every rendition the lane listed (HLS ones too), when they are really different files.
         const qualities = distinctRenditions(rows.map(r => ({ quality: String(r.quality ?? ''), url: r.url! })));
         const found: ExtractedStream = { url: best.url!, format: formatOf(best.url!, best.type), quality: best.quality, headers, subtitles: toSubtitles(payload.subtitles), qualities, serverId: this.id, serverName: `${this.name} ${lane}` };
-        return (await this.probe(found, signal)) ? found : null;
+        if (await this.probe(found, signal)) return found;
+        traceNote(this.id, `${lane}: stream did not load (${hostOfUrl(best.url!)})`);
+        return null;
       }));
       if (hit) return hit;
     }
+    if (hostLimiter.isClosed(API)) traceNote(this.id, 'host resting after a 429');
     return null;
   }
 }

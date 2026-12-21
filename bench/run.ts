@@ -16,6 +16,7 @@ import { publicSources } from '../src/providers/sources/catalog.ts';
 import type { ExtractedStream, StreamExtractor } from '../src/providers/core/types.ts';
 import { HttpError, http } from '../src/providers/core/http.ts';
 import { BaseExtractor } from '../src/providers/sources/base.ts';
+import { setTraceSink } from '../src/providers/core/trace.ts';
 import { inspectStream } from '../src/providers/core/streamCheck.ts';
 import { classify, failureOutcome, hostOf, streamInfo } from './classify.ts';
 import { buildReport } from './report.ts';
@@ -100,8 +101,10 @@ async function playable(s: ExtractedStream): Promise<boolean> {
 // Most providers swallow their request errors and answer null, which would read as "does not have
 // the title". Every request a provider makes during a lookup is watched, so a null answer after
 // failed requests is reported as the firewall refusal or error it really was.
-interface Seen { edge: number; other: number; last?: string }
+interface Seen { edge: number; other: number; last?: string; note?: string }
 const watch = new AsyncLocalStorage<Seen>();
+// A provider's own reason for answering nothing (see src/providers/core/trace.ts).
+setTraceSink((_provider, note) => { const seen = watch.getStore(); if (seen) seen.note = note.slice(0, 120); });
 for (const name of ['httpGet', 'httpGetBytes', 'httpPostJson'] as const) {
   const proto = BaseExtractor.prototype as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
   const original = proto[name];
@@ -149,6 +152,8 @@ async function lookup(e: StreamExtractor, t: ResolvedTitle, sniffer?: Sniffer): 
   if (outcome === 'none' && (seen.edge || seen.other)) {
     row.outcome = seen.other ? 'error' : 'blocked';
     row.error = seen.last;
+  } else if (outcome === 'none' && seen.note) {
+    row.error = `nothing: ${seen.note}`;
   } else if (outcome === 'embed' && seen.last) {
     // The page could not be read by plain requests either: noted, the embed still counts.
     row.error = seen.last;

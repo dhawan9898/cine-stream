@@ -7,6 +7,7 @@ import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, ExtractorSubtitle, SourceManifest, ExtractParams } from '../core/types.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
 import { isRateLimited } from '../core/http.ts';
+import { traceNote } from '../core/trace.ts';
 
 const ENC_DEC = 'https://enc-dec.app/api/enc-vidlink';
 const ORIGIN = 'https://vidlink.pro';
@@ -35,7 +36,7 @@ export class VidLinkExtractor extends BaseExtractor {
     if (params.signal?.aborted) return null;
     const { id, type, season = 1, episode = 1, signal } = params;
     const enc = await this.encrypt(id, signal);
-    if (!enc) return null;
+    if (!enc) { traceNote(this.id, 'enc-dec.app gave no id'); return null; }
     const path = type === 'tv' ? `tv/${enc}/${season}/${episode}` : `movie/${enc}`;
     const body = await this.httpGet(
       `${this.mainUrl}/api/b/${path}`,
@@ -43,7 +44,7 @@ export class VidLinkExtractor extends BaseExtractor {
       { signal, timeoutMs: 6000 }
     );
     const stream: VidlinkStream | undefined = JSON.parse(body)?.stream;
-    if (!stream) return null;
+    if (!stream) { traceNote(this.id, `api: no stream (${body.slice(0, 60).replace(/\s+/g, ' ')})`); return null; }
 
     const headers: Record<string, string> = {
       Referer: `${this.mainUrl}/`,
@@ -58,15 +59,19 @@ export class VidLinkExtractor extends BaseExtractor {
     if (stream.playlist) {
       const isHls = /\.m3u8(?:[?#]|$)/i.test(stream.playlist) || stream.type === 'hls' || stream.type === undefined;
       const found: ExtractedStream = { url: stream.playlist, format: isHls ? 'hls' : stream.type === 'dash' ? 'dash' : 'mp4', headers, subtitles, serverId: this.id, serverName: this.name };
-      return (await this.probe(found, signal)) ? found : null;
+      if (await this.probe(found, signal)) return found;
+      traceNote(this.id, `${found.format} stream did not load`);
+      return null;
     }
     const files = Object.entries(stream.qualities ?? {}).filter(([, f]) => f?.url);
-    if (files.length === 0) return null;
+    if (files.length === 0) { traceNote(this.id, 'api: no playlist or files'); return null; }
     // Object keys that look like numbers come out in ascending order ("360", "480", "720"), so without
     // sorting the lowest quality played. Best first.
     const qualities = files.map(([quality, f]) => ({ quality, url: f!.url! })).sort((x, y) => qualityRank(y.quality) - qualityRank(x.quality));
     const found: ExtractedStream = { url: qualities[0].url, quality: qualities[0].quality, format: 'mp4', headers, subtitles, qualities, serverId: this.id, serverName: this.name };
-    return (await this.probe(found, signal)) ? found : null;
+    if (await this.probe(found, signal)) return found;
+    traceNote(this.id, 'mp4 file did not load');
+    return null;
   }
 
   private async encrypt(tmdbId: number, signal?: AbortSignal): Promise<string | null> {
@@ -74,7 +79,7 @@ export class VidLinkExtractor extends BaseExtractor {
     if (hit && hit.expires > Date.now()) return hit.value;
     // enc-dec.app is a third party VidLink cannot work without: while it is down (or refusing us) its
     // host is closed for a while, and VidLink answers nothing at once instead of timing out on every title.
-    if (hostLimiter.isClosed(ENC_DEC)) return null;
+    if (hostLimiter.isClosed(ENC_DEC)) { traceNote(this.id, 'enc-dec.app resting after a failure'); return null; }
     let value: string | undefined;
     try {
       const body = await this.httpGet(`${ENC_DEC}?text=${tmdbId}`, { Accept: 'application/json' }, { signal, timeoutMs: 4000 });
