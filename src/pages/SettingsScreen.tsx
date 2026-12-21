@@ -1,7 +1,7 @@
 // SettingsScreen.tsx - Laid out like AniStream's and Mangapill's: Appearance, Playback, Sources,
 // Downloads, Haptic Feedback, Data, About (with updates and stream diagnostics).
 import React, { useState, useEffect, useRef } from 'react';
-import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical } from 'lucide-react';
+import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical, ShieldCheck } from 'lucide-react';
 import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows } from 'streamkit/ui/Settings.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, saveUserPreferences, getWatchHistory, getEpisodeLogCount, exportBackup, importBackup, subscribeLibraryChanges } from '../services/historyService.ts';
@@ -14,7 +14,7 @@ import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
 import { getGlassStyle, setGlassStyle } from '../services/glassService.ts';
 import { getHapticSettings, saveHapticSettings, hapticLight, hapticMedium, hapticSelection, hapticToggle, type HapticIntensity } from '../services/hapticsService.ts';
 import { checkForUpdate, getUpdateChannel, installUpdate, setUpdateChannel } from '../services/updateService.ts';
-import { testJellyfinConnection, streamStoreSize, clearTimings, formatTimingReport, summarize } from '../providers/index.ts';
+import { testJellyfinConnection, streamStoreSize, clearTimings, formatTimingReport, summarize, getNetMirrorSession, sessionExpiresAt, verifyNetMirror, forgetNetMirrorSession } from '../providers/index.ts';
 import { getReduceMotion, setReduceMotion } from 'streamkit/core/motion.ts';
 import { clearDismissed, getDismissed } from 'streamkit/core/dismissed.ts';
 import { NOT_INTERESTED_KEY } from '../services/suggestionPrefs.ts';
@@ -101,6 +101,9 @@ export const SettingsScreen: React.FC = () => {
   const [jfKey, setJfKey] = useState(() => getUserPreferences().jellyfinApiKey ?? '');
   const [jfStatus, setJfStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [jfTesting, setJfTesting] = useState(false);
+  const [nmSession, setNmSession] = useState(() => getNetMirrorSession());
+  const [nmBusy, setNmBusy] = useState(false);
+  const [nmNote, setNmNote] = useState<string | null>(null);
 
   // Keep counts in sync whenever history or bookmarks change across tabs/player
   useEffect(() => {
@@ -177,6 +180,20 @@ export const SettingsScreen: React.FC = () => {
     };
     reader.readAsText(file);
     e.target.value = '';
+  };
+
+  const verifyNm = async () => {
+    setNmBusy(true);
+    setNmNote(null);
+    const res = await verifyNetMirror();
+    setNmBusy(false);
+    setNmSession(getNetMirrorSession());
+    if (!res.ok) {
+      setNmNote(res.reason === 'unsupported' ? 'Only in the Android app'
+        : res.reason === 'cancelled' ? 'Closed before the check was passed'
+        : res.reason === 'timedOut' ? 'Took too long; try again'
+        : 'The site did not confirm; try again');
+    }
   };
 
   const saveJellyfin = () => {
@@ -340,6 +357,15 @@ export const SettingsScreen: React.FC = () => {
               </div>
             </div>
           )}
+          <SettingsRow
+            icon={<ShieldCheck size={18} />}
+            title="NetMirror"
+            hint={nmNote ?? (nmSession
+              ? `Verified until ${new Date(sessionExpiresAt(nmSession)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+              : 'Netflix, Prime and Hotstar with Indian audio. Pass the site\'s check to use it')}
+            onClick={() => { if (nmBusy) return; hapticLight(); if (nmSession) { forgetNetMirrorSession(); setNmSession(null); setNmNote(null); } else { void verifyNm(); } }}
+            trailing={<RowValue>{nmBusy ? 'Opening…' : nmSession ? 'Forget' : 'Verify'}</RowValue>}
+          />
         </SettingsSection>
 
         <SettingsSection title="Downloads">

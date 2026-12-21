@@ -12,7 +12,8 @@
 // A client the site does not trust gets "status: otp", or a teaser video (id 220884) in place of the
 // title; both count as "nothing here".
 import { BaseExtractor } from './base.ts';
-import type { AudioVariant, ExtractedStream, ExtractParams, SourceManifest } from '../core/types.ts';
+import type { AudioVariant, ExtractedStream, ExtractorSubtitle, ExtractParams, QualityVariant, SourceManifest } from '../core/types.ts';
+import { forgetNetMirrorSession, getNetMirrorSession, type NetMirrorSession } from './netmirrorSession.ts';
 import { setBounded, unlessAborted } from './common.ts';
 import { traceNote } from '../core/trace.ts';
 import { LANGUAGE_NAMES, languageName } from '../core/language.ts';
@@ -32,6 +33,9 @@ const APP_HEADERS = {
   Accept: 'application/json, text/plain, */*'
 };
 const TEASER_ID = '220884';
+// The mobile site's catalog cookie and path for each catalog.
+const OTT_COOKIE: Record<NetMirrorOtt, string> = { nf: 'nf', pv: 'pv', hs: 'dp' };
+const OTT_PATH: Record<NetMirrorOtt, string> = { nf: '', pv: 'pv/', hs: 'hs/' };
 const MAX_EPISODE_PAGES = 8;
 const REQUEST_TIMEOUT_MS = 4500;
 const INDIAN_LANGUAGES = ['te', 'ta', 'ml', 'kn', 'hi', 'bn', 'mr', 'pa', 'gu'];
@@ -128,6 +132,43 @@ export function playableLink(answer: PlayerAnswer | undefined): { url: string; r
   return { url, referer };
 }
 
+/** The mobile site's playlist answer: the title's renditions (best first) and captions, or null. */
+export function mobilePlaylist(answer: unknown, origin: string): { url: string; qualities?: QualityVariant[]; subtitles?: ExtractorSubtitle[] } | null {
+  const row = (Array.isArray(answer) ? answer[0] : answer) as { sources?: { file?: string; label?: string }[]; tracks?: { file?: string; label?: string; kind?: string }[] } | undefined;
+  const abs = (file: string | undefined): string | null => {
+    const f = (file ?? '').trim();
+    if (!f) return null;
+    const url = f.startsWith('//') ? `https:${f}` : f.startsWith('/') ? `${origin}${f}` : f;
+    return /^https:\/\//.test(url) && !url.includes(TEASER_ID) ? url : null;
+  };
+  const renditions: QualityVariant[] = [];
+  for (const src of row?.sources ?? []) {
+    const url = abs(src.file);
+    if (url) renditions.push({ quality: mobileQuality(src.label, url), url });
+  }
+  if (!renditions.length) return null;
+  renditions.sort((a, b) => parseInt(b.quality, 10) - parseInt(a.quality, 10));
+  const subtitles: ExtractorSubtitle[] = [];
+  for (const t of row?.tracks ?? []) {
+    const url = abs(t.file);
+    if (url && t.kind !== 'thumbnails' && !/\.(jpe?g|png|webp)$/i.test(url)) subtitles.push({ url, lang: languageName(t.label) ?? t.label ?? 'und', label: t.label || 'Subtitle' });
+  }
+  return { url: renditions[0].url, qualities: renditions.length > 1 ? renditions : undefined, subtitles: subtitles.length ? subtitles : undefined };
+}
+
+function mobileQuality(label: string | undefined, url: string): string {
+  const l = (label ?? '').toLowerCase();
+  if (l.includes('full hd') || url.includes('1080p')) return '1080p';
+  if (l.includes('mid hd') || url.includes('720p')) return '720p';
+  if (l.includes('low hd') || url.includes('480p')) return '480p';
+  return l.match(/\d{3,4}p/)?.[0] ?? '1080p';
+}
+
+/** A playlist that stands in the teaser for the title (what an unverified session gets). */
+export function isTeaserPlaylist(text: string): boolean {
+  return text.includes(`/${TEASER_ID}/`) || text.includes('Only Valid Users Allowed');
+}
+
 /** Catalog order for a title: Hotstar first for Indian-language titles, Netflix first otherwise. */
 export function ottOrder(language: string | undefined): NetMirrorOtt[] {
   return language && INDIAN_LANGUAGES.includes(language) ? ['hs', 'pv', 'nf'] : ['nf', 'pv', 'hs'];
@@ -135,6 +176,15 @@ export function ottOrder(language: string | undefined): NetMirrorOtt[] {
 
 function playHeaders(referer: string): Record<string, string> {
   return { Referer: referer, Origin: new URL(referer).origin };
+}
+
+/** What the two ways into the site have in common. */
+interface PlayLink { url: string; headers: Record<string, string>; qualities?: QualityVariant[]; subtitles?: ExtractorSubtitle[] }
+interface Route {
+  search(ott: NetMirrorOtt, query: string): Promise<SearchAnswer>;
+  post(ott: NetMirrorOtt, id: string): Promise<PostAnswer>;
+  episodes(ott: NetMirrorOtt, seasonId: string, postId: string, page: number): Promise<PostAnswer>;
+  play(ott: NetMirrorOtt, id: string, title: string): Promise<PlayLink | null>;
 }
 
 // ---- the source -------------------------------------------------------------------------
@@ -168,9 +218,12 @@ export class NetMirrorSource extends BaseExtractor {
   /** One stream per catalog that has the title, best catalog for the title first. */
   async extractAll(params: ExtractParams): Promise<ExtractedStream[]> {
     if (!params.title) return [];
-    const base = await this.apiBase(params.signal);
+    const session = getNetMirrorSession();
+    // Without a session the TV-app API is still asked: it answers when the site lets it.
+    const route = session ? this.mobileRoute(session, params.signal) : this.tvRoute(await this.apiBase(params.signal), params.signal);
+    if (!session) traceNote(this.id, 'not verified (Settings > Sources > NetMirror)');
     const order = ottOrder(params.language);
-    const found = await Promise.all(order.map(ott => this.fromCatalog(base, ott, params).catch(e => {
+    const found = await Promise.all(order.map(ott => this.fromCatalog(route, ott, params).catch(e => {
       if (params.signal?.aborted) throw e;
       traceNote(this.id, `${OTT_NAMES[ott]}: ${(e as Error).message}`);
       return null;
@@ -178,13 +231,61 @@ export class NetMirrorSource extends BaseExtractor {
     return found.filter((s): s is ExtractedStream => s !== null);
   }
 
-  private async fromCatalog(base: string, ott: NetMirrorOtt, params: ExtractParams): Promise<ExtractedStream | null> {
-    const { type, season = 1, episode = 1, signal } = params;
-    const headers = { ...APP_HEADERS, Ott: ott };
-    const get = <T>(path: string) => this.httpGetJson<T>(`${base}/newtv/${path}`, headers, { signal, timeoutMs: REQUEST_TIMEOUT_MS });
+  /** The TV-app API: no session, but only answers clients the site trusts. */
+  private tvRoute(base: string, signal?: AbortSignal): Route {
+    const get = <T>(ott: NetMirrorOtt, path: string) =>
+      this.httpGetJson<T>(`${base}/newtv/${path}`, { ...APP_HEADERS, Ott: ott }, { signal, timeoutMs: REQUEST_TIMEOUT_MS });
+    return {
+      search: (ott, q) => get(ott, `search.php?s=${encodeURIComponent(q)}`),
+      post: (ott, id) => get(ott, `post.php?id=${encodeURIComponent(id)}`),
+      episodes: (ott, seasonId, _postId, page) => get(ott, `episodes.php?id=${encodeURIComponent(seasonId)}&page=${page}`),
+      play: async (ott, id) => {
+        const link = playableLink(await get<PlayerAnswer>(ott, `player.php?id=${encodeURIComponent(id)}`));
+        return link ? { url: link.url, headers: playHeaders(link.referer ?? `${base}/`) } : null;
+      }
+    };
+  }
 
-    const search = await get<SearchAnswer>(`search.php?s=${encodeURIComponent(params.title!)}`);
-    const hits = matchingHits(search, [params.title, params.originalTitle]);
+  /** The mobile site, with the session the viewer verified. */
+  private mobileRoute(session: NetMirrorSession, signal?: AbortSignal): Route {
+    const { origin } = session;
+    const headersFor = (ott: NetMirrorOtt): Record<string, string> => ({
+      'User-Agent': session.userAgent || APP_HEADERS['User-Agent'],
+      Referer: `${origin}/home`,
+      Cookie: `t_hash_t=${session.token}; hd=on; ott=${OTT_COOKIE[ott]}`,
+      Accept: 'application/json, text/plain, */*',
+      'X-Requested-With': 'XMLHttpRequest'
+    });
+    const now = () => Math.floor(Date.now() / 1000);
+    const get = <T>(ott: NetMirrorOtt, path: string) =>
+      this.httpGetJson<T>(`${origin}/mobile/${path}`, headersFor(ott), { signal, timeoutMs: REQUEST_TIMEOUT_MS });
+    return {
+      search: (ott, q) => get(ott, `${OTT_PATH[ott]}search.php?s=${encodeURIComponent(q)}&t=${now()}`),
+      post: (ott, id) => get(ott, `${OTT_PATH[ott]}post.php?id=${encodeURIComponent(id)}&t=${now()}`),
+      episodes: (ott, seasonId, postId, page) =>
+        get(ott, `${OTT_PATH[ott]}episodes.php?s=${encodeURIComponent(seasonId)}&series=${encodeURIComponent(postId)}&t=${now()}&page=${page}`),
+      play: async (ott, id, title) => {
+        const answer = await get<unknown>(ott, `${OTT_PATH[ott]}playlist.php?id=${encodeURIComponent(id)}&t=${encodeURIComponent(title)}&tm=${now()}`);
+        const pl = mobilePlaylist(answer, origin);
+        if (!pl) return null;
+        const { 'X-Requested-With': _ajax, ...rest } = headersFor(ott);
+        const headers: Record<string, string> = { ...rest, Referer: `${origin}/`, Origin: origin, Accept: '*/*' };
+        // An unverified (or expired) session gets the teaser in place of the title.
+        const text = await this.httpGet(pl.url, headers, { signal, timeoutMs: REQUEST_TIMEOUT_MS }).catch(() => '');
+        if (isTeaserPlaylist(text)) {
+          forgetNetMirrorSession();
+          traceNote(this.id, 'session no longer accepted; verify again in Settings');
+          return null;
+        }
+        return { url: pl.url, headers, qualities: pl.qualities, subtitles: pl.subtitles };
+      }
+    };
+  }
+
+  private async fromCatalog(route: Route, ott: NetMirrorOtt, params: ExtractParams): Promise<ExtractedStream | null> {
+    const { type, season = 1, episode = 1, signal } = params;
+
+    const hits = matchingHits(await route.search(ott, params.title!), [params.title, params.originalTitle]);
     const wanted = params.language ? LANGUAGE_NAMES[params.language] : undefined;
     const split = splitLanguages(hits, wanted);
     if (!split) return null;
@@ -195,7 +296,7 @@ export class NetMirrorSource extends BaseExtractor {
     let post: PostAnswer | undefined;
     for (const { id } of candidates) {
       const key = `${ott}:${id}`;
-      const p = this.posts.get(key) ?? await get<PostAnswer>(`post.php?id=${encodeURIComponent(id)}`);
+      const p = this.posts.get(key) ?? await route.post(ott, id);
       setBounded(this.posts, key, p, POST_CACHE_MAX);
       if (postFits(p, type, params.year)) { postId = id; post = p; break; }
     }
@@ -206,9 +307,10 @@ export class NetMirrorSource extends BaseExtractor {
     if (type === 'tv') {
       const seasonId = seasonIdOf(post, season);
       if (!seasonId) return null;
-      let episodeId: string | undefined;
+      // The post carries the first season's first page of episodes.
+      let episodeId = seasonId === seasonIdOf(post, 1) ? episodeIdOf(post.episodes, episode) : undefined;
       for (let page = 1; page <= MAX_EPISODE_PAGES && !episodeId; page++) {
-        const list = await get<PostAnswer>(`episodes.php?id=${encodeURIComponent(seasonId)}&page=${page}`);
+        const list = await route.episodes(ott, seasonId, postId, page);
         episodeId = episodeIdOf(list.episodes, episode);
         if (!list.nextPageShow) break;
       }
@@ -216,11 +318,12 @@ export class NetMirrorSource extends BaseExtractor {
       playId = episodeId;
     }
 
-    const link = playableLink(await get<PlayerAnswer>(`player.php?id=${encodeURIComponent(playId)}`));
+    const title = post.title || params.title!;
+    const link = await route.play(ott, playId, title);
     if (!link) { traceNote(this.id, `${OTT_NAMES[ott]}: player refused (verification or teaser)`); return null; }
     const stream: ExtractedStream = {
-      url: link.url, format: 'hls', headers: playHeaders(link.referer ?? `${base}/`), revalidateAfterMs: this.manifest.linkTtlMs,
-      serverId: this.id, serverName: `${this.name} ${OTT_NAMES[ott]}`
+      url: link.url, format: 'hls', headers: link.headers, qualities: link.qualities, subtitles: link.subtitles,
+      revalidateAfterMs: this.manifest.linkTtlMs, serverId: this.id, serverName: `${this.name} ${OTT_NAMES[ott]}`
     };
     if (!(await this.probe(stream, signal))) { traceNote(this.id, `${OTT_NAMES[ott]}: stream did not load`); return null; }
     if (mainLanguage) stream.languages = [mainLanguage];
@@ -228,8 +331,8 @@ export class NetMirrorSource extends BaseExtractor {
       // The other dubs, each its own playlist; one that is refused is left out.
       const audios = await Promise.all(split.others.map(async (hit): Promise<AudioVariant | null> => {
         try {
-          const other = playableLink(await get<PlayerAnswer>(`player.php?id=${encodeURIComponent(hit.id)}`));
-          return other ? { label: hit.language!, language: hit.language!, url: other.url, headers: playHeaders(other.referer ?? `${base}/`) } : null;
+          const other = await route.play(ott, hit.id, title);
+          return other ? { label: hit.language!, language: hit.language!, url: other.url, qualities: other.qualities, headers: other.headers } : null;
         } catch (e) {
           if (signal?.aborted) throw e;
           return null;

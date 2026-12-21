@@ -1,7 +1,8 @@
 // netmirror.test.ts - NetMirror's answer parsing and title matching, without the network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { apiBaseFromToken, episodeIdOf, matchingHits, numberIn, ottOrder, playableLink, postFits, seasonIdOf, splitDubMarker, splitLanguages, titleKey } from './netmirror.ts';
+import { isTeaserPlaylist, mobilePlaylist, apiBaseFromToken, episodeIdOf, matchingHits, numberIn, ottOrder, playableLink, postFits, seasonIdOf, splitDubMarker, splitLanguages, titleKey } from './netmirror.ts';
+import { originFromToken, sessionExpiresAt, tokenIssuedMs, usableSession, SESSION_TTL_MS } from './netmirrorSession.ts';
 
 test('NetMirror: discovery token names a plain https API host', () => {
   assert.equal(apiBaseFromToken(btoa('https://tv.imgcdn.kim/')), 'https://tv.imgcdn.kim');
@@ -78,4 +79,46 @@ test('NetMirror: dubs listed as titles become one film with audio choices', () =
   assert.equal(splitLanguages(hits, 'Hindi')!.main.language, 'English', 'no dub in the wanted language: the first');
   assert.deepEqual(splitLanguages([{ id: 'a' }, { id: 'b' }], 'Telugu'), { main: { id: 'a' }, others: [] });
   assert.equal(splitLanguages([], 'Telugu'), null);
+});
+
+test('NetMirror: the mobile playlist gives renditions best first and captions, never the teaser', () => {
+  const answer = [{
+    sources: [
+      { file: '/hls/81727155.m3u8?q=480p&in=abc', label: 'Low HD' },
+      { file: 'https://s1.cdn.x/files/81727155/1080p/1080p.m3u8?in=abc', label: 'Full HD' },
+      { file: '//s1.cdn.x/files/220884/720p/720p.m3u8', label: 'Mid HD' }
+    ],
+    tracks: [{ file: '//s1.cdn.x/subs/81727155/eng.vtt', label: 'English', kind: 'captions' }, { file: 'https://s1.cdn.x/t.jpg', kind: 'thumbnails' }]
+  }];
+  const pl = mobilePlaylist(answer, 'https://net89.cc')!;
+  assert.equal(pl.url, 'https://s1.cdn.x/files/81727155/1080p/1080p.m3u8?in=abc');
+  assert.deepEqual(pl.qualities!.map(q => q.quality), ['1080p', '480p']);
+  assert.equal(pl.qualities![1].url, 'https://net89.cc/hls/81727155.m3u8?q=480p&in=abc');
+  assert.deepEqual(pl.subtitles, [{ url: 'https://s1.cdn.x/subs/81727155/eng.vtt', lang: 'English', label: 'English' }]);
+  assert.equal(mobilePlaylist([{ sources: [{ file: 'https://x/files/220884/1080p.m3u8' }] }], 'https://net89.cc'), null);
+  assert.equal(mobilePlaylist({}, 'https://net89.cc'), null);
+});
+
+test('NetMirror: the teaser playlist is recognised', () => {
+  assert.ok(isTeaserPlaylist('#EXTM3U\nhttps://s0022.freecdn4.top/s21.freecdn4.top/files/220884/1080p/1080p.m3u8?in=unknown::su::t'));
+  assert.ok(!isTeaserPlaylist('#EXTM3U\nhttps://s1.cdn.x/files/81727155/1080p/1080p.m3u8'));
+});
+
+test('NetMirror session: well-formed, unexpired, never a failed check', () => {
+  const now = 1_766_300_000_000;
+  const ok = { origin: 'https://net89.cc', token: 'abc::def', userAgent: 'UA', at: now - 1000 };
+  assert.deepEqual(usableSession(ok, now), ok);
+  assert.equal(usableSession({ ...ok, at: now - SESSION_TTL_MS - 1 }, now), null);
+  assert.equal(usableSession({ ...ok, token: 'x::99' }, now), null, 'the site marks a failed check with ::99');
+  assert.equal(usableSession({ ...ok, token: 'a; other=1' }, now), null, 'no cookie injection');
+  assert.equal(usableSession({ ...ok, origin: 'http://net89.cc' }, now), null);
+  assert.equal(usableSession({ ...ok, origin: 'https://net89.cc/path' }, now), null);
+  assert.equal(usableSession(null, now), null);
+  // A token the site issued long ago is not made young by our record of it.
+  const issued = Math.floor((now - SESSION_TTL_MS - 5000) / 1000);
+  assert.equal(tokenIssuedMs(`a::b::${issued}`), issued * 1000);
+  assert.equal(usableSession({ ...ok, token: `a::b::${issued}` }, now), null);
+  assert.equal(sessionExpiresAt(ok), ok.at + SESSION_TTL_MS);
+  assert.equal(originFromToken(btoa('https://net89.cc/mobile/home?app=1')), 'https://net89.cc');
+  assert.equal(originFromToken(btoa('http://net89.cc')), null);
 });

@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ExoPlayerPlugin.class);
         registerPlugin(DownloadsPlugin.class);
         registerPlugin(WidgetPlugin.class);
+        registerPlugin(SiteSessionPlugin.class);
         super.onCreate(savedInstanceState);
         // Opened from a Continue watching widget row: show that title.
         WidgetPlugin.handleIntent(getIntent());
