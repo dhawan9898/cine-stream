@@ -38,6 +38,10 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
 | sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts`, `moanatv.ts`, `vidbolt.ts`, `filesun.ts` | Direct JSON APIs (TMDB id, ~1 s; FileSuN by title and year) |
 | | `movierulz.ts` | Indian-language catalog (title search; per-language releases; Movierulz theatre-print releases skipped) |
 | | `netmirror.ts`, `netmirrorSession.ts` | Netflix / Prime Video / Hotstar mirror (title search; one stream per catalog, Hotstar first for Indian titles; per-language titles become audio choices). Plays only for a session that passed the site's "are you human" page: the viewer passes it in Settings > Sources > NetMirror (native `SiteSessionPlugin` shows the page and hands back the `t_hash_t` cookie, kept 12 h). Without one, the TV-app API is asked; its verification wall and teaser stand-in count as no stream, and a teaser on the mobile site forgets the session |
+| | `moviezwap.ts` | Telugu / Tamil films as MP4 (title search by one word; one release per language, the others as audio choices; theatre prints skipped) |
+| | `moviesdrive.ts`, `hubcloud.ts` | OTT web releases (Hindi and multi-audio) as files on HubCloud: matched by the IMDb id in the site's search answer; HubCloud page, then its PixelServer (pixeldrain) file |
+| | `allmovieland.ts` | Per-language HLS streams from its player (matched by the page's IMDb id; the player answers only in some regions), plus its second player as an embed for the sniffer |
+| | `moviebox.ts` | aoneroom's web API: each dub is its own title, served as MP4 (empty catalog in some regions) |
 | | `flixeo.ts`, `flixhq.ts` | Player-page scraping; FlixHQ's embeds are always sniffed (no decrypt service) |
 | | `catalog.ts` | **The one list of built-in sources**, read by the registry and the benchmark |
 | | `jellyfin.ts`, `apiProvider.ts` | The viewer's own server; JSON APIs described by remote config |

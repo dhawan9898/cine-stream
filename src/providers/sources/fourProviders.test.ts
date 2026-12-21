@@ -22,7 +22,7 @@ beforeEach(() => {
   mem.clear();
 });
 
-test('all 11 stream providers are registered in the default extractor registry', () => {
+test('all 15 stream providers are registered in the default extractor registry', () => {
   const all = extractorRegistry.getAllExtractors();
   const ids = all.map(e => e.id);
   assert.ok(ids.includes('movierulz'), 'movierulz is registered');
@@ -40,7 +40,8 @@ test('all 11 stream providers are registered in the default extractor registry',
   assert.ok(!ids.includes('jellyfin'), 'jellyfin is not offered until a server is set up');
   for (const id of ['moanatv', 'vidbolt', 'filesun']) assert.ok(ids.includes(id), `${id} is registered (Kunai port)`);
   assert.ok(ids.includes('netmirror'), 'NetMirror is registered (Netflix / Prime / Hotstar mirror)');
-  assert.equal(all.length, 11, 'exactly 11 providers registered');
+  for (const id of ['moviezwap', 'moviesdrive', 'allmovieland', 'moviebox']) assert.ok(ids.includes(id), `${id} is registered (Indian-language sources)`);
+  assert.equal(all.length, 15, 'exactly 15 providers registered');
 });
 
 test('printClassifier drops CAM/DVDScr theater prints, even when nothing else is found', () => {

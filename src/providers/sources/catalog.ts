@@ -13,6 +13,10 @@ import { MoanaTvExtractor } from './moanatv.ts';
 import { FileSunExtractor } from './filesun.ts';
 import { FlixHQSource } from './flixhq.ts';
 import { NetMirrorSource } from './netmirror.ts';
+import { MoviezwapExtractor } from './moviezwap.ts';
+import { MoviesDriveExtractor } from './moviesdrive.ts';
+import { AllmovielandExtractor } from './allmovieland.ts';
+import { MovieBoxExtractor } from './moviebox.ts';
 
 export interface SourceEntry {
   id: string;
@@ -48,6 +52,11 @@ export const SOURCES: readonly SourceEntry[] = [
   { id: 'flixhq2', create: () => new FlixHQSource(), focus: 'world', direct: false, verified: false },
   // Netflix / Prime Video / Hotstar mirror (OTT web releases, Indian audio tracks), added in 4.3.0.
   { id: 'netmirror', create: () => new NetMirrorSource(), focus: 'both', direct: true, verified: false },
+  // Indian-language sources added in 4.3.0 (unverified until a phone test or the benchmark has seen them).
+  { id: 'moviezwap', create: () => new MoviezwapExtractor(), focus: 'regional', direct: true, verified: false },
+  { id: 'moviesdrive', create: () => new MoviesDriveExtractor(), focus: 'regional', direct: true, verified: false },
+  { id: 'allmovieland', create: () => new AllmovielandExtractor(), focus: 'regional', direct: true, verified: false },
+  { id: 'moviebox', create: () => new MovieBoxExtractor(), focus: 'both', direct: true, verified: false },
   // mov-cli's jellyplex idea: the viewer's own Jellyfin server, when they set one up (Settings).
   { id: 'jellyfin', create: () => new JellyfinSource(), focus: 'both', direct: true, verified: true, selfHosted: true }
 ];
