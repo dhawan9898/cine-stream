@@ -128,6 +128,13 @@ Write `sources/<site>.ts`: a class with `id`, `name`, `mainUrl`, a `manifest` (`
 failover need no changes. Use `languages` only for what the site states per release, and `releaseName`
 for the site's own release title (it is how a theatrical print is told).
 
+## Not a provider: films on YouTube
+
+Official channels' full films are offered on the title page beside Play, not in the race: YouTube's terms
+allow its films only in its own player, so there is no stream to hand to ours (no downloads, server switching
+or audio menu either). `services/youtubeIndex.ts` reads a daily list, `scripts/youtube-index.ts` builds it,
+`services/youtubeMatch.ts` decides which film an upload is, `components/YouTubePlayer.tsx` plays it.
+
 ## Testing
 
 - Unit tests sit next to the code (`*.test.ts`). The planner, election, sniff queue, HTTP client and store
