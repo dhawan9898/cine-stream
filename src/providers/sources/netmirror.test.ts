@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isTeaserPlaylist, mobilePlaylist, apiBaseFromToken, episodeIdOf, matchingHits, numberIn, ottOrder, playableLink, postFits, seasonIdOf, splitDubMarker, splitLanguages, titleKey } from './netmirror.ts';
-import { originFromToken, sessionExpiresAt, tokenIssuedMs, usableSession, SESSION_TTL_MS } from './netmirrorSession.ts';
+import { httpsOrigin, originFromToken, otherCookies, sessionExpiresAt, tokenIssuedMs, usableSession, SESSION_TTL_MS } from './netmirrorSession.ts';
 
 test('NetMirror: discovery token names a plain https API host', () => {
   assert.equal(apiBaseFromToken(btoa('https://tv.imgcdn.kim/')), 'https://tv.imgcdn.kim');
@@ -121,4 +121,19 @@ test('NetMirror session: well-formed, unexpired, never a failed check', () => {
   assert.equal(sessionExpiresAt(ok), ok.at + SESSION_TTL_MS);
   assert.equal(originFromToken(btoa('https://net89.cc/mobile/home?app=1')), 'https://net89.cc');
   assert.equal(originFromToken(btoa('http://net89.cc')), null);
+});
+
+test('NetMirror session: the site that set the cookie, and its other cookies', () => {
+  // The check on net89.cc hands the viewer on to the current domain; the session is that site's.
+  assert.equal(httpsOrigin('https://net11.cc'), 'https://net11.cc');
+  assert.equal(httpsOrigin('https://net11.cc/home?x=1'), 'https://net11.cc');
+  assert.equal(httpsOrigin('http://net11.cc'), null);
+  assert.equal(httpsOrigin(undefined), null);
+  assert.equal(otherCookies('t_hash_t=abc::1; cf_clearance=Xy_z.1-2; hd=on; ott=nf; user_token=9'), 'cf_clearance=Xy_z.1-2; user_token=9');
+  assert.equal(otherCookies('bad cookie=1; a=b, c=d; ok=1'), 'ok=1');
+  assert.equal(otherCookies(undefined), '');
+  const now = 1_766_300_000_000;
+  const ok = { origin: 'https://net11.cc', token: 'abc::def', userAgent: 'UA', at: now - 1000, siteCookies: 'cf_clearance=x' };
+  assert.deepEqual(usableSession(ok, now), ok);
+  assert.equal(usableSession({ ...ok, siteCookies: 'a=1\r\nX: y' }, now), null, 'no header injection');
 });

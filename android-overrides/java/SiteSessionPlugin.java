@@ -25,7 +25,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Lets the viewer pass a site's own "are you human" check themselves (a source such as NetMirror
@@ -44,10 +46,14 @@ public class SiteSessionPlugin extends Plugin {
     private PluginCall pending;
     private Runnable poll;
     private long deadline;
+    /** https origins the page has shown, in order (the start page's first). */
+    private final Set<String> visited = new LinkedHashSet<>();
+    private TextView label;
+    private String title;
 
     /**
      * verify({ url, cookieName, title?, headers?, timeoutMs? }) ->
-     * { value, cookies, userAgent } once the cookie is set, or { cancelled: true } / { timedOut: true }.
+     * { value, cookies, userAgent, origin } once the cookie is set (origin: the site that set it), or { cancelled: true } / { timedOut: true }.
      */
     @PluginMethod
     public void verify(PluginCall call) {
@@ -78,8 +84,7 @@ public class SiteSessionPlugin extends Plugin {
                 if (v != null && k.matches("[A-Za-z0-9\\-]{1,64}")) headers.put(k, v);
             }
         }
-        String origin = uri.getScheme() + "://" + uri.getHost();
-        getActivity().runOnUiThread(() -> show(url, origin, cookieName, title, headers, timeoutMs));
+        getActivity().runOnUiThread(() -> show(url, cookieName, title, headers, timeoutMs));
     }
 
     /** cookies({ url }) -> { cookies } for that site, as the WebView holds them. */
@@ -92,7 +97,10 @@ public class SiteSessionPlugin extends Plugin {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private void show(String url, String origin, String cookieName, String title, Map<String, String> headers, long timeoutMs) {
+    private void show(String url, String cookieName, String title, Map<String, String> headers, long timeoutMs) {
+        this.title = title;
+        visited.clear();
+        visited.add(originOf(url));
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
 
@@ -112,8 +120,20 @@ public class SiteSessionPlugin extends Plugin {
             }
 
             @Override
+            public void onPageStarted(WebView view, String started, android.graphics.Bitmap favicon) {
+                saw(started);
+                check(cookieName);
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String page, boolean isReload) {
+                saw(page);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String loaded) {
-                check(origin, cookieName);
+                saw(loaded);
+                check(cookieName);
             }
         });
 
@@ -122,8 +142,8 @@ public class SiteSessionPlugin extends Plugin {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(Color.BLACK);
         bar.setPadding(24, 12, 12, 12);
-        TextView label = new TextView(getActivity());
-        label.setText(title);
+        label = new TextView(getActivity());
+        label.setText(title + "  ·  " + Uri.parse(url).getHost());
         label.setTextColor(Color.WHITE);
         label.setTextSize(16);
         bar.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -152,7 +172,7 @@ public class SiteSessionPlugin extends Plugin {
                     finish(cancelled("timedOut"));
                     return;
                 }
-                check(origin, cookieName);
+                check(cookieName);
                 if (pending != null) main.postDelayed(this, POLL_MS);
             }
         };
@@ -160,22 +180,45 @@ public class SiteSessionPlugin extends Plugin {
         web.loadUrl(url, headers);
     }
 
-    private void check(String origin, String cookieName) {
+    /** Notes a site the page has gone to (a redirect or a link), and shows it in the bar. */
+    private void saw(String page) {
+        String o = originOf(page);
+        if (o == null) return;
+        visited.remove(o);
+        visited.add(o);
+        if (label != null) label.setText(title + "  ·  " + Uri.parse(o).getHost());
+    }
+
+    private void check(String cookieName) {
         if (pending == null) return;
-        String all = nullToEmpty(CookieManager.getInstance().getCookie(origin));
-        String value = null;
-        for (String part : all.split(";")) {
-            String p = part.trim();
-            if (p.startsWith(cookieName + "=")) value = p.substring(cookieName.length() + 1);
+        String[] sites = visited.toArray(new String[0]);
+        for (int i = sites.length - 1; i >= 0; i--) {
+            String origin = sites[i];
+            String all = nullToEmpty(CookieManager.getInstance().getCookie(origin));
+            String value = null;
+            for (String part : all.split(";")) {
+                String p = part.trim();
+                if (p.startsWith(cookieName + "=")) value = p.substring(cookieName.length() + 1);
+            }
+            // "::99" is the site's own marker for a failed check.
+            if (value == null || value.isEmpty() || value.contains("::99")) continue;
+            CookieManager.getInstance().flush();
+            JSObject res = new JSObject();
+            res.put("value", value);
+            res.put("cookies", all);
+            res.put("origin", origin);
+            res.put("userAgent", web != null ? web.getSettings().getUserAgentString() : "");
+            finish(res);
+            return;
         }
-        // "::99" is the site's own marker for a failed check.
-        if (value == null || value.isEmpty() || value.contains("::99")) return;
-        CookieManager.getInstance().flush();
-        JSObject res = new JSObject();
-        res.put("value", value);
-        res.put("cookies", all);
-        res.put("userAgent", web != null ? web.getSettings().getUserAgentString() : "");
-        finish(res);
+    }
+
+    /** "https://host" for an https page, else null. */
+    private static String originOf(String page) {
+        if (page == null) return null;
+        Uri u = Uri.parse(page);
+        if (!"https".equals(u.getScheme()) || u.getHost() == null || u.getHost().isEmpty()) return null;
+        return "https://" + u.getHost();
     }
 
     private static JSObject cancelled(String why) {
@@ -193,6 +236,7 @@ public class SiteSessionPlugin extends Plugin {
         WebView w = web;
         dialog = null;
         web = null;
+        label = null;
         main.post(() -> {
             if (d != null && d.isShowing()) d.dismiss();
             if (w != null) {

@@ -15,6 +15,11 @@ export interface NetMirrorSession {
   userAgent: string;
   /** When the check was passed (ms). */
   at: number;
+  /**
+   * The site's other cookies from the check (e.g. its Cloudflare clearance, which is tied to the
+   * same User-Agent), sent with every request so the site sees the same browser. "name=value; …".
+   */
+  siteCookies?: string;
 }
 
 const STORAGE_KEY = 'cinestream_netmirror_session_v1';
@@ -48,12 +53,37 @@ export function tokenIssuedMs(token: string): number | undefined {
   return stamp && /^\d{10}$/.test(stamp) ? Number(stamp) * 1000 : undefined;
 }
 
+/** Cookies the provider sets itself, never taken from the WebView. */
+const OWN_COOKIES = new Set([COOKIE, 'hd', 'ott']);
+
+/** The WebView's cookie header for the site, minus the ones the provider sets, as "a=1; b=2". */
+export function otherCookies(all: string | undefined): string {
+  if (!all) return '';
+  return all
+    .split(';')
+    .map((p) => p.trim())
+    .filter((p) => /^[A-Za-z0-9_\-.]+=[^;\r\n,\s]*$/.test(p) && !OWN_COOKIES.has(p.slice(0, p.indexOf('='))))
+    .join('; ');
+}
+
+/** The https origin of a value the WebView reported, or null. */
+export function httpsOrigin(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' && !u.username && !u.password ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A stored session if it is well-formed and not past its lifetime. */
 export function usableSession(raw: unknown, now = Date.now()): NetMirrorSession | null {
   if (!raw || typeof raw !== 'object') return null;
   const s = raw as Partial<NetMirrorSession>;
   if (typeof s.origin !== 'string' || typeof s.token !== 'string' || typeof s.userAgent !== 'string' || typeof s.at !== 'number') return null;
   if (!/^https:\/\/[^/]+$/.test(s.origin) || !s.token || s.token.includes('::99') || /[;\r\n]/.test(s.token)) return null;
+  if (s.siteCookies !== undefined && (typeof s.siteCookies !== 'string' || otherCookies(s.siteCookies) !== s.siteCookies)) return null;
   const issued = Math.min(s.at, tokenIssuedMs(s.token) ?? s.at);
   return now - issued < SESSION_TTL_MS ? (s as NetMirrorSession) : null;
 }
@@ -114,7 +144,15 @@ export async function verifyNetMirror(): Promise<VerifyOutcome> {
     const res = await SiteSession.verify({ url: `${origin}/verify`, cookieName: COOKIE, title: 'Verify NetMirror', timeoutMs: 10 * 60_000 });
     if (res.cancelled) return { ok: false, reason: 'cancelled' };
     if (res.timedOut) return { ok: false, reason: 'timedOut' };
-    const session = usableSession({ origin, token: res.value ?? '', userAgent: res.userAgent ?? '', at: Date.now() });
+    // The site sends the viewer on to its current domain after the check; the session is that site's.
+    const site = httpsOrigin(res.origin) ?? origin;
+    const session = usableSession({
+      origin: site,
+      token: res.value ?? '',
+      userAgent: res.userAgent ?? '',
+      at: Date.now(),
+      siteCookies: otherCookies(res.cookies)
+    });
     if (!session) return { ok: false, reason: 'failed' };
     saveSession(session);
     return { ok: true, session };

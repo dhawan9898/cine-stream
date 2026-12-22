@@ -6,6 +6,8 @@ export interface VerifyResult {
   value?: string;
   cookies?: string;
   userAgent?: string;
+  /** The site (https origin) that set the cookie; sites move domains during the check. */
+  origin?: string;
   cancelled?: boolean;
   timedOut?: boolean;
 }

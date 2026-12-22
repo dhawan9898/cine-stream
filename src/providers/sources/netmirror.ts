@@ -16,6 +16,7 @@ import type { AudioVariant, ExtractedStream, ExtractorSubtitle, ExtractParams, Q
 import { forgetNetMirrorSession, getNetMirrorSession, type NetMirrorSession } from './netmirrorSession.ts';
 import { setBounded, unlessAborted } from './common.ts';
 import { traceNote } from '../core/trace.ts';
+import { HttpError } from '../core/http.ts';
 import { LANGUAGE_NAMES, languageName } from '../core/language.ts';
 
 /** The three catalogs, by the site's `Ott` header. */
@@ -252,13 +253,20 @@ export class NetMirrorSource extends BaseExtractor {
     const headersFor = (ott: NetMirrorOtt): Record<string, string> => ({
       'User-Agent': session.userAgent || APP_HEADERS['User-Agent'],
       Referer: `${origin}/home`,
-      Cookie: `t_hash_t=${session.token}; hd=on; ott=${OTT_COOKIE[ott]}`,
+      Cookie: `t_hash_t=${session.token}; hd=on; ott=${OTT_COOKIE[ott]}${session.siteCookies ? `; ${session.siteCookies}` : ''}`,
       Accept: 'application/json, text/plain, */*',
       'X-Requested-With': 'XMLHttpRequest'
     });
     const now = () => Math.floor(Date.now() / 1000);
     const get = <T>(ott: NetMirrorOtt, path: string) =>
-      this.httpGetJson<T>(`${origin}/mobile/${path}`, headersFor(ott), { signal, timeoutMs: REQUEST_TIMEOUT_MS });
+      this.httpGetJson<T>(`${origin}/mobile/${path}`, headersFor(ott), { signal, timeoutMs: REQUEST_TIMEOUT_MS }).catch((e: unknown) => {
+        // The site's browser check (tied to the verified session) ran out: the viewer verifies again.
+        if (e instanceof HttpError && e.edgeChallenge) {
+          forgetNetMirrorSession();
+          traceNote(this.id, 'site check expired; verify again in Settings');
+        }
+        throw e;
+      });
     return {
       search: (ott, q) => get(ott, `${OTT_PATH[ott]}search.php?s=${encodeURIComponent(q)}&t=${now()}`),
       post: (ott, id) => get(ott, `${OTT_PATH[ott]}post.php?id=${encodeURIComponent(id)}&t=${now()}`),
