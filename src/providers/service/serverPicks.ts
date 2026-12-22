@@ -46,6 +46,13 @@ export function serverPickFor(show: ShowRef, now = Date.now()): string | undefin
   return pick && now - pick.at < KEEP_MS ? pick.serverId : undefined;
 }
 
+/** Forgets every pick of a server that is no longer in use (removed, or switched off by the config). */
+export function dropPicksOfUnusedServers(inUse: (serverId: string) => boolean): void {
+  const picks = read();
+  const kept = Object.entries(picks).filter(([, p]) => inUse(p.serverId));
+  if (kept.length !== Object.keys(picks).length) write(Object.fromEntries(kept));
+}
+
 /** Forgets the show's pick (all of it, or only when it is `serverId`: that server's stream just failed). */
 export function forgetServerPick(show: ShowRef, serverId?: string): void {
   const picks = read();
