@@ -242,6 +242,33 @@ export function dropRecordsWithout(prefix: string): number {
   return stale.length;
 }
 
+/**
+ * Drops what providers no longer in use left behind: their links and embed pages, and whole records
+ * that would play one of their streams (the next Play looks the title up again). Saved links never
+ * expire, so a removed or switched-off provider would otherwise keep playing for titles opened before.
+ */
+export function dropLinksOfUnusedServers(inUse: (serverId: string) => boolean): number {
+  const keep = (s: { serverId?: string }) => !s.serverId || inUse(s.serverId);
+  const gone: string[] = [];
+  let changed = 0;
+  for (const [key, r] of [...records]) {
+    if (!keep(r.value as { url: string; serverId?: string })) {
+      records.delete(key);
+      gone.push(key);
+      continue;
+    }
+    const links = r.links?.filter(l => keep(l.stream));
+    const embeds = (r.embeds ?? []).filter(keep);
+    if (links?.length === r.links?.length && embeds.length === (r.embeds ?? []).length) continue;
+    const next = { ...r, links, embeds };
+    records.set(key, next);
+    void persist(next);
+    changed++;
+  }
+  void removeFromDb(gone);
+  return gone.length + changed;
+}
+
 export function allStreamRecords(): StreamRecord[] {
   return Array.from(records.values()) as unknown as StreamRecord[];
 }

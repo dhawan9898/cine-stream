@@ -1,10 +1,11 @@
 {
-  "version": 2,
+  "version": 3,
   "providers": {
     "flixhq": { "enabled": false },
     "isaimini": { "enabled": false },
     "desicinemas": { "enabled": false },
-    "hdhub4u": { "enabled": false }
+    "hdhub4u": { "enabled": false },
+    "moanatv": { "enabled": false }
   },
   "resolvers": {
     "decrypt-api": { "enabled": false }

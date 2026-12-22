@@ -2,7 +2,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { filesunCaptions, filesunPlaylist } from './filesun.ts';
-import { moanaAbsolute, unwrapValhalla } from './moanatv.ts';
 import { vidboltWatchPage } from './vidbolt.ts';
 import { restingNote, restingSeconds } from '../core/trace.ts';
 
@@ -15,13 +14,6 @@ test('FileSuN: takes the player playlist only from its own CDN', () => {
 test('FileSuN: caption tracks from vidmoly only', () => {
   const html = `var baseTracks = [{file: "https://srt.vidmoly.me/a/en.vtt", label: "English", kind: "captions"}, {file: "https://x.example/b.vtt", label: "X", kind: "captions"}, {file: "https://srt.vidmoly.me/t.jpg", kind: "thumbnails"}];`;
   assert.deepEqual(filesunCaptions(html), [{ url: 'https://srt.vidmoly.me/a/en.vtt', lang: 'English', label: 'English' }]);
-});
-
-test('MoanaTV: site-relative links become absolute; the Valhalla proxy is unwrapped', () => {
-  assert.equal(moanaAbsolute('/api/v/p/abc'), 'https://moanatv.live/api/v/p/abc');
-  assert.equal(moanaAbsolute('javascript:x'), null);
-  assert.equal(unwrapValhalla('https://proxy.valhallastream.com/p?url=https%3A%2F%2Fcdn.example%2Fa.m3u8'), 'https://cdn.example/a.m3u8');
-  assert.equal(unwrapValhalla('https://cdn.example/a.m3u8'), 'https://cdn.example/a.m3u8');
 });
 
 test('VidBolt: player page per title', () => {

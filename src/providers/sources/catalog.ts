@@ -9,7 +9,6 @@ import { MovierulzExtractor } from './movierulz.ts';
 import { FlixeoExtractor } from './flixeo.ts';
 import { JellyfinSource } from './jellyfin.ts';
 import { VidBoltExtractor } from './vidbolt.ts';
-import { MoanaTvExtractor } from './moanatv.ts';
 import { FileSunExtractor } from './filesun.ts';
 import { FlixHQSource } from './flixhq.ts';
 import { NetMirrorSource } from './netmirror.ts';
@@ -37,6 +36,7 @@ export interface SourceEntry {
 // Registration order is the last tie-break in the election: proven providers first.
 // Removed after the 2026-12-10 benchmark gave no stream on 402 titles: Einthusan (host gone) and the
 // GDrivePlayer / StreamWish / DoodStream / FileMoon file hosts (they key files by code, not TMDB id).
+// MoanaTV (4.2.0) was removed too: it answers outside apps with a "watch this on moanatv" video.
 export const SOURCES: readonly SourceEntry[] = [
   { id: 'vidlink', create: () => new VidLinkExtractor(), focus: 'world', direct: true, verified: true },
   { id: 'vidrock', create: () => new VidRockExtractor(), focus: 'world', direct: true, verified: true },
@@ -45,7 +45,6 @@ export const SOURCES: readonly SourceEntry[] = [
   { id: 'movierulz', create: () => new MovierulzExtractor(), focus: 'regional', direct: true, verified: true },
   { id: 'flixeo', create: () => new FlixeoExtractor(), focus: 'world', direct: false, verified: true },
   // Ported from Kunai in 4.2.0. Unverified until the benchmark has seen them on the live sites.
-  { id: 'moanatv', create: () => new MoanaTvExtractor(), focus: 'world', direct: true, verified: false },
   { id: 'vidbolt', create: () => new VidBoltExtractor(), focus: 'world', direct: true, verified: false },
   { id: 'filesun', create: () => new FileSunExtractor(), focus: 'world', direct: true, verified: false },
   // Lobster's source, restored in 4.2.0: embeds only (sniffed in the app), theatre-print titles skipped.

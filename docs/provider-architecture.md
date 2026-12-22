@@ -36,7 +36,7 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
 | | `sniffQueue.ts` | Hedged WebView queue: favourite first, then expected time; 2 at once, a 3rd after the hedge delay |
 | | `election.ts` | **Pure.** Which stream plays first (theatre prints are dropped before it, see printClassifier.ts): print > the title's language > playback record > resolution > fixed provider order |
 | | `webSniffer.ts` | Bridge to the native pooled WebView sniffer |
-| sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts`, `moanatv.ts`, `vidbolt.ts`, `filesun.ts` | Direct JSON APIs (TMDB id, ~1 s; FileSuN by title and year) |
+| sources | `vidlink.ts`, `vidrock.ts`, `rivestream.ts`, `movy.ts`, `vidbolt.ts`, `filesun.ts` | Direct JSON APIs (TMDB id, ~1 s; FileSuN by title and year) |
 | | `movierulz.ts` | Indian-language catalog (title search; per-language releases; Movierulz theatre-print releases skipped) |
 | | `netmirror.ts`, `netmirrorSession.ts` | Netflix / Prime Video / Hotstar mirror (title search; one stream per catalog, Hotstar first for Indian titles; per-language titles become audio choices). Plays only for a session that passed the site's "are you human" page: the viewer passes it in Settings > Sources > NetMirror (native `SiteSessionPlugin` shows the page and hands back the `t_hash_t` cookie, kept 12 h). Without one, the TV-app API is asked; its verification wall and teaser stand-in count as no stream, and a teaser on the mobile site forgets the session |
 | | `moviezwap.ts` | Telugu / Tamil films as MP4 (title search by one word; one release per language, the others as audio choices; theatre prints skipped) |
@@ -163,3 +163,8 @@ badged as theatre prints (CAM, TS, ...) are never matched.
 HDHub4U, Isaimini, DesiCinemas and FlixHQ (with its decrypt-API resolver) were removed: they served
 theatre prints (CAM/TS/PreDVD) too often. provider-config.json switches them off for installed older
 versions. Theatre prints from the remaining sources are never played, even when nothing else is found.
+
+MoanaTV (added in 4.2.0) was removed because it answers outside apps with a working stream of its own
+"watch this on moanatv" page, which no link check can tell from the film. It is also switched off in
+provider-config.json. Saved links, embeds and hand-picked servers of a provider that is removed or
+switched off are dropped when the app opens and whenever a new config arrives.

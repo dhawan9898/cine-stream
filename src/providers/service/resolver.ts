@@ -12,7 +12,7 @@
 import { Capacitor } from '@capacitor/core';
 import { getMediaDetails, type MediaType } from '../../services/tmdb.ts';
 import {
-  addLinks, dropRecordsWithout, getStreamRecord, markLinkChecked, markStreamDead, putStream, streamStoreReady, updateStreamValue,
+  addLinks, dropLinksOfUnusedServers, dropRecordsWithout, getStreamRecord, markLinkChecked, markStreamDead, putStream, streamStoreReady, updateStreamValue,
   type StreamRecord
 } from './streamStore.ts';
 import { extractorRegistry } from '../engine/registry.ts';
@@ -24,6 +24,8 @@ import { checkLink } from './revalidator.ts';
 import { speculationAllowed } from './speculation.ts';
 import { FailureMemo, LookupCache, abortError } from './lookupCache.ts';
 import { buildServerOptions, type ServerOption } from './serverOptions.ts';
+import { dropPicksOfUnusedServers } from './serverPicks.ts';
+import { subscribeProviderConfig } from '../core/providerConfig.ts';
 
 // The film's runtime lets the registry tell a stream of another title by its length. The details are
 // usually cached already (the title page loaded them).
@@ -102,6 +104,17 @@ const MAX_ALTERNATES = 4;
 
 const lookups = new LookupCache<ResolvedStream>();
 const failed = new FailureMemo(NEGATIVE_MS);
+
+// A provider that was removed from the app or switched off by the config must stop playing at once,
+// for titles already saved too. Runs when the app opens and whenever a new config arrives.
+subscribeProviderConfig(() => {
+  void streamStoreReady.then(() => {
+    const inUse = (id: string) => extractorRegistry.isInUse(id);
+    dropLinksOfUnusedServers(inUse);
+    dropPicksOfUnusedServers(inUse);
+    lookups.clearSettled();
+  });
+});
 
 // ---- presenting saved links ---------------------------------------------------------------
 

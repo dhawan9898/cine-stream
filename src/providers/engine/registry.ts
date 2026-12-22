@@ -148,6 +148,11 @@ export class ExtractorRegistry {
     this.extractors.push(extractor);
   }
 
+  /** Whether `id` is a provider this app still uses (registered, and not switched off by the config). */
+  isInUse(id: string): boolean {
+    return isProviderEnabled(id) && this.extractors.some(e => e.id === id);
+  }
+
   getAllExtractors(): StreamExtractor[] {
     return this.extractors.filter(e => isProviderEnabled(e.id) && (e.available?.() ?? true));
   }

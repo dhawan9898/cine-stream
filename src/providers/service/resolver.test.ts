@@ -14,6 +14,8 @@ const { MovyExtractor } = await import('../sources/movy.ts');
 const { MovierulzExtractor } = await import('../sources/movierulz.ts');
 const { FlixeoExtractor } = await import('../sources/flixeo.ts');
 const { resolveStream, forgetStream } = await import('./resolver.ts');
+const { DEFAULT_PROVIDER_CONFIG, setProviderConfig } = await import('../core/providerConfig.ts');
+const { rememberServerPick, serverPickFor } = await import('./serverPicks.ts');
 const { allStreamRecords, dropRecordsWithout, getStreamRecord, putStream, streamStoreReady } = await import('./streamStore.ts');
 
 const ALL = [VidLinkExtractor, VidRockExtractor, RivestreamExtractor, MovyExtractor, MovierulzExtractor, FlixeoExtractor];
@@ -81,4 +83,24 @@ test('a lookup still running when its link is reported dead does not save the li
   assert.ok(res.url, 'its caller still gets the stream');
   assert.equal(recordsOf(902).length, 0, 'but the overtaken result is not saved');
   gates.delete(902);
+});
+
+test('a provider that is removed or switched off stops playing for titles saved earlier', async () => {
+  const link = (serverId: string) => ({ url: `https://cdn.test/${serverId}/saved.m3u8`, format: 'hls' as const, serverId });
+  putStream('v16|movie|9001|0|0|sub|', link('moanatv'), [], undefined, [link('moanatv'), link('vidrock')]);
+  putStream('v16|movie|9002|0|0|sub|', link('vidrock'), [link('moanatv')], undefined, [link('vidrock'), link('moanatv'), link('vidlink')]);
+  rememberServerPick({ type: 'tv', id: 9001 }, 'moanatv');
+  rememberServerPick({ type: 'tv', id: 9002 }, 'vidrock');
+  try {
+    setProviderConfig({ version: 9, providers: { vidlink: { enabled: false } }, apiProviders: [] });
+    await streamStoreReady;
+    assert.equal(getStreamRecord('v16|movie|9001|0|0|sub|'), undefined, 'it would have played the removed provider');
+    const kept = getStreamRecord('v16|movie|9002|0|0|sub|')!;
+    assert.deepEqual(kept.links?.map(l => l.stream.serverId), ['vidrock']);
+    assert.deepEqual(kept.embeds, []);
+    assert.equal(serverPickFor({ type: 'tv', id: 9001 }), undefined);
+    assert.equal(serverPickFor({ type: 'tv', id: 9002 }), 'vidrock');
+  } finally {
+    setProviderConfig(DEFAULT_PROVIDER_CONFIG);
+  }
 });
