@@ -1503,6 +1503,10 @@ async function atv() {
 // ---- an old Android: the web page there depends on a WebView nobody has, so only the native player ------
 
 async function old() {
+  if (Number(sh('getprop ro.build.version.sdk')) < target.minSdk) {
+    await step('old.0', `${target.version} on this old Android`, async () => ({ skip: `this version needs API ${target.minSdk} or newer` }));
+    return;
+  }
   await step('old.1', `${target.previous} installs on the oldest Android and ${target.version} installs over it`, async () => {
     adb(['install', 'apks/previous.apk']);
     adb(['install', '-r', 'apks/current.apk']);

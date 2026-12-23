@@ -28,7 +28,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}
+  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-anistream-short
   cancel-in-progress: true
 
 jobs:
@@ -39,9 +39,9 @@ jobs:
     steps:
       - id: m
         env:
-          CINE_RUN: ${{ inputs.cine_run || '51425713105' }}
-          ANISTREAM_RUN: ${{ inputs.anistream_run || '51425902735' }}
-          SUITE: ${{ inputs.suite || 'full' }}
+          CINE_RUN: ${{ inputs.cine_run }}
+          ANISTREAM_RUN: ${{ inputs.anistream_run || '51426475890' }}
+          SUITE: ${{ inputs.suite || 'short' }}
         run: |
           node <<'JS'
           const { CINE_RUN, ANISTREAM_RUN, SUITE } = process.env;
@@ -50,19 +50,20 @@ jobs:
           const tv = { ...image('tv', '35', 'google_apis', 'x86_64', 'tv_1080p'), only: 'install,launch,tv,memory' };
           const atv = { ...image('atv', '34', 'android-tv', 'x86', 'tv_1080p'), only: 'atv,memory' };
           const devices = SUITE === 'short'
-            ? [{ ...phone, only: 'install,launch,home,player,update,memory' }, tv, atv]
+            ? [{ ...phone, only: 'install,launch,home,player,update,memory,sync,film,youtube,series,details,official' }, tv, atv]
             : [phone,
               // The newest Android, and Android 12, where an update is still checked against the old signing key.
               image('phone', '37.0'),
               { ...image('phone', '31'), only: 'install,launch,update.1' },
-              // The oldest Android both apps are meant for. Its WebView is too old for the screens.
-              image('old', '26'),
               tv, atv];
+          // The oldest Android each app has run on. Its WebView is too old for the screens, so only installing,
+          // updating and the native player are checked there.
+          const oldest = { cine: ['26'], anistream: ['24', '26'] };
           const include = [];
           for (const [app, run] of [['cine', CINE_RUN], ['anistream', ANISTREAM_RUN]]) {
             if (!run) continue;
             if (!/^\d+$/.test(run)) throw new Error(`${app}_run must be a run number, not "${run}"`);
-            include.push(...devices.map(d => ({ app, run, ...d })));
+            include.push(...[...devices, ...oldest[app].map(api => image('old', api))].map(d => ({ app, run, ...d })));
           }
           if (!include.length) throw new Error('give cine_run, anistream_run or both');
           require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
@@ -114,7 +115,8 @@ jobs:
           previous="$({ echo "$tags"; echo "$version"; } | sort -Vu | awk -v v="$version" '$0 == v { exit } { print }' | tail -1)"
           [ -n "$previous" ] || { echo "::error::no published release older than $version"; exit 1; }
           gh release download "v$previous" --repo "$repo" --pattern "$apk-v$previous.apk" --output apks/previous.apk
-          echo "{\"version\":\"$version\",\"previous\":\"$previous\"}" > apks/versions.json
+          minSdk="$("$tools/aapt" dump badging apks/current.apk | sed -n "s/^sdkVersion:'\([0-9]*\)'.*/\1/p")"
+          echo "{\"version\":\"$version\",\"previous\":\"$previous\",\"minSdk\":$minSdk}" > apks/versions.json
           cat apks/versions.json
 
           # An update only installs with the same package, a higher version code and the same signing keys,
