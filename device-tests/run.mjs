@@ -913,12 +913,13 @@ async function updates() {
 
 // ---- TV --------------------------------------------------------------------------------------------
 
-// A real remote's arrows reach the page with KeyboardEvent.code set; `input keyevent` sends none. So
-// arrows for the page are given to it directly; the native player gets Android key events.
+// CineStream moves focus itself and reads KeyboardEvent.code, which `input keyevent` does not set, so its
+// arrows are given to the page directly. AniStream leaves the arrows to the WebView, which only moves for
+// real Android key events. The native player always gets Android key events.
 const DIRS = { left: ['ArrowLeft', 37, 'KEYCODE_DPAD_LEFT'], right: ['ArrowRight', 39, 'KEYCODE_DPAD_RIGHT'], up: ['ArrowUp', 38, 'KEYCODE_DPAD_UP'], down: ['ArrowDown', 40, 'KEYCODE_DPAD_DOWN'] };
 async function press(dir, wait = 450) {
   const d = DIRS[dir];
-  if (d && page && !page.closed && FORM === 'tv' && !playerUp()) {
+  if (d && CINE && page && !page.closed && FORM === 'tv' && !playerUp()) {
     const event = { key: d[0], code: d[0], windowsVirtualKeyCode: d[1], nativeVirtualKeyCode: d[1] };
     await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event });
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });

@@ -127,7 +127,6 @@ jobs:
         build: [next]
         # The second round: the memory fix on CineStream, and a short pass over both on a phone.
         exclude:
-          - { app: anistream, form: tv }
           - { app: anistream, form: old }
         include:
           - form: phone
