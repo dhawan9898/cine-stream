@@ -124,6 +124,10 @@ export interface ExoPlayerPluginInterface {
     subtitles?: PlayerSubtitle[];
     qualities?: QualityOption[];
     audios?: AudioOption[];
+    // What the source calls the stream ("720p | Telugu") and the languages it lists, so the player can
+    // tell when the file's own language tag says something else.
+    streamName?: string;
+    streamLanguages?: string;
     // Language code to start with when the stream has several audio tracks.
     preferredAudio?: string;
     // Cap video at 720p on metered (mobile) networks.

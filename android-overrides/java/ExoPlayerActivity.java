@@ -266,6 +266,8 @@ public class ExoPlayerActivity extends PlayerScreen {
         qualityOptions.clear();
         currentQualityLabel = null;
         audioVariants.clear();
+        streamName = null;
+        streamLanguages = null;
         currentAudioUrl = next.url;
         pendingVideoUrl = next.url;
         pendingReferer = next.referer;
@@ -297,6 +299,10 @@ public class ExoPlayerActivity extends PlayerScreen {
         }
     }
     private final java.util.List<AudioVariant> audioVariants = new java.util.ArrayList<>();
+    // What the source says about the stream the app opened, for sourceLanguages().
+    private String startedUrl;
+    private String streamName;
+    private String streamLanguages;
     private String currentAudioUrl;
     // One more than the providers that can lead a lookup, so a bad run never ends in an error screen
     // while another server is still untried.
@@ -320,6 +326,7 @@ public class ExoPlayerActivity extends PlayerScreen {
     // Malformed-manifest re-sniffs for the current intent (reset by loadFromIntent).
     private int malformedResniffs = 0;
     private static final int MAX_MALFORMED_RESNIFFS = 1;
+    private static final long SNIFF_TIMEOUT_MS = 10_000;
 
     // The ad list, video-URL shapes and other pure rules live in PlayerRules (unit tested).
 
@@ -365,6 +372,26 @@ public class ExoPlayerActivity extends PlayerScreen {
                         return true;
                     }
 
+                    // A link without a file ending can be the video itself. The WebView then builds a
+                    // bare page around it; our player opens it instead.
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        if (session != sniffSession || !isSniffing.get()) return;
+                        view.evaluateJavascript("document.contentType", type -> {
+                            if (type == null || !type.startsWith("\"video/")) return;
+                            if (session != sniffSession || !isSniffing.compareAndSet(true, false)) return;
+                            stopStreamSniffer();
+                            initializePlayer(embedUrl, referer, subtitlesJson, startPositionMs, playWhenReady);
+                        });
+                    }
+
+                    @Override
+                    public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                        if (request.isForMainFrame() && session == sniffSession && isSniffing.compareAndSet(true, false)) {
+                            handler.post(() -> onNoStreamInPage(embedUrl));
+                        }
+                    }
+
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                         if (request != null && request.getUrl() != null) {
@@ -390,139 +417,28 @@ public class ExoPlayerActivity extends PlayerScreen {
 
                 sniffingWebView.loadUrl(embedUrl, headers);
 
-                // Fast timeout fallback after 2.5s
                 handler.postDelayed(() -> {
-                    if (session == sniffSession && isSniffing.compareAndSet(true, false)) {
-                        Log.w(TAG, "Stream sniffing timed out for: " + embedUrl);
-                        stopStreamSniffer();
-                        showEmbedWebView(embedUrl, referer);
-                    }
-                }, 2_500);
+                    if (session == sniffSession && isSniffing.compareAndSet(true, false)) onNoStreamInPage(embedUrl);
+                }, SNIFF_TIMEOUT_MS);
 
             } catch (Exception e) {
                 Log.e(TAG, "Error starting stream sniffer", e);
-                stopStreamSniffer();
-                showEmbedWebView(embedUrl, referer);
+                onNoStreamInPage(embedUrl);
             }
         });
     }
 
-    private android.widget.FrameLayout embedWebContainer;
-    private WebView embedWebView;
+    // The page held no video we can play. Another server is tried once per episode; the page itself is
+    // never shown, because it brings its own controls under ours and says nothing when it fails.
+    private String emptyPageKey;
 
-    private void showEmbedWebView(String embedUrl, String referer) {
-        handler.post(() -> {
-            try {
-                if (embedWebContainer == null) {
-                    embedWebContainer = findViewById(R.id.embed_web_container);
-                }
-                if (embedWebContainer != null) {
-                    destroyEmbedWebView();
-                    final java.util.concurrent.atomic.AtomicBoolean handedOff =
-                            new java.util.concurrent.atomic.AtomicBoolean(false);
-                    embedWebView = new WebView(ExoPlayerActivity.this);
-                    WebSettings webSettings = embedWebView.getSettings();
-                    webSettings.setJavaScriptEnabled(true);
-                    webSettings.setDomStorageEnabled(true);
-                    webSettings.setDatabaseEnabled(true);
-                    webSettings.setAllowFileAccess(false); // third-party pages: no file:// access
-                    webSettings.setAllowContentAccess(false);
-                    webSettings.setMediaPlaybackRequiresUserGesture(false);
-                    webSettings.setSupportMultipleWindows(false);
-                    webSettings.setJavaScriptCanOpenWindowsAutomatically(false);
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
-                        webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-                    }
-                    webSettings.setUserAgentString("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
-
-                    Map<String, String> headers = new HashMap<>();
-                    if (referer != null && !referer.isEmpty()) {
-                        headers.put("Referer", referer);
-                    }
-
-                    embedWebView.setWebChromeClient(new android.webkit.WebChromeClient());
-
-                    embedWebView.setWebViewClient(new WebViewClient() {
-                        // Every WebView must handle this, or Android closes the app (see RendererRecovery).
-                        @Override
-                        @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
-                        public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
-                            if (view != embedWebView) return true; // already replaced and destroyed
-                            destroyEmbedWebView();
-                            if (!isDestroyed()) showPlaybackError();
-                            return true;
-                        }
-
-                        @Override
-                        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                            if (request != null && request.getUrl() != null) {
-                                String reqUrl = request.getUrl().toString();
-                                if (isAdUrl(reqUrl)) {
-                                    return new WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream("".getBytes()));
-                                }
-                                // Only the first media request is the stream; the page's own
-                                // player then asks for variants and every segment, which must
-                                // not each start (and leak) another ExoPlayer.
-                                if (PlayerRules.isDirectVideoUrl(reqUrl) && !reqUrl.equalsIgnoreCase(embedUrl)
-                                        && handedOff.compareAndSet(false, true)) {
-                                    Log.i(TAG, "Embed WebView sniffed direct stream: " + reqUrl);
-                                    String extractedReferer = request.getRequestHeaders() != null ? request.getRequestHeaders().get("Referer") : referer;
-                                    handler.post(() -> {
-                                        if (isDestroyed()) return;
-                                        // The page's own player would keep playing and downloading
-                                        // behind ours: tear it down.
-                                        destroyEmbedWebView();
-                                        if (embedWebContainer != null) embedWebContainer.setVisibility(View.GONE);
-                                        initializePlayer(reqUrl, extractedReferer != null ? extractedReferer : referer, pendingSubtitlesJson, Math.max(0L, lastKnownPositionMs), true);
-                                    });
-                                    // Don't let the page fetch the stream itself.
-                                    return new WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0]));
-                                }
-                            }
-                            return super.shouldInterceptRequest(view, request);
-                        }
-
-                        @Override
-                        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                            if (request != null && request.getUrl() != null) {
-                                String reqUrl = request.getUrl().toString();
-                                String host = request.getUrl().getHost();
-                                if (isAdUrl(reqUrl) || (host != null && (host.contains("ad") || host.contains("pop") || host.contains("click")))) {
-                                    return true; // Block ad popups
-                                }
-                            }
-                            return false;
-                        }
-                    });
-
-                    embedWebContainer.addView(embedWebView, new android.widget.FrameLayout.LayoutParams(
-                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
-                    embedWebContainer.setVisibility(View.VISIBLE);
-                    showSpinner(false);
-                    hideLoadingLayer();
-                    awaitingStream = false;
-                    updateControlParts();
-
-                    embedWebView.loadUrl(embedUrl, headers);
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "Error showing embed webview", e);
-                showPlaybackError();
-            }
-        });
-    }
-
-    // Main thread only.
-    private void destroyEmbedWebView() {
-        if (embedWebContainer != null) embedWebContainer.removeAllViews();
-        if (embedWebView != null) {
-            try {
-                embedWebView.stopLoading();
-                embedWebView.destroy();
-            } catch (Exception ignored) {}
-            embedWebView = null;
-        }
+    private void onNoStreamInPage(String pageUrl) {
+        Log.w(TAG, "No stream found in page: " + pageUrl);
+        stopStreamSniffer();
+        final String key = episodeNumber + "|" + currentMode;
+        boolean triedAnother = key.equals(emptyPageKey);
+        emptyPageKey = key;
+        if (triedAnother || !findAnotherStream(this::showPlaybackError)) showPlaybackError();
     }
 
     private void stopStreamSniffer() {
@@ -649,6 +565,9 @@ public class ExoPlayerActivity extends PlayerScreen {
         malformedResniffs = 0;
         parseAlternates(intent.getStringExtra("alternates"));
         parseServers(intent.getStringExtra("servers"));
+        startedUrl = videoUrl;
+        streamName = intent.getStringExtra("streamName");
+        streamLanguages = intent.getStringExtra("streamLanguages");
         // Languages without headers of their own take this stream's, which are set by now.
         parseAudioVariants(intent.getStringExtra("audios"), videoUrl);
     }
@@ -666,12 +585,6 @@ public class ExoPlayerActivity extends PlayerScreen {
     void onStreamReleased() {
         dropNextStream = false;
         stopStreamSniffer();
-    }
-
-    @Override
-    protected void onDestroy() {
-        destroyEmbedWebView();
-        super.onDestroy();
     }
 
     @Override
@@ -728,17 +641,32 @@ public class ExoPlayerActivity extends PlayerScreen {
         return false;
     }
 
+    // The source's own name for the stream comes first ("720p | Telugu"): the languages the app passes
+    // along can be read from the same tags in the file that this is compared with.
+    @Override
+    java.util.List<String> sourceLanguages() {
+        java.util.List<String> said = super.sourceLanguages();
+        boolean started = currentAudioUrl == null || currentAudioUrl.equals(startedUrl);
+        if (said.isEmpty() && started) said = PlayerRules.languagesNamed(streamName);
+        if (!said.isEmpty()) return said;
+        for (AudioVariant variant : audioVariants) {
+            if (variant.url.equals(currentAudioUrl)) return PlayerRules.languagesNamed(variant.label);
+        }
+        return started ? PlayerRules.languagesNamed(streamLanguages) : said;
+    }
+
     @Override
     java.util.List<OptionSheet.Row> audioChoices() {
         java.util.List<OptionSheet.Row> audioRows = new java.util.ArrayList<>();
         if (player != null) {
             int audioIndex = 0;
-            String[] trusted = trustedAudioCodes(player.getCurrentTracks());
+            java.util.List<String[]> names = audioTrackNames(player.getCurrentTracks());
             for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
                 if (group.getType() != C.TRACK_TYPE_AUDIO || group.length == 0) continue;
                 final Tracks.Group audioGroup = group;
                 Format format = group.getTrackFormat(0);
-                final String choice = PlayerRules.audioTrackLabel(format.label, trusted[audioIndex], audioIndex);
+                final String choice = names.get(audioIndex)[0];
+                final String note = names.get(audioIndex)[1];
                 String label = choice;
                 audioIndex++;
                 if (format.channelCount > 2) label += " (5.1)";
@@ -749,7 +677,7 @@ public class ExoPlayerActivity extends PlayerScreen {
                             .setOverrideForType(new TrackSelectionOverride(audioGroup.getMediaTrackGroup(), 0))
                             .build());
                     ExoPlayerPlugin.notifyTrackChoice("audio", choice);
-                }));
+                }).detail(note));
             }
         }
         if (audioRows.size() > 1) {

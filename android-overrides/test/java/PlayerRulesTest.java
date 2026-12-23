@@ -132,10 +132,41 @@ public class PlayerRulesTest {
     @Test
     public void streamSummarySaysWhatTheStreamCarries() {
         assertEquals("Video: 3 qualities (1080p, 720p, 360p)\nAudio: 2 tracks (Telugu, Hindi)\nSource: vidrock",
-                PlayerRules.streamSummary(java.util.Arrays.asList(720, 1080, 360, 720), java.util.Arrays.asList("Telugu", "Hindi"), "vidrock"));
+                PlayerRules.streamSummary(java.util.Arrays.asList(720, 1080, 360, 720), java.util.Arrays.asList("Telugu", "Hindi"), null, "vidrock"));
         assertEquals("Video: one quality only (720p)\nAudio: one track only (Track 1)",
-                PlayerRules.streamSummary(java.util.Arrays.asList(720), java.util.Arrays.asList("Track 1"), null));
+                PlayerRules.streamSummary(java.util.Arrays.asList(720), java.util.Arrays.asList("Track 1"), null, null));
         assertEquals("Video: quality not reported by the stream\nAudio: no track reported yet",
-                PlayerRules.streamSummary(null, null, ""));
+                PlayerRules.streamSummary(null, null, null, ""));
+    }
+
+    @Test
+    public void aLoneTrackIsNotGivenALanguageTheSourceContradicts() {
+        java.util.List<String> telugu = PlayerRules.languagesNamed("720p | Telugu");
+        assertEquals(java.util.Arrays.asList("Telugu"), telugu);
+        String[] track = PlayerRules.loneTrack(null, "hin", telugu);
+        assertEquals("Track 1", track[0]);
+        assertEquals("The source says Telugu, the file says Hindi", track[1]);
+        assertEquals("Video: 2 qualities (720p, 480p)\nAudio: one track only. The source says Telugu, the file says Hindi",
+                PlayerRules.streamSummary(java.util.Arrays.asList(720, 480), java.util.Arrays.asList(track[0]), track[1], null));
+        // They agree, or the source says nothing: the language is named as before.
+        assertEquals("Telugu", PlayerRules.loneTrack(null, "tel", telugu)[0]);
+        assertNull(PlayerRules.loneTrack(null, "tel", telugu)[1]);
+        assertEquals("Hindi", PlayerRules.loneTrack(null, "hin", PlayerRules.languagesNamed("Hindi + Telugu"))[0]);
+        assertEquals("Hindi", PlayerRules.loneTrack(null, "hin", PlayerRules.languagesNamed("1080p"))[0]);
+        // Only the source says something.
+        assertEquals("Track 1", PlayerRules.loneTrack(null, "und", telugu)[0]);
+        assertEquals("The source says Telugu", PlayerRules.loneTrack(null, null, telugu)[1]);
+    }
+
+    @Test
+    public void aQualityIsNamedWithoutALanguageThatIsNoChoice() {
+        java.util.List<String> same = java.util.Arrays.asList("720p | Telugu", "480p | Telugu");
+        assertEquals("720p", PlayerRules.qualityName("720p | Telugu", same));
+        assertEquals("480p", PlayerRules.qualityName("480p | Telugu", same));
+        java.util.List<String> mixed = java.util.Arrays.asList("720p | Telugu", "720p | Hindi");
+        assertEquals("720p | Hindi", PlayerRules.qualityName("720p | Hindi", mixed));
+        assertEquals("1080p", PlayerRules.qualityName("1080p", java.util.Arrays.asList("1080p", "720p")));
+        assertEquals("Telugu", PlayerRules.qualityName("Telugu", java.util.Arrays.asList("Telugu")));
+        assertEquals("720p", PlayerRules.qualityName("720p (Hindi + Telugu)", java.util.Arrays.asList("720p (Hindi + Telugu)")));
     }
 }
