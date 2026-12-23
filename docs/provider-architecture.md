@@ -93,6 +93,9 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
 - **One HTTP client, with a short memo.** A provider probes a stream's playlist and the registry then reads
   the same playlist for its facts. The 20 s memo makes that one fetch. Concurrent reads share one request,
   and a caller that gives up does not cancel it for the others.
+- **Checks read a limited amount.** A link check asks for the first bytes only, but a server may ignore
+  Range and send the whole film. On Android such reads go through `LimitedHttp`, which hangs up at the limit
+  (`readLimit` in `http.ts`), because CapacitorHttp holds whole answers in memory.
 - **One failure guard per kind of failure.** Host-level rate limits live in `hostLimiter`, and a 429 closes
   the host for every provider. Provider-level unreliability lives in the circuit breaker. There are no
   per-provider cooldowns.
