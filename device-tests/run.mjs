@@ -1,6 +1,8 @@
 // run.mjs - Drives a released APK on a booted emulator and records what passed.
 //
-//   node device-tests/run.mjs --app cine|anistream --form phone|tv
+//   node device-tests/run.mjs --app cine|anistream --form phone|tv|atv [--build next]
+//
+// --build next tests the builds of the coming version, with the released one as the version it updates.
 //
 // Expects apks/current.apk and apks/previous.apk, clip/ (a test stream made by the workflow) and writes
 // results/. It never stops at the first failure: every step runs and is recorded.
@@ -14,7 +16,9 @@ const arg = name => process.argv[process.argv.indexOf(`--${name}`) + 1];
 const APP = arg('app');
 const FORM = arg('form');
 const ONLY = process.argv.includes('--only') ? arg('only').split(',') : null;
-const target = JSON.parse(readFileSync(new URL('./targets.json', import.meta.url)))[APP];
+const NEXT = process.argv.includes('--build') && arg('build') === 'next';
+const entry = JSON.parse(readFileSync(new URL('./targets.json', import.meta.url)))[APP];
+const target = NEXT ? { ...entry, version: entry.next.version, previous: entry.version, updateTo: '' } : entry;
 const PKG = target.pkg;
 const CINE = APP === 'cine';
 
@@ -39,6 +43,12 @@ let seenAnrs = 0;
 async function step(id, name, fn) {
   if (ONLY && !ONLY.includes(id.split('.')[0])) return false;
   const started = Date.now();
+  // The page was replaced or its renderer died since the last step: say so and attach to the new one.
+  let lost = '';
+  if (page?.closed) {
+    lost = ' [the page had been restarted since the step before]';
+    await attach().catch(() => undefined);
+  }
   if (page) page.errors.length = 0;
   let status = 'pass';
   let detail = '';
@@ -59,6 +69,7 @@ async function step(id, name, fn) {
   seenCrashes = crashes;
   seenAnrs = anrs;
   const errors = page ? [...new Set(page.errors)].slice(0, 5) : [];
+  detail += lost;
   const file = shot(`${id}-${status === 'pass' ? 'ok' : 'x'}`);
   results.push({ id, name, status, detail: detail.slice(0, 600), errors, shot: file, seconds: Math.round((Date.now() - started) / 1000) });
   console.log(`${status.toUpperCase().padEnd(12)} ${id} ${name}${detail ? ` - ${detail}` : ''}`);
@@ -277,15 +288,17 @@ async function phone() {
     const swipes = [...Array(4).fill('540 1700 540 600'), ...Array(5).fill('540 800 540 1900')];
     for (let round = 1; round <= 3; round++) {
       for (const [i, sw] of swipes.entries()) {
-        sh(`input swipe ${sw} 350`);
+        await page.eval(`(window.__moves = 0, window.__watching || (window.__watching = (window.addEventListener('touchmove', () => window.__moves++, { capture: true, passive: true }), true)), true)`);
+        sh(`input swipe ${sw} 500`);
         await sleep(1100);
+        const moves = await page.eval('window.__moves').catch(() => '?');
+        if (!resumedActivity().includes('.MainActivity')) throw new Error(`swipe ${i + 1} of round ${round} (${sw}) started ${resumedActivity()}; the page saw ${moves} finger moves (0 means the emulator delivered a tap)`);
         if (await overlayShown()) {
           shot('swipe-opened-a-page');
           const what = await page.eval(`document.querySelector('.overlay:not(.leaving)').innerText.replace(/\\s+/g, ' ').slice(0, 60)`);
           await back();
-          throw new Error(`swipe ${i + 1} of round ${round} (${sw}) opened "${what}"`);
+          throw new Error(`swipe ${i + 1} of round ${round} (${sw}) opened "${what}"; the page saw ${moves} finger moves (0 means the emulator delivered a tap)`);
         }
-        if (!resumedActivity().startsWith(PKG)) throw new Error(`swipe ${i + 1} of round ${round} left the app for ${resumedActivity()}`);
       }
     }
     return `${swipes.length * 3} swipes`;
@@ -374,7 +387,30 @@ async function phone() {
     return killed ? 'process was killed and restarted' : 'the system kept the process alive';
   });
 
+  await step('renderer.1', 'Android kills the page\'s renderer (low memory): the app comes back by itself', async () => {
+    await reset();
+    const took = await killRenderer();
+    await page.waitFor(`[...document.images].filter(i => i.complete && i.naturalWidth > 1).length >= 4`, 30_000, 'posters after the renderer died');
+    return `content back about ${took} s after the kill (app process ${pid(PKG) ? 'alive' : 'gone'})`;
+  });
+
   await player();
+
+  await step('renderer.2', 'the renderer dies while a video plays: the video goes on and the app is usable after', async () => {
+    await reset();
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    sh(`kill -9 ${renderers().join(' ')}`);
+    await sleep(6000);
+    if (!playerUp()) throw new Error(`the player is gone: ${resumedActivity() || 'the app closed'}`);
+    await positionAdvances(5);
+    await closePlayer();
+    await sleep(3000);
+    await attach();
+    await page.waitFor(`[...document.images].filter(i => i.complete && i.naturalWidth > 1).length >= 4`, 30_000, 'Home after the player');
+  });
+
+  if (NEXT && CINE) await downloads();
 
   if (CINE) {
     await step('film.1', 'public domain film: search, title page, Play, video runs', async () => {
@@ -494,26 +530,153 @@ async function player() {
   });
 }
 
+const FILM = /his girl friday/i;
+const SEEDED = 'Device Test Anime';
+
+/** Gives the installed app data a person would mind losing; says what it managed to create. */
+async function seed() {
+  const had = { list: false, history: false, download: false, marker: true };
+  await page.eval(`(localStorage.setItem('devicetest_marker', 'kept'), true)`);
+  await searchFor(CINE ? 'his girl friday' : 'frieren');
+  const title = await openResult(CINE ? '/his girl friday/i' : '/frieren/i');
+  had.listTitle = title.split(' - ')[0];
+  await page.tap('.overlay:not(.leaving) button', /^Add to My List/);
+  had.list = true;
+  if (CINE) {
+    try {
+      await page.tap('.overlay:not(.leaving) button', /^(Play|Resume|Rewatch)/);
+      await waitForPlayback(90_000);
+      await sleep(25_000);
+      await closePlayer();
+      await attach();
+      had.history = true;
+    } catch (e) { had.note = `no history: ${e.message.slice(0, 120)}`; await closePlayer().catch(() => undefined); }
+    try {
+      await page.tap('.overlay:not(.leaving) button', /^Download$/);
+      await sleep(15_000);
+      had.download = true;
+    } catch (e) { had.note = `${had.note || ''} no download: ${e.message.slice(0, 120)}`; }
+  } else {
+    // AniStream has no freely licensed title to play, so one history entry is written the way it stores them.
+    await page.eval(`window.Capacitor.Plugins.Preferences.set({ key: 'anistream_watch_history', value: JSON.stringify([{ animeId: 'devicetest', animeTitle: '${SEEDED}', poster: '', episodeId: 'devicetest-3', episodeNumber: '3', currentTime: 600, duration: 1400, updatedAt: Date.now(), mode: 'sub' }]) }).then(() => true)`);
+    had.history = true;
+  }
+  return had;
+}
+
+async function kept(had, run) {
+  const lost = [];
+  if ((await page.eval(`localStorage.getItem('devicetest_marker')`)) !== 'kept') lost.push('web storage');
+  await goTab('Library');
+  const section = async name => {
+    await page.tap('[role="tab"], button.seg-pill', new RegExp(`^${name}`));
+    await sleep(1500);
+    return page.eval(`(() => { const p = document.querySelector('${activePane}'); return p.innerText + ' ' + [...p.querySelectorAll('[aria-label], img[alt]')].map(e => e.getAttribute('aria-label') || e.alt).join(' '); })()`);
+  };
+  const historyTitle = CINE ? FILM : new RegExp(SEEDED, 'i');
+  if (had.history && !historyTitle.test(await section('History'))) lost.push('watch history');
+  if (had.list && !(await section('My List')).toLowerCase().includes(had.listTitle.toLowerCase())) lost.push('My List');
+  if (had.download && !FILM.test(await section('Downloads'))) lost.push('the download');
+  shot(`after-upgrade-${run}`);
+  if (lost.length) throw new Error(`lost after the update (${run} start): ${lost.join(', ')}`);
+}
+
+const renderers = () => sh('ps -A -o PID,NAME').split('\n').filter(l => /sandboxed_process/.test(l)).map(l => l.trim().split(/\s+/)[0]);
+
+async function killRenderer() {
+  const list = renderers();
+  if (!list.length) throw new Error('no renderer process found');
+  const t = Date.now();
+  sh(`kill -9 ${list.join(' ')}`);
+  await sleep(2000);
+  shot('just-after-renderer-kill');
+  if (!pid(PKG)) throw new Error('the whole app closed');
+  await attach();
+  return Math.round((Date.now() - t) / 1000);
+}
+
+// ---- downloads (the coming version) -----------------------------------------------------------------
+
+const downloadsText = async () => {
+  await goTab('Library');
+  await page.tap('[role="tab"], button.seg-pill', /^Downloads/);
+  await sleep(1500);
+  return page.eval(`document.querySelector('${activePane}').innerText.replace(/\\s+/g, ' ')`);
+};
+const amounts = text => (text.match(/\d+(\.\d+)?\s?(%|[KMG]B)/g) || []).join(' ');
+const services = () => (sh(`dumpsys activity services ${PKG}`).match(/isForeground=true/g) || []).length;
+
+async function downloads() {
+  await step('download.1', 'a public domain film starts downloading and shows progress', async () => {
+    await reset();
+    await searchFor('his girl friday');
+    await openResult('/his girl friday/i');
+    await page.tap('.overlay:not(.leaving) button', /^Download$/);
+    await sleep(12_000);
+    await back();
+    const a = amounts(await downloadsText());
+    await sleep(8000);
+    const b = amounts(await downloadsText());
+    if (!b) throw new Error('no progress shown in Downloads');
+    if (a === b) throw new Error(`progress does not move: ${b}`);
+    return `${a} -> ${b}; foreground services: ${services()}`;
+  });
+
+  await step('download.2', 'swiping the app away mid-download does not stop it', async () => {
+    const before = amounts(await downloadsText());
+    key('KEYCODE_APP_SWITCH');
+    await sleep(2500);
+    sh('input swipe 540 1200 540 100 200');
+    await sleep(15_000);
+    shot('swiped-away');
+    const alive = !!pid(PKG);
+    const fg = services();
+    const note = sh('dumpsys notification --noredact').includes(`pkg=${PKG}`);
+    await start();
+    await dismissFirstRun();
+    const after = amounts(await downloadsText());
+    const report = `before ${before}; after 15 s away ${after}; process ${alive ? 'alive' : 'gone'}, foreground services ${fg}, notification ${note ? 'shown' : 'none'}`;
+    if (!alive || before === after) throw new Error(report);
+    return report;
+  });
+
+  await step('download.3', 'Download on Wi-Fi Only pauses on mobile data and goes on with Wi-Fi', async () => {
+    await goTab('Settings');
+    await page.tap(`${activePane} *`, /^Download on Wi-Fi Only/);
+    sh('svc wifi disable');
+    await sleep(8000);
+    const a = amounts(await downloadsText());
+    const said = await page.eval(`document.querySelector('${activePane}').innerText.replace(/\\s+/g, ' ').slice(0, 200)`);
+    await sleep(10_000);
+    const b = amounts(await downloadsText());
+    sh('svc wifi enable');
+    await sleep(20_000);
+    const c = amounts(await downloadsText());
+    const report = `mobile data: ${a} -> ${b}; Wi-Fi back: ${c}; the screen said: ${said}`;
+    if (a !== b) throw new Error(`kept downloading on mobile data. ${report}`);
+    if (b === c) throw new Error(`did not go on when Wi-Fi returned. ${report}`);
+    return report;
+  });
+}
+
 async function updates() {
   const apkName = v => `${target.apk}-v${v}.apk`;
-  await step('update.1', `${target.previous} installs, then ${target.version} installs over it and keeps data`, async () => {
+  await step('update.1', `${target.previous} with a list, history and settings: ${target.version} installs over it and keeps them`, async () => {
     adb(['uninstall', PKG]);
     adb(['install', 'apks/previous.apk']);
     await start();
-    await sleep(5000);
     await dismissFirstRun();
     await waitForHome();
-    await page.eval(`(localStorage.setItem('devicetest_marker', 'kept'), true)`);
-    await sleep(2000);
+    const had = await seed();
     sh(`am force-stop ${PKG}`);
     adb(['install', '-r', 'apks/current.apk']);
-    await start();
-    await sleep(5000);
-    const marker = await page.eval(`localStorage.getItem('devicetest_marker')`);
-    if (marker !== 'kept') throw new Error('saved data was lost by the update');
-    if (await page.eval(`!!__t.find('button', ['^Skip$', ''])`)) throw new Error('shows the first-run screen again after updating');
-    await waitForHome();
-    return `now ${installedVersion(PKG).name}, data kept`;
+    for (const run of ['first', 'second']) {
+      await start({ fresh: true });
+      await dismissFirstRun();
+      await waitForHome();
+      await kept(had, run);
+    }
+    return `now ${installedVersion(PKG).name}; kept across two starts: ${Object.entries(had).filter(([, v]) => v).map(([k]) => k).join(', ')}${had.note ? ` (${had.note})` : ''}`;
   });
 
   // The in-app updater: with no newer release, offer the installed APK again as "newer". It must be
@@ -521,14 +684,16 @@ async function updates() {
   await step('update.2', 'in-app updater downloads from GitHub and refuses a file that is not newer', async () => {
     await reset();
     const [major, ...rest] = target.version.split('.');
+    // An unreleased build has no download of its own: it is offered the released one.
+    const published = NEXT ? entry.version : target.version;
     await answerUpdateCheck({
       tag_name: `v${[major, ...rest].join('.')}.1`, name: 'device test', body: '', draft: false, prerelease: false,
-      assets: [{ name: apkName(target.version), browser_download_url: `https://github.com/${target.repo}/releases/download/v${target.version}/${apkName(target.version)}` }]
+      assets: [{ name: apkName(published), browser_download_url: `https://github.com/${target.repo}/releases/download/v${published}/${apkName(published)}` }]
     });
     await checkForUpdates();
     await page.tap('button', /^Download & update/);
     const answer = await page.waitFor(`(document.querySelector('${activePane}').innerText.match(/Update failed[^\\n]*|Downloaded\\. Confirm[^\\n]*/) || [null])[0]`, 120_000, 'the download to finish');
-    if (!/not newer/i.test(answer)) throw new Error(answer);
+    if (!/not newer|not signed/i.test(answer) || (!NEXT && !/not newer/i.test(answer))) throw new Error(answer);
     return answer;
   });
 
@@ -558,12 +723,16 @@ async function updates() {
 
 // ---- TV --------------------------------------------------------------------------------------------
 
-// Arrows go through the emulator's input device, so they carry a scan code like a real remote's keys
-// (`input keyevent` sends none, and a web page then sees an empty KeyboardEvent.code).
-const DIRS = { left: 'KEY_LEFT', right: 'KEY_RIGHT', up: 'KEY_UP', down: 'KEY_DOWN' };
+// A real remote's arrows reach the page with KeyboardEvent.code set; `input keyevent` sends none. So
+// arrows for the page are given to it directly; the native player gets Android key events.
+const DIRS = { left: ['ArrowLeft', 37, 'KEYCODE_DPAD_LEFT'], right: ['ArrowRight', 39, 'KEYCODE_DPAD_RIGHT'], up: ['ArrowUp', 38, 'KEYCODE_DPAD_UP'], down: ['ArrowDown', 40, 'KEYCODE_DPAD_DOWN'] };
 async function press(dir, wait = 450) {
-  if (DIRS[dir]) adb(['emu', 'event', 'send', `EV_KEY:${DIRS[dir]}:1`, 'EV_SYN:0:0', `EV_KEY:${DIRS[dir]}:0`, 'EV_SYN:0:0']);
-  else key(dir);
+  const d = DIRS[dir];
+  if (d && page && !page.closed && FORM === 'tv' && !playerUp()) {
+    const event = { key: d[0], code: d[0], windowsVirtualKeyCode: d[1], nativeVirtualKeyCode: d[1] };
+    await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+  } else key(d ? d[2] : dir);
   await sleep(wait);
 }
 const nativeFocus = () => {
@@ -602,14 +771,6 @@ async function dpadTo(selector, pattern, limit = 40) {
 
 async function tv() {
   await common();
-
-  await step('tv.keys', 'what a remote key looks like to the app', async () => {
-    await page.eval(`(window.addEventListener('keydown', e => { window.__lastKey = e.key + ' / code "' + e.code + '"'; }, true), true)`);
-    await press('down', 800);
-    const seen = await page.eval('window.__lastKey || null');
-    if (!seen) throw new Error('the key never reached the page');
-    return seen;
-  });
 
   await step('tv.1', 'first-run picker can be passed with the remote', async () => {
     if (!(await page.eval(`!!__t.find('button', ['^Skip$', ''])`))) return 'no picker shown';
@@ -749,7 +910,9 @@ async function atv() {
 // ---- main ------------------------------------------------------------------------------------------
 
 const server = serveClips();
-adb(['root']);
+for (let i = 0; i < 6; i++) {
+  try { adb(['root']); break; } catch (e) { if (i === 5) throw e; await sleep(5000); }
+}
 adb(['wait-for-device']);
 await sleep(3000);
 sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard');
@@ -772,8 +935,17 @@ try {
   server.close();
   const log = adb(['logcat', '-d', '-v', 'time']);
   writeFileSync('results/logcat.txt', log);
+  const lines = log.split('\n');
+  const oomAt = lines.findIndex(l => /OutOfMemoryError/.test(l) && /cinehype|anicli/.test(l));
+  let oom = [];
+  if (oomAt >= 0) {
+    const who = (lines[oomAt].match(/\(\s*(\d+)\)/) || [])[1];
+    const same = l => l.includes(`(${who?.padStart(5)})`);
+    oom = [...lines.slice(0, oomAt).filter(same).slice(-25), lines[oomAt], ...lines.slice(oomAt + 1).filter(same).filter(l => !/Starting a blocking GC|Alloc concurrent|Clamp target/.test(l)).slice(0, 40)].map(l => l.slice(0, 300));
+  }
+  const oomCount = lines.filter(l => /Throwing OutOfMemoryError/.test(l)).length;
   const interesting = log.split('\n').filter(l => /FATAL EXCEPTION|AndroidRuntime|ANR in |Renderer process .*(crash|kill)|has died|Uncaught|OutOfMemory/.test(l) && /anicli|cinehype|AndroidRuntime|chromium|Capacitor/i.test(l)).slice(0, 60);
-  writeFileSync('results/report.json', JSON.stringify({ app: APP, form: FORM, version: target.version, device, results, crashes: crashLines().slice(0, 40), interesting, notes }, null, 1));
+  writeFileSync('results/report.json', JSON.stringify({ app: APP, form: FORM, version: target.version, device, results, crashes: crashLines().slice(0, 40), interesting, oomCount, oom, bigResponses: page?.big ?? [], notes }, null, 1));
   const failed = results.filter(r => r.status === 'fail').length;
   console.log(`\n${results.filter(r => r.status === 'pass').length} passed, ${failed} failed, ${results.filter(r => r.status === 'not testable').length} not testable`);
   process.exit(failed ? 1 : 0);

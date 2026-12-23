@@ -40,6 +40,8 @@ export class Page {
     this.id = 0;
     this.waiting = new Map();
     this.errors = [];
+    this.big = [];
+    this.requests = new Map();
     this.closed = false;
     ws.addEventListener('message', e => this.receive(JSON.parse(String(e.data))));
     ws.addEventListener('close', () => { this.closed = true; for (const w of this.waiting.values()) w.reject(new Error('WebView connection closed')); this.waiting.clear(); });
@@ -60,6 +62,7 @@ export class Page {
             await new Promise((resolve, reject) => { ws.addEventListener('open', resolve); ws.addEventListener('error', () => reject(new Error('websocket refused'))); });
             const page = new Page(ws);
             await page.send('Runtime.enable');
+            await page.send('Network.enable');
             return page;
           }
           last = 'no page target';
@@ -77,6 +80,11 @@ export class Page {
       this.waiting.delete(msg.id);
       if (msg.error) w.reject(new Error(msg.error.message));
       else w.resolve(msg.result);
+    } else if (msg.method === 'Network.requestWillBeSent') {
+      this.requests.set(msg.params.requestId, msg.params.request.url);
+    } else if (msg.method === 'Network.loadingFinished') {
+      // Large bodies crossing into the app are what runs it out of memory: keep a list.
+      if (msg.params.encodedDataLength > 3_000_000) this.big.push(`${Math.round(msg.params.encodedDataLength / 1e6)} MB ${String(this.requests.get(msg.params.requestId)).slice(0, 220)}`);
     } else if (msg.method === 'Runtime.exceptionThrown') {
       const d = msg.params.exceptionDetails;
       this.errors.push(`uncaught: ${(d.exception?.description || d.text).split('\n')[0]}`);

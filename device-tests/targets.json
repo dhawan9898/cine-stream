@@ -5,7 +5,14 @@
     "apk": "CineStream",
     "version": "4.3.180",
     "previous": "4.3.179",
-    "updateTo": ""
+    "updateTo": "",
+    "next": {
+      "version": "4.3.181",
+      "versionCode": 181,
+      "ref": "fde9a4a",
+      "baseRef": "v4.3.180",
+      "baseCode": 180
+    }
   },
   "anistream": {
     "repo": "dhawan9898/Anistream",
@@ -13,6 +20,10 @@
     "apk": "AniStream",
     "version": "11.30",
     "previous": "11.29",
-    "updateTo": ""
+    "updateTo": "",
+    "next": {
+      "version": "11.31",
+      "run": 51310304240
+    }
   }
 }

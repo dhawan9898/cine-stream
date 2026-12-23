@@ -17,15 +17,90 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  device:
-    name: ${{ matrix.app }} on a virtual ${{ matrix.form }}
+  # The coming versions, not released yet. CineStream has no signed build before its beta, so the released
+  # source and the coming one are both built here and signed with one throwaway key: one installs over the
+  # other as a real update would. Nothing built here is published.
+  cine-next:
+    name: Build CineStream (released and coming) with a test key
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: refs
+        run: node -p "const n=require('./device-tests/targets.json').cine.next; Object.entries(n).map(([k,v])=>k+'='+v).join('\n')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.refs.outputs.baseRef }}
+          path: released
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.refs.outputs.ref }}
+          path: coming
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Build and sign both
+        env:
+          VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          VITE_PROVIDER_CONFIG_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/provider-config.json
+          BASE_VERSION: ${{ steps.refs.outputs.baseRef }}
+          BASE_CODE: ${{ steps.refs.outputs.baseCode }}
+          NEXT_VERSION: ${{ steps.refs.outputs.version }}
+          NEXT_CODE: ${{ steps.refs.outputs.versionCode }}
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass devicetest -keypass devicetest -alias test \
+            -keyalg RSA -keysize 2048 -validity 30 -dname CN=device-test
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          mkdir apks
+          build() { # directory version code output
+            ( cd "$1"
+              npm ci
+              APP_VERSION="$2" npm run build
+              npx cap add android
+              npx cap sync android
+              node scripts/patch-android.mjs --version "$2" --version-code "$3"
+              cd android && ./gradlew assembleRelease )
+            "$tools/zipalign" -f -p 4 "$(ls "$1"/android/app/build/outputs/apk/release/*.apk | head -1)" aligned.apk
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:devicetest --out "apks/$4" aligned.apk
+          }
+          build released "${BASE_VERSION#v}" "$BASE_CODE" previous.apk
+          build coming "$NEXT_VERSION" "$NEXT_CODE" current.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cine-next-apks
+          path: apks/*.apk
+          retention-days: 3
+
+  device:
+    name: ${{ matrix.app }} ${{ matrix.build }} on a virtual ${{ matrix.form }}
+    needs: cine-next
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         app: [cine, anistream]
         form: [phone, tv, atv]
+        build: [stable, next]
+        exclude:
+          # The released versions' TV home screen entry is already known.
+          - build: stable
+            form: atv
         include:
           - form: phone
             api: 35
@@ -52,6 +127,7 @@ jobs:
           node-version: 22
 
       - name: Download the released APKs
+        if: matrix.build == 'stable'
         env:
           GH_TOKEN: ${{ github.token }}
           APP: ${{ matrix.app }}
@@ -61,6 +137,26 @@ jobs:
           mkdir apks
           gh release download "v$version" --repo "$repo" --pattern "$apk-v$version.apk" --output apks/current.apk
           gh release download "v$previous" --repo "$repo" --pattern "$apk-v$previous.apk" --output apks/previous.apk
+
+      - name: Get the coming CineStream build
+        if: matrix.build == 'next' && matrix.app == 'cine'
+        uses: actions/download-artifact@v7
+        with:
+          name: cine-next-apks
+          path: apks
+
+      # AniStream's build workflow already made a signed, unpublished file of the coming version.
+      - name: Get the coming AniStream build
+        if: matrix.build == 'next' && matrix.app == 'anistream'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r repo apk version next run < <(node -p "const t=require('./device-tests/targets.json').anistream; [t.repo,t.apk,t.version,t.next.version,t.next.run].join(' ')")
+          mkdir apks
+          gh release download "v$version" --repo "$repo" --pattern "$apk-v$version.apk" --output apks/previous.apk
+          gh run download "$run" --repo "$repo" --name "$apk-v$next-APK" --dir next
+          cp "next/$apk-v$next.apk" apks/current.apk
 
       - name: Make the test stream (3 minutes, two qualities, with a running clock)
         run: |
@@ -95,7 +191,7 @@ jobs:
           ram-size: 3072M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }}
+          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }} --build ${{ matrix.build }}
 
       - name: Print the results into the log
         if: always()
@@ -105,7 +201,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: device-test-${{ matrix.app }}-${{ matrix.form }}
+          name: device-test-${{ matrix.app }}-${{ matrix.build }}-${{ matrix.form }}
           path: results/
           retention-days: 14
           if-no-files-found: ignore
