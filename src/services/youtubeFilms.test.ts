@@ -6,7 +6,7 @@ const store = new Map<string, string>();
   getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); },
   removeItem: (k: string) => { store.delete(k); }, key: (i: number) => [...store.keys()][i] ?? null, get length() { return store.size; }
 };
-const { filmsAmong, findYouTubeFilms, minutesOf, newYouTubeFilms, testYouTubeKey } = await import('./youtubeFilms.ts');
+const { filmsAmong, findYouTubeFilms, minutesOf, testYouTubeKey } = await import('./youtubeFilms.ts');
 const { getYouTubeKey, saveYouTubePosition, setYouTubeKey, youTubePosition } = await import('./youtubeKey.ts');
 const { exportBackup } = await import('./historyService.ts');
 
@@ -70,7 +70,6 @@ test('without a key nothing is asked', async () => {
   setYouTubeKey('');
   finds([video('hindidubbed')]);
   assert.equal(await findYouTubeFilms(film(10), 'IN'), null);
-  assert.deepEqual(await newYouTubeFilms('IN'), []);
   assert.equal(asked.length, 0);
 });
 
@@ -94,19 +93,6 @@ test('a used-up key stops asking and is not remembered as "no film"; a new key a
   setYouTubeKey('my-key');
   assert.equal((await testYouTubeKey()).ok, true);
   assert.equal((await findYouTubeFilms(film(13), 'IN'))!.films.length, 1);
-});
-
-test("Home's row: new full films only, at most 4 per channel, kept for the next visit", async () => {
-  const many = Array.from({ length: 6 }, (_, i) => video(`goldmines0${i}`));
-  const clip = video('justascene1', { title: 'Sarrainodu Best Scene | Allu Arjun' });
-  const items = [clip, ...many].map((v, i) => ({ ...v, snippet: { ...v.snippet, publishedAt: `2026-12-0${i + 1}`, thumbnails: { medium: { url: `https://i.ytimg.com/${v.id}.jpg` } } } }));
-  youTube(path => ({ body: { items: path === 'playlistItems' ? (asked.length === 1 ? items.map(v => ({ contentDetails: { videoId: v.id } })) : []) : items } }));
-  const films = await newYouTubeFilms('IN');
-  assert.deepEqual(films.map(f => f.videoId), ['goldmines05', 'goldmines04', 'goldmines03', 'goldmines02']);
-  assert.ok(!asked.some(a => a.url.pathname.endsWith('/search')));
-  const before = asked.length;
-  assert.equal((await newYouTubeFilms('IN')).length, 4);
-  assert.equal(asked.length, before);
 });
 
 test('Test Key says what is wrong', async () => {

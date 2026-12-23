@@ -3,8 +3,6 @@
 
 // ---- the viewer's key -------------------------------------------------------------------------------
 
-/** Fired on `window` when the key is added, changed or removed. */
-export const YOUTUBE_KEY_EVENT = 'cinestream:youtube-key';
 const KEY = 'cinestream_youtube_api_key';
 
 export function getYouTubeKey(): string {
@@ -15,7 +13,6 @@ export function setYouTubeKey(key: string): void {
   const next = key.trim();
   if (next === getYouTubeKey()) return;
   try { if (next) localStorage.setItem(KEY, next); else localStorage.removeItem(KEY); } catch { /* storage unavailable */ }
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event(YOUTUBE_KEY_EVENT));
 }
 
 // ---- where the viewer stopped ---------------------------------------------------------------------
