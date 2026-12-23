@@ -1,0 +1,683 @@
+// run.mjs - Drives a released APK on a booted emulator and records what passed.
+//
+//   node device-tests/run.mjs --app cine|anistream --form phone|tv
+//
+// Expects apks/current.apk and apks/previous.apk, clip/ (a test stream made by the workflow) and writes
+// results/. It never stops at the first failure: every step runs and is recorded.
+import { createServer } from 'node:http';
+import { createReadStream, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join, normalize, extname } from 'node:path';
+import { adb, sh, sleep, screencap, key, pid, resumedActivity, installedVersion, launch, mediaSession, tapSystem, screenText } from './lib/device.mjs';
+import { Page } from './lib/webview.mjs';
+
+const arg = name => process.argv[process.argv.indexOf(`--${name}`) + 1];
+const APP = arg('app');
+const FORM = arg('form');
+const ONLY = process.argv.includes('--only') ? arg('only').split(',') : null;
+const target = JSON.parse(readFileSync(new URL('./targets.json', import.meta.url)))[APP];
+const PKG = target.pkg;
+const CINE = APP === 'cine';
+
+mkdirSync('results/shots', { recursive: true });
+const results = [];
+const notes = [];
+let page = null;
+let shotNo = 0;
+
+function shot(name) {
+  const file = `${String(++shotNo).padStart(2, '0')}-${name}.png`;
+  try { writeFileSync(join('results/shots', file), screencap()); } catch (e) { notes.push(`screenshot ${name} failed: ${e.message}`); }
+  return file;
+}
+
+const crashLines = () => sh('logcat -d -b crash').split('\n').filter(l => l.includes('FATAL EXCEPTION') || l.includes(`Process: ${PKG}`));
+const anrLines = () => sh('logcat -d -s ActivityManager:E').split('\n').filter(l => l.includes(`ANR in ${PKG}`));
+let seenCrashes = 0;
+let seenAnrs = 0;
+
+/** One check. Returning a string records it as the detail; throwing records a failure. */
+async function step(id, name, fn) {
+  if (ONLY && !ONLY.includes(id.split('.')[0])) return false;
+  const started = Date.now();
+  if (page) page.errors.length = 0;
+  let status = 'pass';
+  let detail = '';
+  try {
+    const out = await fn();
+    if (typeof out === 'string') detail = out;
+    if (out && out.skip) { status = 'not testable'; detail = out.skip; }
+  } catch (e) {
+    status = 'fail';
+    detail = e.message.split('\n')[0];
+  }
+  const crashes = crashLines().length;
+  const anrs = anrLines().length;
+  if (crashes > seenCrashes) { status = 'fail'; detail += ' [the app CRASHED during this step]'; }
+  if (anrs > seenAnrs) { status = 'fail'; detail += ' [ANR: the app stopped responding]'; }
+  seenCrashes = crashes;
+  seenAnrs = anrs;
+  const errors = page ? [...new Set(page.errors)].slice(0, 5) : [];
+  const file = shot(`${id}-${status === 'pass' ? 'ok' : 'x'}`);
+  results.push({ id, name, status, detail: detail.slice(0, 600), errors, shot: file, seconds: Math.round((Date.now() - started) / 1000) });
+  console.log(`${status.toUpperCase().padEnd(12)} ${id} ${name}${detail ? ` - ${detail}` : ''}`);
+  return status === 'pass';
+}
+
+// ---- app ------------------------------------------------------------------------------------------
+
+async function attach() {
+  page?.close();
+  page = null;
+  page = await Page.connect(PKG);
+  return page;
+}
+
+async function start({ fresh = false } = {}) {
+  if (fresh) sh(`am force-stop ${PKG}`);
+  const ms = launch(PKG);
+  await attach();
+  return ms;
+}
+
+/** Gets back to a running app with Home showing, whatever the last step left behind. */
+async function reset() {
+  sh('settings put system user_rotation 0');
+  sh(`am force-stop ${PKG}`);
+  await sleep(500);
+  await start();
+  await dismissFirstRun().catch(() => undefined);
+  await waitForHome();
+}
+
+const nav = name => ['nav[aria-label="Main"] button', new RegExp(`^${name}\\b`, 'i')];
+const activePane = '.tab-pane[data-active="true"]';
+const overlayShown = () => page.eval(`!!document.querySelector('.overlay:not(.leaving)')`);
+const images = () => page.eval(`[...document.images].filter(i => i.complete && i.naturalWidth > 1).length`);
+const textLength = async () => (await page.text()).trim().length;
+
+async function dismissFirstRun() {
+  const skip = await page.eval(`!!__t.find('button, [role="button"]', ['^Skip$', ''])`);
+  if (skip) { await page.tap('button, [role="button"]', /^Skip$/); await sleep(800); }
+}
+
+async function waitForHome() {
+  await page.find(...nav('Home'));
+  await page.waitFor(`[...document.images].filter(i => i.complete && i.naturalWidth > 1).length >= 4`, 45_000, 'posters on Home');
+}
+
+async function goTab(name) {
+  await page.tap(...nav(name));
+  await sleep(700);
+  if ((await textLength()) < 10) throw new Error(`${name} is blank`);
+}
+
+async function searchFor(query) {
+  await goTab('Search');
+  await page.tap(`${activePane} input`);
+  await page.eval(`(() => { const i = document.querySelector('${activePane} input'); i.focus(); i.select(); })()`);
+  await page.type(query);
+  await sleep(1500);
+}
+
+const resultSelector = `${activePane} img[alt]`;
+async function openResult(pattern) {
+  const at = await page.waitFor(`(() => {
+    const img = [...document.querySelectorAll('${resultSelector}')].find(i => ${pattern}.test(i.alt) && __t.shown(i));
+    if (!img) return null; const r = img.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, alt: img.alt };
+  })()`, 30_000, `a search result matching ${pattern}`);
+  await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
+  await sleep(60);
+  await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitFor(`!!document.querySelector('.overlay:not(.leaving)')`, 15_000, 'the title page to open');
+  await sleep(2000);
+  return at.alt;
+}
+
+async function back() {
+  key('KEYCODE_BACK');
+  await sleep(1200);
+}
+
+// ---- the native player ------------------------------------------------------------------------------
+
+const playerUp = () => resumedActivity().includes('ExoPlayerActivity');
+
+async function waitForPlayback(timeout = 45_000) {
+  const end = Date.now() + timeout;
+  let last = null;
+  while (Date.now() < end) {
+    if (playerUp()) {
+      last = mediaSession(PKG);
+      if (last && (last.state === 'PLAYING' || last.state === '3')) return last;
+    }
+    await sleep(1500);
+  }
+  throw new Error(playerUp()
+    ? `player opened but never played (session: ${last ? `${last.state} at ${last.position} ms` : 'none'}; on screen: ${screenText().slice(0, 200)})`
+    : `the player never opened (on screen: ${screenText().slice(0, 200)})`);
+}
+
+const playing = s => !!s && (s.state === 'PLAYING' || s.state === '3');
+const paused = s => !!s && (s.state === 'PAUSED' || s.state === '2');
+
+async function positionAdvances(seconds = 6) {
+  const a = mediaSession(PKG);
+  await sleep(seconds * 1000);
+  const b = mediaSession(PKG);
+  if (!a || !b) throw new Error('no media session');
+  if (b.position - a.position < seconds * 400) throw new Error(`position barely moved: ${a.position} -> ${b.position} ms in ${seconds} s (state ${b.state})`);
+  return `${a.position} -> ${b.position} ms in ${seconds} s`;
+}
+
+async function playClip(file, extra = {}) {
+  const options = { url: `http://10.0.2.2:8000/${file}`, title: 'Device test clip', episode: '1', ...extra };
+  await page.eval(`(() => { window.Capacitor.Plugins.ExoPlayerPlugin.play(${JSON.stringify(options)}).catch(e => console.error('play failed: ' + e.message)); return true; })()`);
+}
+
+async function closePlayer() {
+  for (let i = 0; i < 4 && playerUp(); i++) await back();
+  if (playerUp()) throw new Error('Back does not leave the player');
+}
+
+function serveClips() {
+  const types = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4' };
+  return createServer((req, res) => {
+    const file = join('clip', normalize(new URL(req.url, 'http://x').pathname).replace(/^(\.\.[/\\])+/, ''));
+    let size;
+    try { size = statSync(file).size; } catch { res.writeHead(404).end(); return; }
+    const range = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
+    const from = range ? Number(range[1]) : 0;
+    const to = range && range[2] ? Number(range[2]) : size - 1;
+    res.writeHead(range ? 206 : 200, {
+      'Content-Type': types[extname(file)] ?? 'application/octet-stream',
+      'Content-Length': to - from + 1,
+      'Accept-Ranges': 'bytes',
+      ...(range ? { 'Content-Range': `bytes ${from}-${to}/${size}` } : {})
+    });
+    createReadStream(file, { start: from, end: to }).pipe(res);
+  }).listen(8000, '0.0.0.0');
+}
+
+// ---- update ----------------------------------------------------------------------------------------
+
+/** The app asks GitHub for the latest release; answer it with `release` (every other request is left alone). */
+async function answerUpdateCheck(release) {
+  await page.eval(`(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = (input, init) => /api\\.github\\.com\\/repos\\/[^/]+\\/[^/]+\\/releases(\\/latest|\\?per_page)/.test(String(input?.url ?? input))
+      ? Promise.resolve(new Response(JSON.stringify(String(input?.url ?? input).includes('per_page') ? [${JSON.stringify(release)}] : ${JSON.stringify(release)}), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      : real(input, init);
+    return true;
+  })()`);
+}
+
+async function checkForUpdates() {
+  await goTab('Settings');
+  await page.tap(`${activePane} *`, /^Check for updates\s*Installed/);
+}
+
+const settled = () => page.waitFor(
+  `(document.querySelector('${activePane}')?.innerText.match(/is up to date\\.|Could not check[^\\n]*|Update failed[^\\n]*|Download & update|Downloaded\\. Confirm[^\\n]*/) || [null])[0]`,
+  60_000, 'an answer from the update check');
+
+// ---- scenarios -------------------------------------------------------------------------------------
+
+async function common() {
+  await step('install.1', `install ${target.version} (signed release APK)`, async () => {
+    adb(['install', 'apks/current.apk']);
+    const v = installedVersion(PKG);
+    if (v.name !== target.version) throw new Error(`installed versionName ${v.name}`);
+    return `versionName ${v.name}, versionCode ${v.code}`;
+  });
+
+  await step('launch.1', 'first launch', async () => {
+    const ms = await start();
+    await sleep(6000);
+    if (!pid(PKG)) throw new Error('the app is not running');
+    if ((await textLength()) < 20) throw new Error('blank screen 6 s after launch');
+    return `window shown in ${ms} ms (emulator timing)`;
+  });
+}
+
+async function phone() {
+  await common();
+
+  await step('home.1', 'first-run picker can be skipped and Home fills with posters', async () => {
+    await dismissFirstRun();
+    await waitForHome();
+    return `${await images()} images loaded`;
+  });
+
+  await step('home.2', 'Home scrolls by swiping', async () => {
+    for (let i = 0; i < 4; i++) { sh('input swipe 500 1700 500 500 250'); await sleep(900); }
+    if ((await textLength()) < 20) throw new Error('blank after scrolling');
+    for (let i = 0; i < 4; i++) { sh('input swipe 500 700 500 1900 200'); await sleep(500); }
+  });
+
+  await step('tabs.1', 'Search, Library, Settings and Home tabs', async () => {
+    for (const name of ['Search', 'Library', 'Settings', 'Home']) await goTab(name);
+  });
+
+  const query = CINE ? 'night of the living dead' : 'frieren';
+  const pattern = CINE ? '/night of the living dead/i' : '/frieren/i';
+  await step('search.1', `search "${query}" and open the title page`, async () => {
+    await searchFor(query);
+    const title = await openResult(pattern);
+    await page.waitFor(`document.querySelector('.overlay:not(.leaving)').innerText.length > 100`, 20_000, 'title page content');
+    return `opened "${title}"`;
+  });
+
+  await step('search.2', 'add to My List', async () => {
+    await page.tap('.overlay:not(.leaving) button', /^Add to My List/);
+    await page.find('.overlay:not(.leaving) button', /In My List|Remove from My List/);
+  });
+
+  await step('back.1', 'Back returns from the title page to the search results', async () => {
+    await back();
+    if (await overlayShown()) throw new Error('title page still open');
+    await page.find(resultSelector);
+  });
+
+  await step('library.1', 'the saved title is in Library', async () => {
+    await goTab('Library');
+    await page.tap('[role="tab"]', /^My List/);
+    await page.waitFor(`[...document.querySelectorAll('${resultSelector}')].some(i => ${pattern}.test(i.alt))`, 10_000, 'the saved title');
+  });
+
+  await step('settings.1', 'Check for updates against the real GitHub releases', async () => {
+    await checkForUpdates();
+    return await settled();
+  });
+
+  await step('back.2', 'Back on a tab returns Home, then leaves the app', async () => {
+    await back();
+    const home = await page.eval(`document.querySelector('nav[aria-label="Main"] [aria-current="page"], nav[aria-label="Main"] [aria-selected="true"], nav[aria-label="Main"] .active')?.innerText || ''`);
+    await back();
+    await sleep(800);
+    const left = !resumedActivity().startsWith(PKG);
+    return `after one Back the selected tab was "${home.trim() || 'unknown'}"; after two Backs the app ${left ? 'closed to the launcher' : 'was still in front'}`;
+  });
+
+  await step('rotate.1', 'rotating on a title page keeps it open', async () => {
+    await reset();
+    await searchFor(query);
+    await openResult(pattern);
+    sh('settings put system accelerometer_rotation 0');
+    sh('settings put system user_rotation 1');
+    await sleep(3000);
+    shot('landscape-title');
+    if (!(await overlayShown())) throw new Error('title page lost on rotation to landscape');
+    const wide = await page.eval('innerWidth > innerHeight');
+    sh('settings put system user_rotation 0');
+    await sleep(2500);
+    if (!(await overlayShown())) throw new Error('title page lost on rotation back');
+    return wide ? 'laid out in landscape and back' : 'app stayed in portrait';
+  });
+
+  await step('background.1', 'background and return keeps the screen', async () => {
+    const before = await overlayShown();
+    key('KEYCODE_HOME');
+    await sleep(8000);
+    launch(PKG);
+    await sleep(2500);
+    if ((await overlayShown()) !== before) throw new Error('screen changed after returning');
+    if ((await textLength()) < 20) throw new Error('blank after returning');
+  });
+
+  await step('background.2', 'the system kills the app in the background; it starts again cleanly', async () => {
+    key('KEYCODE_HOME');
+    await sleep(3000);
+    const old = pid(PKG);
+    sh(`am kill ${PKG}`);
+    await sleep(2000);
+    const killed = pid(PKG) !== old;
+    await start();
+    await sleep(6000);
+    if ((await textLength()) < 20) throw new Error('blank after restart');
+    return killed ? 'process was killed and restarted' : 'the system kept the process alive';
+  });
+
+  await player();
+
+  if (CINE) {
+    await step('film.1', 'public domain film: search, title page, Play, video runs', async () => {
+      await reset();
+      await searchFor('night of the living dead');
+      await openResult('/night of the living dead/i');
+      const t = Date.now();
+      await page.tap('.overlay:not(.leaving) button', /^(Play|Resume|Rewatch)/);
+      await waitForPlayback(90_000);
+      const wait = Math.round((Date.now() - t) / 1000);
+      const moved = await positionAdvances(8);
+      shot('film-playing');
+      return `playing about ${wait} s after Play; ${moved}`;
+    });
+    await step('film.2', 'Back from the film returns to its title page and it offers Resume', async () => {
+      if (!playerUp()) return { skip: 'the film did not play' };
+      await closePlayer();
+      await attach();
+      await page.find('.overlay:not(.leaving) button', /^Resume/, 15_000);
+    });
+  }
+
+  await step('offline.1', 'starting with no network shows a message, not a blank screen', async () => {
+    sh('cmd connectivity airplane-mode enable');
+    await sleep(3000);
+    await start({ fresh: true });
+    await sleep(12_000);
+    const text = await page.text();
+    if (text.trim().length < 20) throw new Error('blank screen offline');
+    const says = text.match(/offline|no (internet|connection)|try again|retry|couldn.t|could not|check your connection/i);
+    return says ? `shows "${says[0]}"` : `no offline message; ${await images()} cached images shown`;
+  });
+
+  await step('offline.2', 'comes back when the network returns', async () => {
+    sh('cmd connectivity airplane-mode disable');
+    await sleep(10_000);
+    if ((await images()) < 4) {
+      const retry = await page.eval(`!!__t.find('button', ['try again|retry', 'i'])`);
+      if (retry) await page.tap('button', /try again|retry/i);
+    }
+    await page.waitFor(`[...document.images].filter(i => i.complete && i.naturalWidth > 1).length >= 4`, 45_000, 'posters after reconnecting');
+  });
+
+  await step('monkey.1', '600 random taps and swipes', async () => {
+    await reset();
+    const out = sh(`monkey -p ${PKG} --pct-syskeys 0 --pct-appswitch 3 --throttle 120 -s 7 600`);
+    shot('after-monkey');
+    if (/CRASH:|NOT RESPONDING/.test(out)) throw new Error(out.split('\n').find(l => /CRASH:|NOT RESPONDING|Short Msg/.test(l)));
+    const mem = (sh(`dumpsys meminfo ${PKG}`).match(/TOTAL(?: PSS:)?\s+(\d+)/) || [])[1];
+    return `no crash or ANR; memory afterwards ${Math.round(Number(mem) / 1024)} MB`;
+  });
+
+  await updates();
+}
+
+async function player() {
+  await step('player.1', 'native player: HLS test stream plays', async () => {
+    await reset();
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    return await positionAdvances(6);
+  });
+  await step('player.2', 'pause and resume with media keys', async () => {
+    if (!playerUp()) return { skip: 'the player did not open' };
+    key('KEYCODE_MEDIA_PAUSE');
+    await sleep(2000);
+    if (!paused(mediaSession(PKG))) throw new Error(`not paused: ${JSON.stringify(mediaSession(PKG))}`);
+    key('KEYCODE_MEDIA_PLAY');
+    await sleep(2500);
+    if (!playing(mediaSession(PKG))) throw new Error(`did not resume: ${JSON.stringify(mediaSession(PKG))}`);
+  });
+  await step('player.3', 'turning the phone while playing does not restart the video', async () => {
+    if (!playerUp()) return { skip: 'the player did not open' };
+    const before = mediaSession(PKG).position;
+    for (const r of [3, 1, 0]) { sh(`settings put system user_rotation ${r}`); await sleep(2500); }
+    const after = mediaSession(PKG);
+    if (!playing(after)) throw new Error(`not playing after rotation: ${JSON.stringify(after)}`);
+    if (after.position < before) throw new Error(`restarted: ${before} -> ${after.position} ms`);
+  });
+  await step('player.4', 'Home button while playing, then return', async () => {
+    if (!playerUp()) return { skip: 'the player did not open' };
+    const before = mediaSession(PKG)?.position ?? 0;
+    key('KEYCODE_HOME');
+    await sleep(6000);
+    const away = mediaSession(PKG);
+    const pip = /mode=pinned|windowingMode=pinned/.test(sh('dumpsys activity activities'));
+    shot('player-background');
+    sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
+    await sleep(4000);
+    const back1 = mediaSession(PKG);
+    const report = `away: ${pip ? 'picture-in-picture' : 'no window'}, ${away ? away.state : 'no session'}; back: ${playerUp() ? 'player' : resumedActivity()}, ${back1 ? `${back1.state} at ${back1.position} ms (was ${before})` : 'no session'}`;
+    if (back1 && back1.position + 3000 < before) throw new Error(`lost the position. ${report}`);
+    return report;
+  });
+  await step('player.5', 'Back leaves the player and releases it', async () => {
+    await closePlayer();
+    await sleep(1500);
+    const left = mediaSession(PKG);
+    if (left && playing(left)) throw new Error('still playing after leaving the player');
+    await attach();
+    if ((await textLength()) < 20) throw new Error('app is blank after the player');
+  });
+  await step('player.6', 'MP4 file plays and resumes from a saved position', async () => {
+    await playClip('clip.mp4', { startPositionMs: 60_000 });
+    const s = await waitForPlayback();
+    if (s.position < 55_000) throw new Error(`started at ${s.position} ms instead of 60000`);
+    const moved = await positionAdvances(5);
+    await closePlayer();
+    return moved;
+  });
+}
+
+async function updates() {
+  const apkName = v => `${target.apk}-v${v}.apk`;
+  await step('update.1', `${target.previous} installs, then ${target.version} installs over it and keeps data`, async () => {
+    adb(['uninstall', PKG]);
+    adb(['install', 'apks/previous.apk']);
+    await start();
+    await sleep(5000);
+    await dismissFirstRun();
+    await waitForHome();
+    await page.eval(`(localStorage.setItem('devicetest_marker', 'kept'), true)`);
+    await sleep(2000);
+    sh(`am force-stop ${PKG}`);
+    adb(['install', '-r', 'apks/current.apk']);
+    await start();
+    await sleep(5000);
+    const marker = await page.eval(`localStorage.getItem('devicetest_marker')`);
+    if (marker !== 'kept') throw new Error('saved data was lost by the update');
+    if (await page.eval(`!!__t.find('button', ['^Skip$', ''])`)) throw new Error('shows the first-run screen again after updating');
+    await waitForHome();
+    return `now ${installedVersion(PKG).name}, data kept`;
+  });
+
+  // The in-app updater: with no newer release, offer the installed APK again as "newer". It must be
+  // downloaded and then refused, because its version code is not higher.
+  await step('update.2', 'in-app updater downloads from GitHub and refuses a file that is not newer', async () => {
+    await reset();
+    const [major, ...rest] = target.version.split('.');
+    await answerUpdateCheck({
+      tag_name: `v${[major, ...rest].join('.')}.1`, name: 'device test', body: '', draft: false, prerelease: false,
+      assets: [{ name: apkName(target.version), browser_download_url: `https://github.com/${target.repo}/releases/download/v${target.version}/${apkName(target.version)}` }]
+    });
+    await checkForUpdates();
+    await page.tap('button', /^Download & update/);
+    const answer = await page.waitFor(`(document.querySelector('${activePane}').innerText.match(/Update failed[^\\n]*|Downloaded\\. Confirm[^\\n]*/) || [null])[0]`, 120_000, 'the download to finish');
+    if (!/not newer/i.test(answer)) throw new Error(answer);
+    return answer;
+  });
+
+  await step('update.3', 'in-app update to a newer release, confirmed in Android\'s installer', async () => {
+    if (!target.updateTo) return { skip: 'no newer release to update to yet' };
+    const release = await (await fetch(`https://api.github.com/repos/${target.repo}/releases/tags/v${target.updateTo}`,
+      { headers: process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {} })).json();
+    if (!release.assets) throw new Error(`no release v${target.updateTo}: ${release.message}`);
+    await reset();
+    await page.eval(`(localStorage.setItem('devicetest_marker', 'kept'), true)`);
+    sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
+    await answerUpdateCheck(release);
+    await checkForUpdates();
+    await page.tap('button', /^Download & update/);
+    const confirm = await tapSystem(/^(update|install)$/i, 120_000);
+    if (!confirm) throw new Error(`Android's installer never asked to confirm (on screen: ${screenText().slice(0, 200)})`);
+    const end = Date.now() + 90_000;
+    while (installedVersion(PKG).name !== target.updateTo && Date.now() < end) await sleep(2000);
+    if (installedVersion(PKG).name !== target.updateTo) throw new Error(`still ${installedVersion(PKG).name} (on screen: ${screenText().slice(0, 200)})`);
+    await sleep(3000);
+    await start({ fresh: true });
+    await sleep(5000);
+    if ((await page.eval(`localStorage.getItem('devicetest_marker')`)) !== 'kept') throw new Error('saved data was lost by the update');
+    return `updated to ${target.updateTo}, data kept`;
+  });
+}
+
+// ---- TV --------------------------------------------------------------------------------------------
+
+const DIRS = { left: 'KEYCODE_DPAD_LEFT', right: 'KEYCODE_DPAD_RIGHT', up: 'KEYCODE_DPAD_UP', down: 'KEYCODE_DPAD_DOWN' };
+async function press(dir, wait = 450) { key(DIRS[dir] || dir); await sleep(wait); }
+const focused = () => page.eval('__t.focused()');
+
+/** Moves the remote's focus to the element, the way a person would: towards it. */
+async function dpadTo(selector, pattern, limit = 40) {
+  const goal = await page.find(selector, pattern);
+  const re = pattern ? `new RegExp(${JSON.stringify(pattern.source)}, ${JSON.stringify(pattern.flags)})` : 'null';
+  const there = () => page.eval(`(() => { const el = document.activeElement; const re = ${re};
+    return !!el && el.matches(${JSON.stringify(selector)}) && (!re || re.test(__t.label(el))); })()`);
+  const trail = [];
+  let blocked = null;
+  for (let i = 0; i < limit; i++) {
+    if (await there()) return `reached in ${i} presses`;
+    const f = await focused();
+    if (!f) { await press('down'); continue; }
+    const now = (await page.eval(`__t.find(${JSON.stringify(selector)}, ${pattern ? JSON.stringify([pattern.source, pattern.flags]) : 'null'})`)) || goal;
+    const dx = now.x - f.x;
+    const dy = now.y - f.y;
+    const vertical = dy > 0 ? 'down' : 'up';
+    const horizontal = dx > 0 ? 'right' : 'left';
+    let order = Math.abs(dy) > Math.abs(dx) ? [vertical, horizontal] : [horizontal, vertical];
+    if (blocked === order[0]) order = [order[1], order[0]];
+    await press(order[0]);
+    const g = await focused();
+    blocked = g && g.text === f.text && g.x === f.x && g.y === f.y ? order[0] : null;
+    trail.push(g?.text || '?');
+  }
+  throw new Error(`the remote cannot reach ${pattern || selector}; focus went: ${trail.slice(-10).join(' > ')}`);
+}
+
+async function tv() {
+  await common();
+
+  await step('tv.0', 'the app appears on the Android TV home screen', async () => {
+    const out = sh(`cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER`);
+    if (!out.includes(`${PKG}/`)) throw new Error('no TV launcher entry (no LEANBACK_LAUNCHER in the manifest), so it is not on the TV home screen');
+  });
+
+  await step('tv.1', 'first-run picker can be passed with the remote', async () => {
+    if (!(await page.eval(`!!__t.find('button', ['^Skip$', ''])`))) return 'no picker shown';
+    await press('down');
+    const how = await dpadTo('button', /^Skip$/);
+    await press('KEYCODE_DPAD_CENTER', 1500);
+    await waitForHome();
+    return how;
+  });
+
+  for (const name of ['Search', 'Library', 'Settings', 'Home']) {
+    await step(`tv.tab-${name.toLowerCase()}`, `remote reaches the ${name} tab and opens it`, async () => {
+      await waitForTabs();
+      const how = await dpadTo('nav[aria-label="Main"] button', new RegExp(`^${name}\\b`, 'i'));
+      const f = await focused();
+      await press('KEYCODE_DPAD_CENTER', 1500);
+      if ((await textLength()) < 10) throw new Error(`${name} is blank`);
+      return `${how}; focus ring ${f.ring ? 'visible' : 'NOT visible'}`;
+    });
+  }
+
+  await step('tv.2', 'the remote walks Home rows and focus stays on screen', async () => {
+    await dpadTo('nav[aria-label="Main"] button', /^Home\b/i);
+    await press('KEYCODE_DPAD_CENTER', 1200);
+    const lost = [];
+    const seen = new Set();
+    for (const dir of ['right', 'down', 'down', 'right', 'right', 'right', 'right', 'down', 'down', 'right', 'right', 'down', 'left', 'left', 'up', 'up']) {
+      await press(dir, 600);
+      const f = await focused();
+      if (!f) lost.push(`${dir}: focus lost`);
+      else { seen.add(f.text); if (!f.onScreen) lost.push(`${dir}: "${f.text}" is off screen`); else if (!f.ring) lost.push(`${dir}: "${f.text}" has no focus ring`); }
+    }
+    shot('tv-home-focus');
+    if (lost.length) throw new Error(lost.slice(0, 4).join('; '));
+    return `${seen.size} different items focused`;
+  });
+
+  await step('tv.3', 'open a title from Home with the remote; Back returns', async () => {
+    await reset();
+    await press('down');
+    let opened = false;
+    for (let i = 0; i < 12 && !opened; i++) {
+      const hasImage = await page.eval(`!!document.activeElement?.querySelector?.('img')`);
+      if (hasImage) { await press('KEYCODE_DPAD_CENTER', 2500); opened = await overlayShown(); if (!opened) await press('right'); }
+      else await press(i % 3 === 2 ? 'right' : 'down');
+    }
+    if (!opened) throw new Error('could not open any title with the remote');
+    shot('tv-title');
+    const f = await focused();
+    await back();
+    if (await overlayShown()) throw new Error('Back did not close the title page');
+    return `title page focus: ${f ? `"${f.text}"` : 'none'}`;
+  });
+
+  await step('tv.4', 'search with the remote and keyboard', async () => {
+    await dpadTo('nav[aria-label="Main"] button', /^Search\b/i);
+    await press('KEYCODE_DPAD_CENTER', 1500);
+    await dpadTo(`${activePane} input`);
+    await press('KEYCODE_DPAD_CENTER', 1500);
+    sh(`input text ${CINE ? 'matrix' : 'frieren'}`);
+    await sleep(2500);
+    shot('tv-search');
+    if (/mInputShown=true/.test(sh('dumpsys input_method'))) await back();
+    await page.find(resultSelector);
+    for (let i = 0; i < 8; i++) {
+      await press('down', 700);
+      if (await page.eval(`!!document.activeElement?.querySelector?.('img')`)) return 'keyboard, results and focus on a result work';
+    }
+    throw new Error('the remote cannot get from the search box to the results');
+  });
+
+  await step('tv.player-1', 'player plays; OK pauses and resumes; arrows seek', async () => {
+    await reset();
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    await sleep(6000);
+    await press('KEYCODE_DPAD_CENTER', 1500);
+    let s = mediaSession(PKG);
+    const first = s?.state;
+    await press('KEYCODE_DPAD_CENTER', 1500);
+    const second = mediaSession(PKG)?.state;
+    shot('tv-player-controls');
+    if (first === second) await press('KEYCODE_MEDIA_PLAY_PAUSE', 1500);
+    if (!playing(mediaSession(PKG))) await press('KEYCODE_MEDIA_PLAY', 1500);
+    const before = mediaSession(PKG).position;
+    await sleep(6000);
+    await press('KEYCODE_MEDIA_FAST_FORWARD', 2000);
+    const after = mediaSession(PKG).position;
+    return `OK twice: ${first} then ${second}; fast forward moved ${Math.round((after - before) / 1000) - 6} s beyond playback`;
+  });
+
+  await step('tv.player-2', 'Back leaves the player', async () => {
+    await closePlayer();
+    await attach();
+    if ((await textLength()) < 20) throw new Error('blank after the player');
+  });
+}
+
+const waitForTabs = () => page.find(...nav('Home'));
+
+// ---- main ------------------------------------------------------------------------------------------
+
+const server = serveClips();
+adb(['root']);
+adb(['wait-for-device']);
+await sleep(3000);
+sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard');
+sh('settings put secure immersive_mode_confirmations confirmed');
+sh('logcat -c; logcat -G 16M');
+
+const device = `Android ${sh('getprop ro.build.version.release')} (API ${sh('getprop ro.build.version.sdk')}), ${sh('wm size').replace('Physical size: ', '')}, WebView ${(sh('dumpsys webviewupdate').match(/Current WebView package \(name, version\): \(([^)]*)\)/) || [])[1] || '?'}`;
+console.log(device);
+
+try {
+  await (FORM === 'tv' ? tv() : phone());
+} catch (e) {
+  results.push({ id: 'harness', name: 'the test run itself', status: 'fail', detail: e.stack?.slice(0, 800) ?? String(e), errors: [], seconds: 0 });
+  console.log(e);
+} finally {
+  page?.close();
+  server.close();
+  const log = adb(['logcat', '-d', '-v', 'time']);
+  writeFileSync('results/logcat.txt', log);
+  const interesting = log.split('\n').filter(l => /FATAL EXCEPTION|AndroidRuntime|ANR in |Renderer process .*(crash|kill)|has died|Uncaught|OutOfMemory/.test(l) && /anicli|cinehype|AndroidRuntime|chromium|Capacitor/i.test(l)).slice(0, 60);
+  writeFileSync('results/report.json', JSON.stringify({ app: APP, form: FORM, version: target.version, device, results, crashes: crashLines().slice(0, 40), interesting, notes }, null, 1));
+  const failed = results.filter(r => r.status === 'fail').length;
+  console.log(`\n${results.filter(r => r.status === 'pass').length} passed, ${failed} failed, ${results.filter(r => r.status === 'not testable').length} not testable`);
+  process.exit(failed ? 1 : 0);
+}

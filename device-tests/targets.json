@@ -1,0 +1,18 @@
+{
+  "cine": {
+    "repo": "dhawan9898/cine-stream",
+    "pkg": "com.cinehype.stream",
+    "apk": "CineStream",
+    "version": "4.3.180",
+    "previous": "4.3.179",
+    "updateTo": ""
+  },
+  "anistream": {
+    "repo": "dhawan9898/Anistream",
+    "pkg": "com.anicli.stream",
+    "apk": "AniStream",
+    "version": "11.30",
+    "previous": "11.29",
+    "updateTo": ""
+  }
+}

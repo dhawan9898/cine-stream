@@ -1,0 +1,104 @@
+name: Device tests
+
+# Runs the released APKs of both apps on a virtual phone and a virtual TV (device-tests/). Which versions
+# are tested is in device-tests/targets.json. Nothing here builds, signs or publishes anything.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'device-tests/**'
+      - '.github/workflows/device-test.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  device:
+    name: ${{ matrix.app }} on a virtual ${{ matrix.form }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [cine, anistream]
+        form: [phone, tv]
+        include:
+          - form: phone
+            api: 35
+            target: google_apis
+            arch: x86_64
+            profile: pixel_6
+          - form: tv
+            api: 34
+            target: android-tv
+            arch: x86
+            profile: tv_1080p
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Download the released APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          read -r repo apk version previous < <(node -p "const t=require('./device-tests/targets.json')[process.env.APP]; [t.repo,t.apk,t.version,t.previous].join(' ')")
+          mkdir apks
+          gh release download "v$version" --repo "$repo" --pattern "$apk-v$version.apk" --output apks/current.apk
+          gh release download "v$previous" --repo "$repo" --pattern "$apk-v$previous.apk" --output apks/previous.apk
+
+      - name: Make the test stream (3 minutes, two qualities, with a running clock)
+        run: |
+          set -euo pipefail
+          command -v ffmpeg >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+          mkdir -p clip/720 clip/360
+          for q in 720:1280x720:1500k 360:640x360:500k; do
+            IFS=: read -r name size rate <<< "$q"
+            ffmpeg -hide_banner -loglevel error -f lavfi -i "testsrc2=size=$size:rate=25" -f lavfi -i 'sine=frequency=440:sample_rate=48000' \
+              -t 180 -c:v libx264 -preset veryfast -b:v "$rate" -g 50 -pix_fmt yuv420p -c:a aac -b:a 96k \
+              -f hls -hls_time 4 -hls_playlist_type vod "clip/$name/index.m3u8"
+          done
+          printf '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1700000,RESOLUTION=1280x720\n720/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=650000,RESOLUTION=640x360\n360/index.m3u8\n' > clip/master.m3u8
+          ffmpeg -hide_banner -loglevel error -i clip/360/index.m3u8 -c copy -movflags +faststart clip/clip.mp4
+
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the tests on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          cores: 4
+          ram-size: 3072M
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }}
+
+      - name: Print the results into the log
+        if: always()
+        run: bash device-tests/print-results.sh
+
+      - name: Keep screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: device-test-${{ matrix.app }}-${{ matrix.form }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: ignore
