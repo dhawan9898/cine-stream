@@ -2,16 +2,20 @@
 // chrome as AniStream's player; the Android app uses the native player instead.
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import Hls from 'hls.js';
-import {
-  Play, Pause, RotateCcw, RotateCw, ArrowLeft, Maximize, Minimize, SkipForward, PictureInPicture2,
-  Volume2, VolumeX, Check, Loader2, X, Gauge, Lock, LockOpen, Layers, MessageSquareText, Server
-} from 'lucide-react';
+import { RotateCcw, RotateCw, Volume2, VolumeX, Loader2, LockOpen } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { getUserPreferences } from '../services/historyService.ts';
 import { audioChoices, capLevelIndex, levelChoices, preferredAudioTrack, type AudioChoice, type QualityChoice } from '../services/trackMenus.ts';
 import { healthLabel, type ServerOption } from '../providers/index.ts';
 import { rememberAudioChoice, rememberSubtitleChoice } from '../services/playerChoices.ts';
-import './WebPlayer.css';
+import { PlayerControls, CornerPills } from 'streamkit/player/PlayerControls.tsx';
+import { SidePanel, PanelRow, PanelHeading } from 'streamkit/player/SidePanel.tsx';
+import { SpeedPanel, EpisodePanel, MorePanel } from 'streamkit/player/PlayerPanels.tsx';
+import { PlayerMessage, PlayerPill } from 'streamkit/player/PlayerMessage.tsx';
+import { CANT_PLAY_TEXT, OFFLINE_TEXT, isOnline } from 'streamkit/player/playbackProblem.ts';
+import { getShowSpeed, saveShowSpeed } from 'streamkit/player/showSpeed.ts';
+import { useSleepTimer } from 'streamkit/player/useSleepTimer.ts';
+import { playerSleep, SLEEP_END } from 'streamkit/player/sleepTimer.ts';
 
 export interface SubtitleTrack {
   src: string;
@@ -48,6 +52,8 @@ export interface EpisodeItem {
   id: string;
   number: string;
   title?: string;
+  synopsis?: string;
+  thumbnail?: string;
 }
 
 const resolvePlayableUrl = (url?: string, _referer?: string): string => {
@@ -120,13 +126,13 @@ interface WebPlayerProps {
   onSelectServer?: (serverId: string, positionSec: number) => void;
 }
 
-const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
 // Netflix-style post-play: the "Next Episode" button fills up over this many
 // seconds of playback, then advances (when autoplay is on).
 const NEXT_EPISODE_COUNTDOWN_SECS = 10;
 // Without an outro marker, post-play appears this close to the end.
 const POST_PLAY_THRESHOLD_SECS = 20;
-const NETFLIX_RED = '#e50914';
+
+type Panel = 'audio' | 'quality' | 'servers' | 'speed' | 'episodes' | 'more' | 'sleep';
 
 export const WebPlayer: React.FC<WebPlayerProps> = ({
   streamSource,
@@ -159,16 +165,15 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
   const [selectedQuality, setSelectedQuality] = useState<string>(streamSource.quality || '1080p');
   const [selectedAudio, setSelectedAudio] = useState<string | null>(() =>
     (streamSource.audios?.find(a => a.url === streamSource.streamUrl) ?? streamSource.audios?.[0])?.label ?? null);
-  const [showAudioPanel, setShowAudioPanel] = useState<boolean>(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
   // Renditions and languages inside the HLS playlist itself (when the source gave one URL for all).
   const [hlsLevels, setHlsLevels] = useState<QualityChoice[]>([]);
   const [hlsLevel, setHlsLevel] = useState<number>(-1);
   const [hlsAudios, setHlsAudios] = useState<AudioChoice[]>([]);
   const [hlsAudio, setHlsAudio] = useState<number>(-1);
-  const [showSpeedPanel, setShowSpeedPanel] = useState<boolean>(false);
-  const [showEpisodeMenu, setShowEpisodeMenu] = useState<boolean>(false);
-  const [showServerMenu, setShowServerMenu] = useState<boolean>(false);
-  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  // The speed picked for this show last time.
+  const [playbackRate, setPlaybackRate] = useState<number>(() => getShowSpeed(animeTitle));
+  const sleep = useSleepTimer(videoRef);
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [showUnlock, setShowUnlock] = useState<boolean>(false);
   const unlockTimerRef = useRef<number | null>(null);
@@ -178,7 +183,6 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
   const postPlayStartRef = useRef<number | null>(null);
   const postPlayDismissedRef = useRef<boolean>(false);
   const advancedRef = useRef<boolean>(false);
-  const episodeGridRef = useRef<HTMLDivElement | null>(null);
   const [volumeIndicator, setVolumeIndicator] = useState<number | null>(null);
   const dragStartYRef = useRef<number | null>(null);
   const dragStartVolumeRef = useRef<number>(1);
@@ -337,6 +341,14 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
       tracks[i].mode = label && label === activeSubtitle ? 'showing' : 'disabled';
     }
   }, [activeSubtitle, streamSource.subtitles]);
+
+  // load() resets the speed to the default one, so both are set.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.defaultPlaybackRate = playbackRate;
+    video.playbackRate = playbackRate;
+  }, [playbackRate]);
 
   // Initialize Hls / Video stream
   useEffect(() => {
@@ -513,23 +525,14 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     advancedRef.current = false;
     resumeAtRef.current = lastPositionRef.current;
     setStreamError(null);
-    if (onFailover) {
-      onFailover();
-    } else {
-      setReloadToken(t => t + 1);
-    }
+    setReloadToken(t => t + 1);
   };
 
-  // Opening the episode window centers the grid on the playing episode, so
-  // late episodes of a long series don't need a manual scroll to find.
-  useEffect(() => {
-    if (!showEpisodeMenu) return;
-    const grid = episodeGridRef.current;
-    const current = grid?.querySelector<HTMLElement>('[data-current]');
-    if (grid && current) {
-      grid.scrollTop = current.offsetTop - grid.clientHeight / 2 + current.clientHeight / 2;
-    }
-  }, [showEpisodeMenu]);
+  const tryAnotherServer = () => {
+    advancedRef.current = false;
+    setStreamError(null);
+    onFailover?.();
+  };
 
   // Controls auto-hide logic
   const resetControlsTimer = useCallback(() => {
@@ -554,20 +557,21 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
   }, [isPlaying]);
 
   const changeSpeed = (rate: number) => {
-    const video = videoRef.current;
     setPlaybackRate(rate);
-    if (video) {
-      video.playbackRate = rate;
-      video.defaultPlaybackRate = rate;
-    }
+    saveShowSpeed(animeTitle, rate);
   };
 
   const lockScreen = () => {
     setIsLocked(true);
     setShowControls(false);
-    setShowEpisodeMenu(false);
-    setShowServerMenu(false);
+    setPanel(null);
   };
+
+  // The controls come back with the focus that returns to them.
+  const closePanel = useCallback(() => {
+    setPanel(null);
+    resetControlsTimer();
+  }, [resetControlsTimer]);
 
   const unlockScreen = () => {
     setIsLocked(false);
@@ -596,6 +600,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
+      sleep.beforePlay();
       // play() rejects when interrupted or blocked by autoplay policy -
       // onPlay/onPause keep isPlaying in sync with what really happened.
       video.play().catch(() => setIsPlaying(false));
@@ -874,7 +879,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
       }
       const progress = Math.min(1, (video.currentTime - postPlayStartRef.current) / NEXT_EPISODE_COUNTDOWN_SECS);
       setPostPlayProgress(progress);
-      if (progress >= 1 && autoPlayNext) playNextEpisode();
+      if (progress >= 1 && autoPlayNext && !playerSleep.stopsAtEnd()) playNextEpisode();
     } else {
       postPlayStartRef.current = null;
       setPostPlayProgress(null);
@@ -884,6 +889,8 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     if (video.buffered.length > 0) {
       setBuffered(video.buffered.end(video.buffered.length - 1));
     }
+
+    sleep.tick();
 
     lastPositionRef.current = video.currentTime;
     if (total > 0) lastDurationRef.current = total;
@@ -952,15 +959,6 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     }
   };
 
-  const formatTime = (secs: number) => {
-    if (!isFinite(secs) || secs < 0) secs = 0;
-    const h = Math.floor(secs / 3600);
-    const m = Math.floor((secs % 3600) / 60);
-    const s = Math.floor(secs % 60);
-    const mm = h > 0 ? m.toString().padStart(2, '0') : m.toString();
-    return `${h > 0 ? `${h}:` : ''}${mm}:${s.toString().padStart(2, '0')}`;
-  };
-
   // Quality choices only when the scraper gave genuinely different URLs -
   // the same URL under several labels is not a real choice.
   const qualityOptions = streamSource.qualities || [];
@@ -971,35 +969,21 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
     : episode.title && !/^episode\s*\d+/i.test(episode.title)
       ? `E${episode.number} · ${episode.title}`
       : `E${episode.number}`;
-  const progressPct = duration > 0 ? (currentTime / duration) * 100 : 0;
-  const bufferedPct = duration > 0 ? (buffered / duration) * 100 : 0;
-  const anyPanelOpen = showAudioPanel || showSpeedPanel || showEpisodeMenu || showServerMenu;
   // Paused always shows the controls (Netflix behaviour); while playing they
   // follow the auto-hide timer / taps.
-  const controlsVisible = (showControls || !isPlaying) && !isLocked && !anyPanelOpen;
+  const controlsVisible = (showControls || !isPlaying) && !isLocked && !panel && !streamError;
 
-  const bottomAction = (
-    key: string,
-    icon: React.ReactNode,
-    label: string,
-    onClick: () => void
-  ) => (
-    <button
-      key={key}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
-      className="interactive nf-action"
-    >
-      {icon}
-      <span>{label}</span>
-    </button>
-  );
-
-  // Skip / post-play buttons sit just above the bottom bar while the
-  // controls are up, and drop to the corner when they're hidden.
-  const cornerBottom = controlsVisible ? 'calc(var(--safe-bottom) + 118px)' : 'calc(var(--safe-bottom) + 32px)';
+  const hasAudioSources = !!streamSource.audios && streamSource.audios.length > 1;
+  const hasEpisodes = !!episodeList && episodeList.length > 1 && !!onSelectEpisode;
+  const hasServers = !!servers && servers.length > 0 && !!onSelectServer;
+  const qualityLabel = hasQualityChoice
+    ? selectedQuality
+    : hlsLevels.find(l => l.level === hlsLevel)?.label ?? 'Auto';
+  const subtitle = [episodeLabel, streamSource.isFallback ? 'DEMO - SOURCE UNAVAILABLE' : ''].filter(Boolean).join(' · ');
+  const pickSubtitle = (label: string | null) => {
+    setActiveSubtitle(label);
+    rememberSubtitleChoice(label);
+  };
 
   return (
     <div
@@ -1035,6 +1019,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
           reportProgress(true);
         }}
         onEnded={() => {
+          if (sleep.ended()) return;
           if (autoPlayNext && hasNextEpisode) playNextEpisode();
         }}
       >
@@ -1049,53 +1034,14 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
         ))}
       </video>
 
-      {/* Buffering spinner - Netflix red ring */}
-      {isBuffering && !streamError && (
-        <div
-          style={{
-            position: 'absolute',
-            top: '50%',
-            left: '50%',
-            transform: 'translate(-50%, -50%)',
-            zIndex: 15,
-            pointerEvents: 'none'
-          }}
-        >
-          <Loader2 size={52} color={NETFLIX_RED} className="animate-spin" />
-        </div>
-      )}
+      {isBuffering && !streamError && <Loader2 size={52} color="#fff" className="nf-spinner animate-spin" />}
 
-      {/* No-video-track warning (audio plays, no picture) */}
-      {videoTrackWarning && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="nf-dialog"
-          style={{ pointerEvents: 'none' }}
-        >
-          <span style={{ fontSize: '14px', fontWeight: 700 }}>{videoTrackWarning}</span>
-          <span style={{ fontSize: '12px', color: '#b3b3b3' }}>Audio is playing, but this server sent no watchable video track. Try again or pick a different episode/server.</span>
-        </div>
-      )}
-
-      {/* Playback failure */}
-      {streamError && (
-        <div onClick={(e) => e.stopPropagation()} className="nf-dialog">
-          <span style={{ fontSize: '15px', fontWeight: 700 }}>{streamError}</span>
-          <span style={{ fontSize: '12px', color: '#b3b3b3' }}>The server may be blocking it or the format isn't supported. Try again, or pick another episode.</span>
-          <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
-            <button onClick={retryStream} className="interactive nf-btn-white" style={{ whiteSpace: 'nowrap' }}>
-              Retry
-            </button>
-            <button onClick={onBack} className="interactive nf-btn-white" style={{ background: 'rgba(255,255,255,0.18)', color: '#fff', whiteSpace: 'nowrap' }}>
-              Go Back
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Audio plays, no picture */}
+      {videoTrackWarning && !streamError && <div className="nf-note" role="status">This video has sound but no picture.</div>}
 
       {/* Volume swipe indicator (right-side vertical drag) */}
       {volumeIndicator !== null && (
-        <div className="nf-indicator" style={{ right: '10%' }}>
+        <div className="nf-indicator">
           {volumeIndicator === 0 ? <VolumeX size={24} /> : <Volume2 size={24} />}
           <div className="nf-indicator-track">
             <div style={{ height: `${volumeIndicator}%` }} />
@@ -1116,140 +1062,48 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
         </div>
       )}
 
-      {/* ---------- Top bar: back | title | fullscreen ---------- */}
-      <div
-        className="nf-top"
-        style={{ opacity: controlsVisible ? 1 : 0, pointerEvents: controlsVisible ? 'auto' : 'none' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button onClick={onBack} className="interactive nf-icon-btn" aria-label="Back">
-          <ArrowLeft size={28} />
-        </button>
-        <div className="nf-title">
-          <span className="nf-title-main">{animeTitle}</span>
-          <span className="nf-title-sub">
-            {episodeLabel}
-            {streamSource.isFallback ? ' · DEMO - SOURCE UNAVAILABLE' : ''}
-          </span>
-        </div>
-        {canPip && (
-          <button onClick={() => { void togglePip(); }} className="interactive nf-icon-btn" aria-label="Picture in picture">
-            <PictureInPicture2 size={22} />
-          </button>
-        )}
-        <button onClick={toggleFullscreen} className="interactive nf-icon-btn" aria-label="Fullscreen">
-          {isFullscreen ? <Minimize size={24} /> : <Maximize size={24} />}
-        </button>
-      </div>
+      <PlayerControls
+        visible={controlsVisible}
+        title={animeTitle}
+        subtitle={subtitle}
+        onBack={onBack}
+        onFocus={resetControlsTimer}
+        sleepLabel={sleep.label}
+        onSleep={() => setPanel('sleep')}
+        onPip={canPip ? () => { void togglePip(); } : undefined}
+        onLock={lockScreen}
+        isFullscreen={isFullscreen}
+        onFullscreen={toggleFullscreen}
+        isPlaying={isPlaying}
+        onTogglePlay={togglePlay}
+        onSeekBy={seekBy}
+        currentTime={currentTime}
+        duration={duration}
+        buffered={buffered}
+        onSeek={handleSeek}
+        onEpisodes={hasEpisodes ? () => setPanel('episodes') : undefined}
+        onAudio={() => setPanel('audio')}
+        quality={qualityLabel}
+        onQuality={() => setPanel('quality')}
+        speed={playbackRate}
+        onSpeed={() => setPanel('speed')}
+        onMore={() => setPanel('more')}
+        // playNextEpisode reads its ref only when the button is pressed, never during render.
+        // oxlint-disable-next-line react/refs
+        onNext={hasNextEpisode && onNextEpisode ? playNextEpisode : undefined}
+      />
 
-      {/* ---------- Center transport: -10 | play/pause | +10 ---------- */}
-      <div
-        className="nf-center"
-        style={{ opacity: controlsVisible ? 1 : 0, pointerEvents: controlsVisible ? 'auto' : 'none' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button onClick={() => seekBy(-10)} className="interactive nf-icon-btn" aria-label="Back 10 seconds">
-          <div className="nf-seek-icon">
-            <RotateCcw size={46} strokeWidth={1.6} />
-            <span>10</span>
-          </div>
-        </button>
-        <button onClick={togglePlay} className="interactive nf-icon-btn" aria-label={isPlaying ? 'Pause' : 'Play'}>
-          {isPlaying
-            ? <Pause size={64} fill="#fff" strokeWidth={0} />
-            : <Play size={64} fill="#fff" strokeWidth={0} />}
-        </button>
-        <button onClick={() => seekBy(10)} className="interactive nf-icon-btn" aria-label="Forward 10 seconds">
-          <div className="nf-seek-icon">
-            <RotateCw size={46} strokeWidth={1.6} />
-            <span>10</span>
-          </div>
-        </button>
-      </div>
-
-      {/* ---------- Bottom: red seek bar + remaining time, action row ---------- */}
-      <div
-        className="nf-bottom"
-        style={{ opacity: controlsVisible ? 1 : 0, pointerEvents: controlsVisible ? 'auto' : 'none' }}
-        onClick={(e) => e.stopPropagation()}
-        onTouchStart={(e) => e.stopPropagation()}
-        onTouchMove={(e) => e.stopPropagation()}
-      >
-        <div className="nf-seek-row">
-          <div className="nf-seek">
-            <div className="nf-seek-track" />
-            <div className="nf-seek-buffered" style={{ width: `${bufferedPct}%` }} />
-            <div className="nf-seek-played" style={{ width: `${progressPct}%` }} />
-            <div className="nf-seek-thumb" style={{ left: `${progressPct}%` }} />
-            <input
-              type="range"
-              min={0}
-              max={duration || 0}
-              step={0.1}
-              value={currentTime}
-              onChange={handleSeek}
-              aria-label="Seek"
-            />
-          </div>
-          <span className="nf-time">{formatTime(Math.max(0, duration - currentTime))}</span>
-        </div>
-
-        <div className="nf-actions">
-          {bottomAction('speed', <Gauge size={22} />, `Speed (${playbackRate}x)`, () => setShowSpeedPanel(true))}
-          {bottomAction('lock', <Lock size={22} />, 'Lock', lockScreen)}
-          {episodeList && episodeList.length > 1 && onSelectEpisode &&
-            bottomAction('episodes', <Layers size={22} />, 'Episodes', () => setShowEpisodeMenu(true))}
-          {servers && servers.length > 0 && onSelectServer &&
-            bottomAction('servers', <Server size={22} />, 'Servers', () => setShowServerMenu(true))}
-          {bottomAction('audio', <MessageSquareText size={22} />, 'Audio & Subtitles', () => setShowAudioPanel(true))}
-          {hasNextEpisode && onNextEpisode &&
-            // bottomAction only calls playNextEpisode from the button's click handler, never during render.
-            // oxlint-disable-next-line react/refs
-            bottomAction('next', <SkipForward size={22} />, 'Next Ep.', playNextEpisode)}
-        </div>
-      </div>
-
-      {/* ---------- Skip Intro / Skip Outro / post-play (always reachable,
-          even with the controls hidden) ---------- */}
-      {!isLocked && !anyPanelOpen && (showSkipIntro || showSkipOutro || skippedIntroToast || postPlayProgress !== null) && (
-        <div
-          className="nf-corner"
-          style={{ bottom: cornerBottom }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {skippedIntroToast && (
-            <div className="nf-skip" style={{ pointerEvents: 'none' }}>
-              <span>Intro skipped</span>
-            </div>
-          )}
-          {showSkipIntro && (
-            <button onClick={skipIntro} className="interactive nf-skip">
-              <SkipForward size={16} fill="#fff" />
-              <span>Skip Intro</span>
-            </button>
-          )}
-          {showSkipOutro && (
-            <button onClick={skipOutro} className="interactive nf-skip">
-              <SkipForward size={16} fill="#fff" />
-              <span>Skip Outro</span>
-            </button>
-          )}
-          {postPlayProgress !== null && !inOutro && (
-            <button onClick={dismissPostPlay} className="interactive nf-skip">
-              <span>Watch Credits</span>
-            </button>
-          )}
-          {postPlayProgress !== null && (
-            <button onClick={playNextEpisode} className="interactive nf-next">
-              <div
-                className="nf-next-fill"
-                style={{ width: `${autoPlayNext ? postPlayProgress * 100 : 0}%` }}
-              />
-              <Play size={16} fill="#000" strokeWidth={0} />
-              <span>Next Episode</span>
-            </button>
-          )}
-        </div>
+      {/* Skip and post-play stay reachable with the controls hidden */}
+      {!isLocked && !panel && !streamError && (showSkipIntro || showSkipOutro || skippedIntroToast || postPlayProgress !== null) && (
+        <CornerPills
+          introSkipped={skippedIntroToast}
+          onSkipIntro={showSkipIntro ? skipIntro : undefined}
+          onSkipOutro={showSkipOutro ? skipOutro : undefined}
+          onWatchCredits={postPlayProgress !== null && !inOutro ? dismissPostPlay : undefined}
+          next={postPlayProgress !== null
+            ? { progress: autoPlayNext && sleep.choice !== SLEEP_END ? postPlayProgress : 0, onClick: playNextEpisode }
+            : undefined}
+        />
       )}
 
       {/* ---------- Screen lock ---------- */}
@@ -1259,244 +1113,105 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
             <LockOpen size={26} />
           </button>
           <span>Screen Locked</span>
-          <span style={{ fontSize: '12px', color: '#b3b3b3', fontWeight: 500 }}>Tap to unlock</span>
+          <small>Tap to unlock</small>
         </div>
       )}
 
-      {/* ---------- Playback speed panel ---------- */}
-      {showSpeedPanel && (
-        <div
-          className="nf-panel"
-          onClick={(e) => { e.stopPropagation(); setShowSpeedPanel(false); }}
-          onTouchStart={(e) => e.stopPropagation()}
-          onTouchMove={(e) => e.stopPropagation()}
+      {/* The technical reason is in the console only */}
+      {streamError && (
+        <PlayerMessage text={isOnline() ? CANT_PLAY_TEXT : OFFLINE_TEXT} onBack={onBack} heading={{ title: animeTitle, subtitle }}>
+          <PlayerPill first onClick={retryStream}>Try again</PlayerPill>
+          {onFailover && isOnline() && <PlayerPill onClick={tryAnotherServer}>Try another server</PlayerPill>}
+        </PlayerMessage>
+      )}
+
+      {panel === 'speed' && <SpeedPanel rate={playbackRate} onChange={changeSpeed} onClose={closePanel} />}
+
+      {(panel === 'more' || panel === 'sleep') && (
+        <MorePanel
+          sleep={sleep.choice}
+          sleepLabel={sleep.label}
+          onSleep={sleep.set}
+          isFilm={!episode}
+          startOnSleep={panel === 'sleep'}
+          onClose={closePanel}
+        />
+      )}
+
+      {panel === 'audio' && (
+        <SidePanel title="Audio & subtitles" onClose={closePanel}>
+          {(hasAudioSources || hlsAudios.length > 1) && (
+            <section aria-label="Audio">
+              <PanelHeading>Audio</PanelHeading>
+              {hasAudioSources
+                ? streamSource.audios!.map(item => (
+                  <PanelRow key={item.label} label={item.label} checked={selectedAudio === item.label} onClick={() => switchAudio(item)} />
+                ))
+                : hlsAudios.map(item => (
+                  <PanelRow key={item.index} label={item.label} checked={hlsAudio === item.index} onClick={() => selectHlsAudio(item.index)} />
+                ))}
+            </section>
+          )}
+          <section aria-label="Subtitles">
+            <PanelHeading>Subtitles</PanelHeading>
+            <PanelRow label="Off" checked={activeSubtitle === null} onClick={() => pickSubtitle(null)} />
+            {streamSource.subtitles.map(track => (
+              <PanelRow key={track.label} label={track.label} checked={activeSubtitle === track.label} onClick={() => pickSubtitle(track.label)} />
+            ))}
+          </section>
+        </SidePanel>
+      )}
+
+      {(panel === 'quality' || panel === 'servers') && (
+        <SidePanel
+          title={hasServers ? 'Quality & servers' : 'Quality'}
+          onClose={closePanel}
+          tabs={hasServers ? [{ id: 'quality', label: 'Quality' }, { id: 'servers', label: 'Servers' }] : undefined}
+          tab={panel}
+          onTab={id => setPanel(id as Panel)}
         >
-          <button onClick={() => setShowSpeedPanel(false)} className="interactive nf-panel-close" aria-label="Close">
-            <X size={28} />
-          </button>
-          <div className="nf-speed" onClick={(e) => e.stopPropagation()}>
-            <h3>Playback Speed</h3>
-            <div className="nf-speed-line">
-              <div className="nf-speed-rail" />
-              {PLAYBACK_SPEEDS.map(rate => (
-                <button
-                  key={rate}
-                  onClick={() => changeSpeed(rate)}
-                  className={`nf-speed-stop ${rate === playbackRate ? 'active' : ''}`}
-                >
-                  <span className="nf-speed-dot" />
-                  <span className="nf-speed-label">{rate}x{rate === 1 ? ' (Normal)' : ''}</span>
-                </button>
+          {panel === 'servers' && hasServers ? (
+            servers.map(srv => (
+              <PanelRow
+                key={srv.serverId}
+                label={!srv.playing && srv.recommended ? `${srv.serverName}, fastest now` : srv.serverName}
+                detail={[
+                  healthLabel(srv.health),
+                  srv.qualities.join(', '),
+                  srv.audioTracks > 1 ? `${srv.audioTracks} languages` : ''
+                ].filter(Boolean).join(' · ')}
+                checked={srv.playing}
+                onClick={() => {
+                  closePanel();
+                  if (!srv.playing) onSelectServer(srv.serverId, videoRef.current?.currentTime ?? currentTime);
+                }}
+              />
+            ))
+          ) : hasQualityChoice ? (
+            qualityOptions.map(item => (
+              <PanelRow key={item.quality} label={item.quality} checked={selectedQuality === item.quality} onClick={() => { switchQuality(item); closePanel(); }} />
+            ))
+          ) : (
+            <>
+              <PanelRow label="Auto" checked={hlsLevel === -1} onClick={() => { selectHlsLevel(-1); closePanel(); }} />
+              {hlsLevels.length > 1 && hlsLevels.map(item => (
+                <PanelRow key={item.height} label={item.label} checked={hlsLevel === item.level} onClick={() => { selectHlsLevel(item.level); closePanel(); }} />
               ))}
-            </div>
-          </div>
-        </div>
+            </>
+          )}
+        </SidePanel>
       )}
 
-      {/* ---------- Audio & Subtitles panel ---------- */}
-      {showAudioPanel && (
-        <div
-          className="nf-panel"
-          onClick={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          onTouchMove={(e) => e.stopPropagation()}
-        >
-          <button onClick={() => setShowAudioPanel(false)} className="interactive nf-panel-close" aria-label="Close">
-            <X size={28} />
-          </button>
-          <div className="nf-columns">
-            <div className="nf-column">
-              <h3>Subtitles</h3>
-              <button
-                onClick={() => { setActiveSubtitle(null); rememberSubtitleChoice(null); }}
-                className={`nf-option ${activeSubtitle === null ? 'active' : ''}`}
-              >
-                <span className="nf-check">{activeSubtitle === null && <Check size={18} />}</span>
-                Off
-              </button>
-              {streamSource.subtitles.map((track) => (
-                <button
-                  key={track.label}
-                  onClick={() => { setActiveSubtitle(track.label); rememberSubtitleChoice(track.label); }}
-                  className={`nf-option ${activeSubtitle === track.label ? 'active' : ''}`}
-                >
-                  <span className="nf-check">{activeSubtitle === track.label && <Check size={18} />}</span>
-                  {track.label}
-                </button>
-              ))}
-            </div>
-            {!(streamSource.audios && streamSource.audios.length > 1) && hlsAudios.length > 1 && (
-              <div className="nf-column">
-                <h3>Audio Track</h3>
-                {hlsAudios.map((item) => (
-                  <button
-                    key={item.index}
-                    onClick={() => selectHlsAudio(item.index)}
-                    className={`nf-option ${hlsAudio === item.index ? 'active' : ''}`}
-                  >
-                    <span className="nf-check">{hlsAudio === item.index && <Check size={18} />}</span>
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            )}
-            {streamSource.audios && streamSource.audios.length > 1 && (
-              <div className="nf-column">
-                <h3>Audio Track</h3>
-                {streamSource.audios.map((item) => (
-                  <button
-                    key={item.label}
-                    onClick={() => switchAudio(item)}
-                    className={`nf-option ${selectedAudio === item.label ? 'active' : ''}`}
-                  >
-                    <span className="nf-check">{selectedAudio === item.label && <Check size={18} />}</span>
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            )}
-            {hasQualityChoice && (
-              <div className="nf-column">
-                <h3>Video Quality</h3>
-                {qualityOptions.map((item) => (
-                  <button
-                    key={item.quality}
-                    onClick={() => switchQuality(item)}
-                    className={`nf-option ${selectedQuality === item.quality ? 'active' : ''}`}
-                  >
-                    <span className="nf-check">{selectedQuality === item.quality && <Check size={18} />}</span>
-                    {item.quality}
-                  </button>
-                ))}
-              </div>
-            )}
-            {!hasQualityChoice && hlsLevels.length > 1 && (
-              <div className="nf-column">
-                <h3>Video Quality</h3>
-                <button
-                  onClick={() => selectHlsLevel(-1)}
-                  className={`nf-option ${hlsLevel === -1 ? 'active' : ''}`}
-                >
-                  <span className="nf-check">{hlsLevel === -1 && <Check size={18} />}</span>
-                  Auto
-                </button>
-                {hlsLevels.map((item) => (
-                  <button
-                    key={item.height}
-                    onClick={() => selectHlsLevel(item.level)}
-                    className={`nf-option ${hlsLevel === item.level ? 'active' : ''}`}
-                  >
-                    <span className="nf-check">{hlsLevel === item.level && <Check size={18} />}</span>
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ---------- Servers: who has a stream for this title, and how fast it was found ---------- */}
-      {showServerMenu && servers && onSelectServer && (
-        <div
-          className="nf-panel nf-panel-center"
-          onClick={(e) => {
-            e.stopPropagation();
-            setShowServerMenu(false);
+      {panel === 'episodes' && hasEpisodes && (
+        <EpisodePanel
+          episodes={episodeList}
+          currentId={episode?.id ?? ''}
+          onSelect={ep => {
+            closePanel();
+            onSelectEpisode(ep);
           }}
-          onTouchStart={(e) => e.stopPropagation()}
-          onTouchMove={(e) => e.stopPropagation()}
-        >
-          <div className="nf-episodes animate-pop-in" role="dialog" aria-label="Servers" onClick={(e) => e.stopPropagation()}>
-            <div className="nf-episodes-head">
-              <div>
-                <div style={{ fontSize: '16px', fontWeight: 800 }}>Servers</div>
-                <div style={{ fontSize: '12px', color: '#b3b3b3', marginTop: '2px' }}>
-                  {servers.length === 1 ? 'Only one server has this title' : `${servers.length} servers have this title`}
-                </div>
-              </div>
-              <button onClick={() => setShowServerMenu(false)} className="interactive nf-icon-btn" aria-label="Close servers">
-                <X size={24} />
-              </button>
-            </div>
-            <div className="nf-servers">
-              {servers.map((srv) => (
-                <button
-                  key={srv.serverId}
-                  disabled={srv.playing}
-                  onClick={() => {
-                    setShowServerMenu(false);
-                    if (!srv.playing) onSelectServer(srv.serverId, videoRef.current?.currentTime ?? currentTime);
-                  }}
-                  className={`interactive nf-server ${srv.playing ? 'active' : ''}`}
-                >
-                  <span className="nf-server-main">
-                    <span className="nf-server-name">
-                      {srv.serverName}
-                      {srv.playing && <span className="nf-server-tag">Playing</span>}
-                      {!srv.playing && srv.recommended && <span className="nf-server-tag best">Fastest</span>}
-                    </span>
-                    <span className="nf-server-meta">
-                      {srv.audioTracks} audio {srv.audioTracks === 1 ? 'track' : 'tracks'}
-                      {' · '}
-                      {srv.qualities.length > 0 ? srv.qualities.join(' / ') : 'Quality unknown'}
-                    </span>
-                  </span>
-                  <span className="nf-server-health" title={srv.resolveMs !== undefined ? `Found in ${(srv.resolveMs / 1000).toFixed(1)} s` : 'Speed not measured yet'}>
-                    <span className="nf-health-bar"><span className={`nf-health-fill ${healthLabel(srv.health).toLowerCase()}`} style={{ width: `${srv.health}%` }} /></span>
-                    <span className="nf-health-text">{srv.health} · {healthLabel(srv.health)}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ---------- Episodes (floating window) ---------- */}
-      {showEpisodeMenu && episodeList && onSelectEpisode && (
-        <div
-          className="nf-panel nf-panel-center"
-          onClick={(e) => {
-            e.stopPropagation();
-            setShowEpisodeMenu(false);
-          }}
-          onTouchStart={(e) => e.stopPropagation()}
-          onTouchMove={(e) => e.stopPropagation()}
-        >
-          <div className="nf-episodes animate-pop-in" onClick={(e) => e.stopPropagation()}>
-            <div className="nf-episodes-head">
-              <div>
-                <div style={{ fontSize: '16px', fontWeight: 800 }}>Episodes</div>
-                <div style={{ fontSize: '12px', color: '#b3b3b3', marginTop: '2px' }}>
-                  {animeTitle} · {episodeList.length} episodes
-                </div>
-              </div>
-              <button onClick={() => setShowEpisodeMenu(false)} className="interactive nf-icon-btn" aria-label="Close episode list">
-                <X size={24} />
-              </button>
-            </div>
-            <div ref={episodeGridRef} className="nf-episodes-grid">
-              {episodeList.map((ep) => {
-                const isCurrent = ep.id === episode?.id;
-                return (
-                  <button
-                    key={ep.id}
-                    data-current={isCurrent || undefined}
-                    title={ep.title}
-                    onClick={() => {
-                      setShowEpisodeMenu(false);
-                      if (!isCurrent) onSelectEpisode(ep);
-                    }}
-                    className={`interactive nf-ep ${isCurrent ? 'active' : ''}`}
-                  >
-                    {ep.number}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+          onClose={closePanel}
+        />
       )}
     </div>
   );

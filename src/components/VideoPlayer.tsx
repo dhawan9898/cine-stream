@@ -3,6 +3,7 @@ import { reportError } from '../services/errorReporter.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { PlayerMessage, PlayerPill } from 'streamkit/player/PlayerMessage.tsx';
+import { playerSleep } from 'streamkit/player/sleepTimer.ts';
 import { isOnline, playbackProblem } from 'streamkit/player/playbackProblem.ts';
 import { StreamLoading } from './StreamLoading.tsx';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
@@ -101,6 +102,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 }) => {
   const isSeries = media.mediaType === 'tv';
   const [source, setSource] = useState<ResolvedStream | null>(null);
+  // The web player's sleep timer lasts from episode to episode, and ends with the player.
+  useEffect(() => () => playerSleep.cancel(), []);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<number>(0);
@@ -709,7 +712,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }, [media.id, media.mediaType, media.language, season, episode, langMode]);
 
   const webEpisodes = useMemo<PlayerEpisode[]>(
-    () => episodes.map(e => ({ id: String(e.id), number: String(e.episodeNumber), title: e.name })),
+    () => episodes.map(e => ({ id: String(e.id), number: String(e.episodeNumber), title: e.name, synopsis: e.overview || undefined, thumbnail: e.still || undefined })),
     [episodes]
   );
   const currentWebEpisode = webEpisodes.find(e => e.number === String(episode));

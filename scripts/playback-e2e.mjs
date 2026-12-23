@@ -112,27 +112,30 @@ async function run(language, expectAudio) {
   check(`starts on ${expectAudio} audio`, startAudio.includes(FILE[expectAudio]), `audio playlists loaded: ${startAudio.join(', ') || 'none'}`);
 
   await page.mouse.move(450, 300);
-  await page.getByRole('button', { name: 'Audio & Subtitles' }).click();
-  const columns = await page.locator('.nf-column').evaluateAll(cols => cols.map(c => ({
-    title: c.querySelector('h3')?.textContent ?? '',
-    options: [...c.querySelectorAll('.nf-option')].map(o => o.textContent.trim()),
-    active: c.querySelector('.nf-option.active')?.textContent.trim() ?? ''
-  })));
+  const menu = () => page.evaluate(() => [...document.querySelectorAll('.nf-sheet .nf-row')]
+    .filter(o => !o.closest('section[aria-label="Subtitles"]'))
+    .map(o => ({ label: o.querySelector('.nf-row-label').textContent.trim(), active: o.getAttribute('aria-pressed') === 'true' })));
+  const read = rows => ({ options: rows.map(r => r.label), active: rows.find(r => r.active)?.label ?? '' });
+  await page.getByRole('button', { name: /^Quality:/ }).click();
+  const quality = read(await menu());
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Audio & subtitles' }).click();
+  const audio = read(await menu());
   await page.screenshot({ path: `playback-shots/${language}-menu.png` });
-  const audio = columns.find(c => c.title === 'Audio Track');
-  const quality = columns.find(c => c.title === 'Video Quality');
   check('Audio menu names every track', JSON.stringify(audio?.options) === JSON.stringify(['Hindi', 'Telugu', 'English']), JSON.stringify(audio?.options));
   check(`Audio menu marks ${expectAudio} as playing`, audio?.active === expectAudio, audio?.active);
   check('Quality menu lists every rendition', JSON.stringify(quality?.options) === JSON.stringify(['Auto', '1080p', '720p', '360p']), JSON.stringify(quality?.options));
 
   const other = expectAudio === 'English' ? 'Telugu' : 'English';
   const otherFile = FILE[other];
-  await page.locator('.nf-column', { hasText: 'Audio Track' }).getByText(other, { exact: true }).click();
+  await page.locator('section[aria-label="Audio"]').getByRole('button', { name: other, exact: true }).click();
   await page.waitForTimeout(2500);
   check(`switching to ${other} loads its track`, loaded.includes(otherFile));
 
   const before = loaded.filter(f => f.startsWith('v360_')).length;
-  await page.locator('.nf-column', { hasText: 'Video Quality' }).getByText('360p', { exact: true }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: /^Quality:/ }).click();
+  await page.locator('.nf-sheet').getByRole('button', { name: '360p', exact: true }).click();
   await page.waitForTimeout(3000);
   check('picking 360p loads 360p segments', loaded.includes('v360.m3u8') && loaded.filter(f => f.startsWith('v360_')).length >= before, `video files: ${[...new Set(loaded.filter(f => f.startsWith('v')))].join(', ')}`);
   await browser.close();
