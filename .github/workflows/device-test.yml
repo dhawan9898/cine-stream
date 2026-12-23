@@ -12,9 +12,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: device-tests-${{ github.ref }}-round6
+  group: device-tests-${{ github.ref }}-round7
   cancel-in-progress: true
 
 jobs:
@@ -116,7 +117,7 @@ jobs:
           retention-days: 3
 
   device:
-    name: ${{ matrix.app }} ${{ matrix.build }} on a virtual ${{ matrix.form }} ${{ matrix.try }}
+    name: ${{ matrix.app }} ${{ matrix.build }} on a virtual ${{ matrix.form }}
     needs: next
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
@@ -124,19 +125,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [cine]
-        form: [phone]
-        build: [stable]
-        # Three tries: an unfinished download was lost in one in-app update and kept in the next.
-        try: [1, 2, 3]
-        # The published CineStream beta, the in-app update only: did it lose an unfinished download.
+        app: [cine, anistream]
+        form: [phone, tv, atv]
+        build: [signed]
+        # The finished, unpublished files that are about to go to everyone.
         include:
           - form: phone
             api: 35
             target: google_apis
             arch: x86_64
             profile: pixel_6
-            only: install,launch,home,update.5
+            only: install,launch,home,player,update,memory,sync,audio,page
+          # A TV-sized screen on an image whose WebView can be inspected: how the app behaves with a remote.
+          - form: tv
+            api: 35
+            target: google_apis
+            arch: x86_64
+            profile: tv_1080p
+            only: install,launch,tv,memory
+          # A real Android TV image: does it install, show on the home screen and take the remote.
+          - form: atv
+            api: 34
+            target: android-tv
+            arch: x86
+            profile: tv_1080p
+            only: atv,memory
     steps:
       - uses: actions/checkout@v7
 
@@ -145,7 +158,7 @@ jobs:
           node-version: 22
 
       - name: Download the released APKs
-        if: matrix.build != 'next'
+        if: matrix.build == 'stable' || matrix.build == 'released'
         env:
           GH_TOKEN: ${{ github.token }}
           APP: ${{ matrix.app }}
@@ -156,6 +169,29 @@ jobs:
           [ "${{ matrix.build }}" != released ] || version="$previous"
           gh release download "v$version" --repo "$repo" --pattern "$apk-v$version.apk" --output apks/current.apk
           gh release download "v$previous" --repo "$repo" --pattern "$apk-v$previous.apk" --output apks/previous.apk
+
+      # The finished file from the app's own build, installed over the stable release and over the beta.
+      - name: Get the signed file and the published ones
+        if: matrix.build == 'signed'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          read -r repo apk beta stable next run < <(node -p "const t=require('./device-tests/targets.json')[process.env.APP]; [t.repo,t.apk,t.version,t.previous,t.next.version,t.next.signedRun].join(' ')")
+          mkdir apks
+          gh release download "v$beta" --repo "$repo" --pattern "$apk-v$beta.apk" --output apks/beta.apk
+          gh release download "v$stable" --repo "$repo" --pattern "$apk-v$stable.apk" --output apks/previous.apk
+          # The build may still be running.
+          for i in $(seq 1 80); do
+            state="$(gh api "repos/$repo/actions/runs/$run" --jq '.status + " " + (.conclusion // "")')"
+            case "$state" in completed*) break;; esac
+            sleep 15
+          done
+          [ "$state" = "completed success" ] || { echo "::error::build run $run is: $state"; exit 1; }
+          gh run download "$run" --repo "$repo" --pattern "$apk-v$next*" --dir signed
+          cp "$(find signed -name "$apk-v$next.apk" | head -1)" apks/current.apk
+          sha256sum apks/current.apk
 
       - name: Get the coming build
         if: matrix.build == 'next'
@@ -195,6 +231,9 @@ jobs:
           done
           printf '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1700000,RESOLUTION=1280x720\n720/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=650000,RESOLUTION=640x360\n360/index.m3u8\n' > clip/master.m3u8
           ffmpeg -hide_banner -loglevel error -i clip/360/index.m3u8 -c copy -movflags +faststart clip/clip.mp4
+          # A file that tags its only audio track Hindi, and two pages with no video on them.
+          ffmpeg -hide_banner -loglevel error -i clip/clip.mp4 -map 0 -c copy -metadata:s:a:0 language=hin clip/hin.mp4
+          for page in page page2; do echo '<!doctype html><html><body><h1>No video here</h1></body></html>' > "clip/$page.html"; done
           # A seek preview list as video sites publish one: a sheet of small frames, one every 4 seconds.
           ffmpeg -hide_banner -loglevel error -i clip/clip.mp4 -vf 'fps=1/4,scale=160:90,tile=10x5' -frames:v 1 clip/thumbs.jpg
           node -e "const t=s=>new Date(s*1000).toISOString().slice(11,23); console.log('WEBVTT\n\n'+Array.from({length:45},(_,i)=>t(i*4)+' --> '+t(i*4+4)+'\nthumbs.jpg#xywh='+(i%10*160)+','+(Math.floor(i/10)*90)+',160,90\n').join('\n'))" > clip/thumbs.vtt
@@ -228,7 +267,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: device-test-${{ matrix.app }}-${{ matrix.build }}-${{ matrix.form }}-${{ matrix.try }}
+          name: device-test-${{ matrix.app }}-${{ matrix.build }}-${{ matrix.form }}
           path: results/
           retention-days: 14
           if-no-files-found: ignore

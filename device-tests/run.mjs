@@ -24,10 +24,14 @@ const NEXT = process.argv.includes('--build') && arg('build') === 'next';
 const entry = JSON.parse(readFileSync(new URL('./targets.json', import.meta.url)))[APP];
 // `released` runs the version before the one in targets.json, to see whether a fault is new.
 const RELEASED = process.argv.includes('--build') && arg('build') === 'released';
+// `signed` is a finished, unpublished file of the version that is about to go to everyone: it is installed
+// over the stable release and over the beta.
+const SIGNED = process.argv.includes('--build') && arg('build') === 'signed';
 const target = NEXT ? { ...entry, version: entry.next.version, previous: entry.version, updateTo: '' }
+  : SIGNED ? { ...entry, version: entry.next.version, updateTo: '' }
   : RELEASED ? { ...entry, version: entry.previous, updateTo: '' } : entry;
 // The new player is in the coming build and, once published, in the beta.
-const NEW = NEXT || (!RELEASED && !!entry.beta);
+const NEW = NEXT || SIGNED || (!RELEASED && !!entry.beta);
 const PKG = target.pkg;
 const CINE = APP === 'cine';
 
@@ -236,7 +240,7 @@ async function closePlayer() {
 const served = [];
 
 function serveClips() {
-  const types = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4', '.vtt': 'text/vtt', '.jpg': 'image/jpeg' };
+  const types = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4', '.vtt': 'text/vtt', '.jpg': 'image/jpeg', '.html': 'text/html' };
   return createServer((req, res) => {
     served.push(req.url);
     // A server that ignores Range and sends a whole large video: what a size-limited request is for.
@@ -533,6 +537,101 @@ async function phone() {
   });
 
   await updates();
+  if (NEW) await newChecks();
+}
+
+// ---- what the version about to go out changed --------------------------------------------------------
+
+const modal = '[data-modal-root="true"]';
+const TROUBLE = `/[^\\n]*(not available right now|took too long)[^\\n]*/i`;
+const trouble = () => page.waitFor(`(document.querySelector('${modal}')?.innerText.match(${TROUBLE}) || [null])[0]`, 40_000, 'a message about the server');
+const offline = on => sh(`cmd connectivity airplane-mode ${on ? 'enable' : 'disable'}`);
+
+async function newChecks() {
+  await step('sync.1', 'with no network, signing in and Sync now say so within 15 seconds, and saved data stays', async () => {
+    await reset();
+    const signIn = 'button[aria-label="Sign In"]';
+    if (!(await page.eval(`!!document.querySelector('${signIn}')`))) throw new Error('no Sign In button on Home: this build may have no accounts set up');
+    const had = await seed();
+    await start({ fresh: true });
+    await dismissFirstRun();
+    await waitForHome();
+    const timed = async tap => {
+      const from = Date.now();
+      await tap();
+      const said = await trouble();
+      return { said, seconds: Math.round((Date.now() - from) / 1000) };
+    };
+    try {
+      offline(true);
+      await sleep(4000);
+      await page.tap(signIn);
+      if (!(await page.eval(`!!document.querySelector('${modal} input[type="email"]')`))) await page.tap(`${modal} button`, /^Sign In$/i);
+      await page.tap(`${modal} input[type="email"]`);
+      await page.type('device-test@example.invalid');
+      await page.tap(`${modal} input[type="password"]`);
+      await page.type('device-test-password');
+      const a = await timed(() => page.tap(`${modal} button[type="submit"]`, /^Sign in$/i));
+      shot('sign-in-offline');
+      // "Sync now" needs a signed-in device. A made-up session is enough, as nothing can reach a server
+      // while the network is off; it is removed again before the network comes back.
+      await page.eval(`(localStorage.setItem('${CINE ? 'cinestream' : 'anistream'}_cloud_session', JSON.stringify({ accessToken: 'x', refreshToken: 'x', expiresAt: Date.now() + 3600000,
+        user: { id: '00000000-0000-0000-0000-000000000000', email: 'device-test@example.invalid' } })), location.reload(), true)`);
+      await sleep(8000);
+      await dismissFirstRun().catch(() => undefined);
+      await page.tap('button[aria-label^="Account ("]');
+      await sleep(2000);
+      const b = await timed(() => page.tap(`${modal} button`, /^Sync(ing\.\.\.| now)$/i));
+      shot('sync-now-offline');
+      const signedIn = await page.eval(`!!localStorage.getItem('${CINE ? 'cinestream' : 'anistream'}_cloud_session')`);
+      await page.tap(`${modal} button[aria-label="Close"]`);
+      await kept(had, 'offline');
+      const report = `sign in: "${a.said}" after ${a.seconds} s; Sync now: "${b.said}" after ${b.seconds} s; still signed in: ${signedIn}`;
+      if (a.seconds > 17 || b.seconds > 17 || !signedIn) throw new Error(report);
+      return `${report}; list, history and settings still there`;
+    } finally {
+      await page.eval(`(localStorage.removeItem('${CINE ? 'cinestream' : 'anistream'}_cloud_session'), true)`).catch(() => undefined);
+      await sleep(6000); // the page saves to disk a few seconds later
+      sh(`am force-stop ${PKG}`);
+      offline(false);
+      await sleep(8000);
+    }
+  });
+
+  await step('audio.1', 'a source and a file that name different languages are both reported, neither as fact', async () => {
+    await reset();
+    const url = 'http://10.0.2.2:8000/hin.mp4';
+    await playClip('hin.mp4', { streamName: '720p | Telugu', streamLanguages: 'Telugu', qualities: [{ quality: '720p | Telugu', url }] });
+    await waitForPlayback();
+    await sleep(2000);
+    key('KEYCODE_MEDIA_PAUSE');
+    await sleep(2000);
+    if (!(await tapSystem(/^audio/i, 8_000))) {
+      sh('input tap 300 300');
+      await sleep(1500);
+      if (!(await tapSystem(/^audio/i, 8_000))) throw new Error(`no audio button: ${screenText().slice(0, 300)}`);
+    }
+    await sleep(2000);
+    shot('audio-panel');
+    const text = screenText();
+    if (!/source says Telugu/i.test(text) || !/file says Hindi/i.test(text)) throw new Error(`the panel reads: ${text.slice(0, 400)}`);
+    await closePlayer();
+    return text.slice(0, 300);
+  });
+
+  if (CINE) await step('page.1', 'a page with no video: one other server is tried, then a message offers to try again', async () => {
+    await reset();
+    served.length = 0;
+    await playClip('page.html', { alternates: [{ url: 'http://10.0.2.2:8000/page2.html', serverId: 'device-test-b' }] });
+    await sleep(45_000);
+    shot('page-without-video');
+    const text = screenText();
+    const asked = [...new Set(served.filter(u => /page2?\.html/.test(u)))];
+    const report = `pages asked for: ${asked.join(', ') || 'none'}; on screen: ${text.slice(0, 300)}`;
+    if (asked.length !== 2 || !/try again/i.test(text) || !/try another server/i.test(text)) throw new Error(report);
+    await closePlayer();
+    return report;
+  });
 }
 
 async function player() {
@@ -923,7 +1022,7 @@ async function updates() {
     await reset();
     const [major, ...rest] = target.version.split('.');
     // An unreleased build has no download of its own: it is offered the released one.
-    const published = NEXT ? entry.version : target.version;
+    const published = NEXT || SIGNED ? entry.version : target.version;
     await answerUpdateCheck({
       tag_name: `v${[major, ...rest].join('.')}.1`, name: 'device test', body: '', draft: false, prerelease: false,
       assets: [{ name: apkName(published), browser_download_url: `https://github.com/${target.repo}/releases/download/v${published}/${apkName(published)}` }]
@@ -935,9 +1034,12 @@ async function updates() {
     return answer;
   });
 
+  if (existsSync('apks/beta.apk')) await step('update.6', `${entry.version} with a list, history and settings: ${target.version} installs over it and keeps them`,
+    () => upgrade('apks/beta.apk', 'apks/current.apk'));
+
   // The real thing, with nothing faked: the released app turns beta updates on, finds the published beta on
   // GitHub, downloads it and hands it to Android's installer. Only CineStream has a beta switch.
-  if (CINE && NEW && !NEXT) await step('update.5', `${target.previous}'s own updater finds the ${target.version} beta and installs it`, async () => {
+  if (CINE && NEW && !NEXT && !SIGNED) await step('update.5', `${target.previous}'s own updater finds the ${target.version} beta and installs it`, async () => {
     const oomBefore = oomLines();
     adb(['uninstall', PKG]);
     adb(['install', 'apks/previous.apk']);
