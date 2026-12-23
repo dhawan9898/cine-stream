@@ -809,3 +809,8 @@ button, [role="button"], [role="tab"] { -webkit-tap-highlight-color: transparent
 @media (min-width: 900px) {
   .screen-scroll h2 { letter-spacing: -0.2px; }
 }
+
+/* Title page: Free on YouTube */
+.detail-youtube { display: flex; flex-wrap: wrap; gap: 8px; }
+.detail-youtube-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: none; border-radius: var(--radius-md); color: var(--text-primary); font-size: 13px; font-weight: 700; }
+.detail-youtube-btn small { font-weight: 500; color: var(--text-muted); }
