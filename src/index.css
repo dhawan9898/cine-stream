@@ -815,3 +815,24 @@ button, [role="button"], [role="tab"] { -webkit-tap-highlight-color: transparent
 .detail-youtube-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: none; border-radius: var(--radius-md); color: var(--text-primary); font-size: 13px; font-weight: 700; }
 .detail-youtube > p { font-size: 12px; color: var(--text-muted); }
 .detail-youtube-btn small { font-weight: 500; color: var(--text-muted); }
+
+/* Episode rows: the row plays; downloading and the description have their own buttons. */
+.media-row-actions { display: flex; flex-direction: column; align-items: center; gap: 2px; flex-shrink: 0; }
+.row-more { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: none; border-radius: 50%; background: none; color: var(--text-secondary); }
+.row-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.episode-row .media-row-thumb { transition: transform 0.15s ease-out; }
+.episode-row:active:not(:has(button:active)) .media-row-thumb { transform: scale(0.97); }
+
+/* People in Search, and the cast on a title page: each opens that person's titles. */
+.people-rail { gap: 10px; padding-bottom: 14px; }
+.person { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 16px 6px 6px; border: none; border-radius: var(--radius-pill); background: var(--ghost); color: var(--text-primary); font-size: 13px; font-weight: 700; text-align: left; }
+.person img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+.person small { display: block; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
+.cast-card { display: flex; flex-direction: column; gap: 6px; padding: 0; border: none; background: none; }
+
+/* Comfortable to touch: at least 44px. */
+.home-bar .home-bar-actions .btn-ghost, .screen-bar .btn-ghost.round, .chip, button.glass-pill { min-height: 44px; }
+.screen-bar .btn-ghost.round, button.glass-pill { min-width: 44px; }
+.search-screen .chip { min-height: 44px; }
+.search-field .search-input { align-self: stretch; }
+.search-field > button[aria-label="Clear search"] { min-width: 44px; min-height: 44px; margin-right: -12px; }

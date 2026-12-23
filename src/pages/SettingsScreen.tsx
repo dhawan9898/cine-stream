@@ -2,7 +2,7 @@
 // Downloads, Haptic Feedback, Data, About (with updates and stream diagnostics).
 import React, { useState, useEffect, useRef } from 'react';
 import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical, ShieldCheck, Stethoscope } from 'lucide-react';
-import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows } from 'streamkit/ui/Settings.tsx';
+import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows, AdvancedSettings } from 'streamkit/ui/Settings.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, saveUserPreferences, getWatchHistory, getEpisodeLogCount, exportBackup, importBackup, subscribeLibraryChanges } from '../services/historyService.ts';
 import { Capacitor } from '@capacitor/core';
@@ -303,48 +303,6 @@ export const SettingsScreen: React.FC = () => {
         <SettingsSection title="Sources">
           <SettingsRow
             first
-            icon={<Activity size={18} />}
-            title="Source Status"
-            hint="Which sources gave streams lately, and how fast"
-            onClick={() => { hapticLight(); setTimings(summarize()); setShowSources(v => !v); }}
-            trailing={showSources ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
-          />
-          {showSources && <SourceStatusList rows={sourceRows(timings)} />}
-          <SettingsRow
-            icon={<Stethoscope size={18} />}
-            title="Provider Health Check"
-            hint="Test every provider with a title: qualities, audio, server speed"
-            onClick={() => { hapticLight(); setShowHealthCheck(v => !v); }}
-            trailing={showHealthCheck ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
-          />
-          {showHealthCheck && <ProviderHealthCheck />}
-          <SettingsRow
-            icon={<AlertTriangle size={18} />}
-            title="Recent Problems"
-            hint="What failed lately, kept on this device"
-            onClick={() => { hapticLight(); setProblems(recentProblems()); setShowProblems(v => !v); }}
-            trailing={<RowValue>{problems.length === 0 ? 'None' : problems.length}</RowValue>}
-          />
-          {showProblems && (
-            <div style={{ padding: '0 16px 14px' }}>
-              {problems.length === 0 ? (
-                <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Nothing has gone wrong lately.</p>
-              ) : (
-                <>
-                  {problems.slice(0, 10).map(p => (
-                    <div key={`${p.kind}-${p.at}`} style={{ padding: '6px 0', borderBottom: '1px solid var(--border-subtle)' }}>
-                      <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{new Date(p.at).toLocaleString()} · {p.kind}{p.count > 1 ? ` · ${p.count}×` : ''}</div>
-                      <div style={{ fontSize: '13px', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{p.message}</div>
-                    </div>
-                  ))}
-                  <button onClick={() => { hapticLight(); clearRecentProblems(); setProblems([]); }} className="interactive glass-pill" style={{ marginTop: '10px', padding: '7px 14px', borderRadius: 'var(--radius-full)', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    Clear
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-          <SettingsRow
             icon={<Film size={18} />}
             title="YouTube Films"
             hint={ytKey ? 'On: full films from official channels' : 'Free full films from official channels. Needs your own free key'}
@@ -499,15 +457,6 @@ export const SettingsScreen: React.FC = () => {
             onClick={() => { hapticLight(); setConfirmingBookmarks(true); }}
             trailing={<RowValue>{bookmarkCount}</RowValue>}
           />
-          {crashReport && (
-            <SettingsRow
-              danger
-              icon={<Bug size={18} />}
-              title={crashCopied ? 'Crash report copied' : 'Copy Last Crash Report'}
-              hint="The app closed unexpectedly earlier. Copies what happened for the developer."
-              onClick={() => void handleCopyClearCrash()}
-            />
-          )}
           {backupStatus && <SettingsNote>{backupStatus}</SettingsNote>}
           <input ref={fileInputRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleImportFile} />
         </SettingsSection>
@@ -543,6 +492,53 @@ export const SettingsScreen: React.FC = () => {
             title="Disclaimer"
             hint="CineStream does not host any media. Metadata from TMDB; this product uses the TMDB API but is not endorsed or certified by TMDB."
           />
+        </SettingsSection>
+
+        <AdvancedSettings hint="Source checks, problem logs and timings" onTap={hapticLight}>
+        <SettingsSection title="Troubleshooting">
+          <SettingsRow
+            first
+            icon={<Activity size={18} />}
+            title="Source Status"
+            hint="Which sources gave streams lately, and how fast"
+            onClick={() => { hapticLight(); setTimings(summarize()); setShowSources(v => !v); }}
+            trailing={showSources ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
+          />
+          {showSources && <SourceStatusList rows={sourceRows(timings)} />}
+          <SettingsRow
+            icon={<Stethoscope size={18} />}
+            title="Provider Health Check"
+            hint="Test every provider with a title: qualities, audio, server speed"
+            onClick={() => { hapticLight(); setShowHealthCheck(v => !v); }}
+            trailing={showHealthCheck ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
+          />
+          {showHealthCheck && <ProviderHealthCheck />}
+          <SettingsRow
+            icon={<AlertTriangle size={18} />}
+            title="Recent Problems"
+            hint="What failed lately, kept on this device"
+            onClick={() => { hapticLight(); setProblems(recentProblems()); setShowProblems(v => !v); }}
+            trailing={<RowValue>{problems.length === 0 ? 'None' : problems.length}</RowValue>}
+          />
+          {showProblems && (
+            <div style={{ padding: '0 16px 14px' }}>
+              {problems.length === 0 ? (
+                <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Nothing has gone wrong lately.</p>
+              ) : (
+                <>
+                  {problems.slice(0, 10).map(p => (
+                    <div key={`${p.kind}-${p.at}`} style={{ padding: '6px 0', borderBottom: '1px solid var(--border-subtle)' }}>
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{new Date(p.at).toLocaleString()} · {p.kind}{p.count > 1 ? ` · ${p.count}×` : ''}</div>
+                      <div style={{ fontSize: '13px', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{p.message}</div>
+                    </div>
+                  ))}
+                  <button onClick={() => { hapticLight(); clearRecentProblems(); setProblems([]); }} className="interactive glass-pill" style={{ marginTop: '10px', padding: '7px 14px', borderRadius: 'var(--radius-full)', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    Clear
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           <SettingsRow
             icon={<Activity size={18} />}
             title="Stream Diagnostics"
@@ -586,7 +582,17 @@ export const SettingsScreen: React.FC = () => {
             </div>
           </div>
           )}
+          {crashReport && (
+            <SettingsRow
+              danger
+              icon={<Bug size={18} />}
+              title={crashCopied ? 'Crash report copied' : 'Copy Last Crash Report'}
+              hint="The app closed unexpectedly earlier. Copies what happened for the developer."
+              onClick={() => void handleCopyClearCrash()}
+            />
+          )}
         </SettingsSection>
+        </AdvancedSettings>
       </div>
 
       <ConfirmModal

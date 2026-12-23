@@ -8,7 +8,7 @@ import { checkForUpdate, fetchReleaseNotes, type UpdateInfo } from './services/u
 import { ErrorBoundary, ScreenBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
 import { Dock, type DockTab } from 'streamkit/ui/Dock.tsx';
 import type { MediaItem, EpisodeItem } from './services/tmdb.ts';
-import type { BrowseSource } from './services/browseSources.ts';
+import { personSource, type BrowseSource } from './services/browseSources.ts';
 import { getMediaWatchHistory, getWatchHistory, isEpisodeFinished, setPlaybackActive } from './services/historyService.ts';
 import { nextEpisodeAfter, tmdbEpisodes } from './services/nextEpisode.ts';
 import { getSavedTheme, applyTheme } from './services/themeService.ts';
@@ -25,6 +25,8 @@ import { markOnboardingDone, onboardingDone, setPickedGenres } from 'streamkit/c
 import { PICKED_GENRES_KEY } from './services/suggestionPrefs.ts';
 import { GENRES } from './services/categories.ts';
 import { OfflineBanner } from 'streamkit/ui/OfflineBanner.tsx';
+import { UndoToast } from 'streamkit/ui/UndoToast.tsx';
+import { commitRemoval } from 'streamkit/core/undo.ts';
 import { Widget } from './plugins/widgetPlugin.ts';
 import { Capacitor } from '@capacitor/core';
 
@@ -223,6 +225,9 @@ export const App: React.FC = () => {
     pushLayer({ kind: 'browse', source });
   }, [pushLayer]);
 
+  // A person's titles. From a title page it stacks on top, so Back returns to the title.
+  const openPerson = useCallback((person: { id: number; name: string }) => openSource(personSource(person)), [openSource]);
+
   const closeTopLayer = useCallback(() => {
     if (window.history.state?.screen === 'layer') window.history.back();
     else dropLayers(layersRef.current.length - 1);
@@ -247,6 +252,7 @@ export const App: React.FC = () => {
     episodeList: EpisodeItem[] = []
   ) => {
     resumeRef.current++;
+    commitRemoval();
     let resolvedSeason = season ?? 1;
     let resolvedEpisode = episode ?? 1;
     if (media.mediaType === 'tv' && season === undefined && episode === undefined) {
@@ -329,6 +335,7 @@ export const App: React.FC = () => {
           onBack={leaving ? () => undefined : closeTopLayer}
           onPlay={leaving ? () => undefined : handlePlayMedia}
           onSelectMedia={leaving ? () => undefined : openDetails}
+          onOpenPerson={leaving ? () => undefined : openPerson}
         />
       ) : (
         <BrowseScreen
@@ -410,6 +417,7 @@ export const App: React.FC = () => {
               active={tab === 'search' && !covered}
               onBack={() => switchTab('home')}
               onSelectMedia={openDetails}
+              onOpenPerson={openPerson}
             />
           ))}
           {pane('library', <LibraryScreen onPlayMedia={handleResumeMedia} onSelectMedia={openDetails} onPlayDownload={handlePlayDownload} onBrowse={() => switchTab('home')} />)}
@@ -451,6 +459,8 @@ export const App: React.FC = () => {
           </Suspense>
           </ScreenBoundary>
         )}
+
+        {!playerOpen && <UndoToast />}
 
         {/* What's new: once after an update. */}
         {showWhatsNew && <Suspense fallback={null}><WhatsNewDialog open={showWhatsNew} version={currentVersion} notes={whatsNewNotes} onClose={dismissWhatsNew} /></Suspense>}

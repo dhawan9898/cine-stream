@@ -6,6 +6,8 @@ import { ChevronDown, RefreshCw } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
 import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverMedia, type MediaItem, imageSrcSet } from '../services/tmdb.ts';
 import { getWatchHistory, getBookmarks, removeWatchHistory, subscribeLibraryChanges, type WatchHistoryItem } from '../services/historyService.ts';
+import { removeWithUndo } from 'streamkit/core/undo.ts';
+import { usePendingRemovalKey } from 'streamkit/ui/UndoToast.tsx';
 import { useContinueWatching } from '../services/useContinueWatching.ts';
 import {
   ON_THE_AIR,
@@ -298,7 +300,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
     return () => { cancelled = true; };
   }, [tasteKey]);
 
-  const resumable = useContinueWatching(history, paused);
+  const removing = usePendingRemovalKey();
+  const resumable = useContinueWatching(history, paused).filter(r => removing !== `${r.item.type}-${r.item.id}`);
   // Get what you were watching ready first, so Continue Watching plays at once.
   const warmKey = resumable.slice(0, 3).map(r => `${r.item.type}-${r.item.id}-${r.season}-${r.episode}`).join(',');
   useEffect(() => {
@@ -345,10 +348,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
   };
 
   const onTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    pullStart.current = e.currentTarget.scrollTop <= 0 && !refreshing ? e.touches[0].clientY : null;
+    // Two fingers, or a zoomed-in screen being moved around, are not a pull.
+    const zooming = e.touches.length > 1 || (window.visualViewport?.scale ?? 1) > 1.01;
+    pullStart.current = !zooming && e.currentTarget.scrollTop <= 0 && !refreshing ? e.touches[0].clientY : null;
   };
   const onTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     if (pullStart.current === null) return;
+    if (e.touches.length > 1) { pullStart.current = null; setPull(0); return; }
     const dy = e.touches[0].clientY - pullStart.current;
     if (dy <= 0 || e.currentTarget.scrollTop > 0) { if (pull) setPull(0); return; }
     setPull(Math.min(dy * 0.5, 96));
@@ -470,7 +476,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
                   language: item.language
                 }, rect);
               }}
-              onRemove={() => { hapticLight(); removeWatchHistory(item.id, item.type); }}
+              onRemove={() => { hapticLight(); removeWithUndo({ key: `${item.type}-${item.id}`, label: item.title, commit: () => removeWatchHistory(item.id, item.type) }); }}
               onImageLoad={() => {
                 prefetchStream({
                   id: item.id,
