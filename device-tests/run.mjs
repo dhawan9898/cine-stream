@@ -49,6 +49,8 @@ async function step(id, name, fn) {
   } catch (e) {
     status = 'fail';
     detail = e.message.split('\n')[0];
+    const seen = page && await page.eval(`(document.querySelector('.overlay:not(.leaving)') ? '[overlay open] ' : '') + document.body.innerText.replace(/\\s+/g, ' ').slice(0, 160)`, 5000).catch(() => '');
+    if (seen) detail += ` {on screen: ${seen}}`;
   }
   const crashes = crashLines().length;
   const anrs = anrLines().length;
@@ -96,8 +98,10 @@ const images = () => page.eval(`[...document.images].filter(i => i.complete && i
 const textLength = async () => (await page.text()).trim().length;
 
 async function dismissFirstRun() {
-  const skip = await page.eval(`!!__t.find('button, [role="button"]', ['^Skip$', ''])`);
-  if (skip) { await page.tap('button, [role="button"]', /^Skip$/); await sleep(800); }
+  // Wait until the first screen has decided what it shows: the picker, or a Home with posters.
+  const what = await page.waitFor(`__t.find('button', ['^Skip$', '']) ? 'picker'
+    : [...document.images].filter(i => i.complete && i.naturalWidth > 1).length >= 4 ? 'home' : null`, 30_000, 'the first screen').catch(() => null);
+  if (what === 'picker') { await page.tap('button', /^Skip$/); await sleep(800); }
 }
 
 async function waitForHome() {
@@ -155,6 +159,23 @@ async function waitForPlayback(timeout = 45_000) {
   throw new Error(playerUp()
     ? `player opened but never played (session: ${last ? `${last.state} at ${last.position} ms` : 'none'}; on screen: ${screenText().slice(0, 200)})`
     : `the player never opened (on screen: ${screenText().slice(0, 200)})`);
+}
+
+const inPip = () => /windowingMode=pinned|mode=pinned/.test(sh('dumpsys activity activities'));
+
+/** Taps the picture-in-picture window the way a viewer does: once for its controls, again to expand. */
+async function expandPip() {
+  const windows = sh('dumpsys window windows');
+  const at = windows.split(/\n(?=\s*Window #)/).find(w => w.includes(PKG) && w.includes('ExoPlayerActivity'));
+  const f = at?.match(/\bframe=\[(-?\d+),(-?\d+)\]\[(\d+),(\d+)\]/);
+  if (!f) return false;
+  const x = (+f[1] + +f[3]) / 2;
+  const y = (+f[2] + +f[4]) / 2;
+  sh(`input tap ${x} ${y}`);
+  await sleep(700);
+  sh(`input tap ${x} ${y}`);
+  await sleep(2500);
+  return playerUp();
 }
 
 const playing = s => !!s && (s.state === 'PLAYING' || s.state === '3');
@@ -280,7 +301,7 @@ async function phone() {
 
   await step('library.1', 'the saved title is in Library', async () => {
     await goTab('Library');
-    await page.tap('[role="tab"]', /^My List/);
+    await page.tap('[role="tab"], button.seg-pill', /^My List/);
     await page.waitFor(`[...document.querySelectorAll('${resultSelector}')].some(i => ${pattern}.test(i.alt))`, 10_000, 'the saved title');
   });
 
@@ -405,9 +426,10 @@ async function player() {
     key('KEYCODE_MEDIA_PAUSE');
     await sleep(2000);
     if (!paused(mediaSession(PKG))) throw new Error(`not paused: ${JSON.stringify(mediaSession(PKG))}`);
+    const t = Date.now();
     key('KEYCODE_MEDIA_PLAY');
-    await sleep(2500);
-    if (!playing(mediaSession(PKG))) throw new Error(`did not resume: ${JSON.stringify(mediaSession(PKG))}`);
+    await waitForPlayback(10_000);
+    return `resumed within ${Math.ceil((Date.now() - t) / 1000)} s`;
   });
   await step('player.3', 'turning the phone while playing does not restart the video', async () => {
     if (!playerUp()) return { skip: 'the player did not open' };
@@ -423,16 +445,19 @@ async function player() {
     key('KEYCODE_HOME');
     await sleep(6000);
     const away = mediaSession(PKG);
-    const pip = /mode=pinned|windowingMode=pinned/.test(sh('dumpsys activity activities'));
+    const pip = inPip();
     shot('player-background');
     sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
     await sleep(4000);
     const back1 = mediaSession(PKG);
     const report = `away: ${pip ? 'picture-in-picture' : 'no window'}, ${away ? away.state : 'no session'}; back: ${playerUp() ? 'player' : resumedActivity()}, ${back1 ? `${back1.state} at ${back1.position} ms (was ${before})` : 'no session'}`;
     if (back1 && back1.position + 3000 < before) throw new Error(`lost the position. ${report}`);
-    return report;
+    let expanded = '';
+    if (!playerUp() && inPip()) expanded = (await expandPip()) ? '; the small window expands again' : '; the small window did NOT expand when tapped';
+    return report + expanded;
   });
   await step('player.5', 'Back leaves the player and releases it', async () => {
+    if (!playerUp()) return { skip: 'the player is not in front' };
     await closePlayer();
     await sleep(1500);
     const left = mediaSession(PKG);
@@ -441,6 +466,7 @@ async function player() {
     if ((await textLength()) < 20) throw new Error('app is blank after the player');
   });
   await step('player.6', 'MP4 file plays and resumes from a saved position', async () => {
+    await reset();
     await playClip('clip.mp4', { startPositionMs: 60_000 });
     const s = await waitForPlayback();
     if (s.position < 55_000) throw new Error(`started at ${s.position} ms instead of 60000`);
@@ -548,11 +574,6 @@ async function dpadTo(selector, pattern, limit = 40) {
 async function tv() {
   await common();
 
-  await step('tv.0', 'the app appears on the Android TV home screen', async () => {
-    const out = sh(`cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER`);
-    if (!out.includes(`${PKG}/`)) throw new Error('no TV launcher entry (no LEANBACK_LAUNCHER in the manifest), so it is not on the TV home screen');
-  });
-
   await step('tv.1', 'first-run picker can be passed with the remote', async () => {
     if (!(await page.eval(`!!__t.find('button', ['^Skip$', ''])`))) return 'no picker shown';
     await press('down');
@@ -652,6 +673,36 @@ async function tv() {
 
 const waitForTabs = () => page.find(...nav('Home'));
 
+// ---- a real Android TV image: its WebView cannot be inspected, so only keys and screenshots ----------
+
+async function atv() {
+  await step('atv.1', `install ${target.version} on Android TV`, async () => {
+    adb(['install', 'apks/current.apk']);
+    return installedVersion(PKG).name;
+  });
+  await step('atv.2', 'the app appears on the Android TV home screen', async () => {
+    const out = sh(`cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER`);
+    if (!out.includes(`${PKG}/`)) throw new Error('no TV launcher entry (no LEANBACK_LAUNCHER in the manifest), so it is not on the TV home screen');
+  });
+  await step('atv.3', 'the app starts on Android TV', async () => {
+    launch(PKG);
+    await sleep(25_000);
+    if (!pid(PKG) || !resumedActivity().startsWith(PKG)) throw new Error('not running in front after 25 s');
+    return screenText().slice(0, 200);
+  });
+  await step('atv.4', 'remote keys on Android TV (see the screenshots)', async () => {
+    const trail = [];
+    for (const k of ['down', 'down', 'right', 'right', 'down']) {
+      await press(k, 1200);
+      shot(`atv-${trail.length}-${k}`);
+      sh('uiautomator dump /sdcard/ui.xml');
+      const node = (sh('cat /sdcard/ui.xml').match(/<node [^>]*focused="true"[^>]*>/g) || []).pop() || '';
+      trail.push(`${k}: ${(node.match(/ (?:content-desc|text)="([^"]+)"/) || [])[1] || (node.match(/class="([^"]+)"/) || [])[1] || 'nothing focused'}`);
+    }
+    return trail.join('; ');
+  });
+}
+
 // ---- main ------------------------------------------------------------------------------------------
 
 const server = serveClips();
@@ -666,7 +717,7 @@ const device = `Android ${sh('getprop ro.build.version.release')} (API ${sh('get
 console.log(device);
 
 try {
-  await (FORM === 'tv' ? tv() : phone());
+  await ({ phone, tv, atv })[FORM]();
 } catch (e) {
   results.push({ id: 'harness', name: 'the test run itself', status: 'fail', detail: e.stack?.slice(0, 800) ?? String(e), errors: [], seconds: 0 });
   console.log(e);

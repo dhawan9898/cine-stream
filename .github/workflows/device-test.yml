@@ -1,6 +1,6 @@
 name: Device tests
 
-# Runs the released APKs of both apps on a virtual phone and a virtual TV (device-tests/). Which versions
+# Runs the released APKs of both apps on a virtual phone and virtual TVs (device-tests/). Which versions
 # are tested is in device-tests/targets.json. Nothing here builds, signs or publishes anything.
 on:
   workflow_dispatch:
@@ -25,14 +25,21 @@ jobs:
       fail-fast: false
       matrix:
         app: [cine, anistream]
-        form: [phone, tv]
+        form: [phone, tv, atv]
         include:
           - form: phone
             api: 35
             target: google_apis
             arch: x86_64
             profile: pixel_6
+          # A TV-sized screen on an image whose WebView can be inspected: how the app behaves with a remote.
           - form: tv
+            api: 35
+            target: google_apis
+            arch: x86_64
+            profile: tv_1080p
+          # A real Android TV image: does it install, show on the home screen and start.
+          - form: atv
             api: 34
             target: android-tv
             arch: x86

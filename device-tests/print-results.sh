@@ -8,7 +8,7 @@ echo "@@END report.json"
 for f in shots/*.png; do
   [ -e "$f" ] || continue
   j="${f%.png}.jpg"
-  convert "$f" -resize '640x640>' -quality 60 "$j" 2>/dev/null || continue
+  ffmpeg -nostdin -loglevel error -y -i "$f" -vf "scale=640:640:force_original_aspect_ratio=decrease" -q:v 6 "$j" || continue
   echo "@@FILE"
   base64 -w 4000 "$j" | sed 's/^/@@D /'
   echo "@@END $(basename "$j")"
