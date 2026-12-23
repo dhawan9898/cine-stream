@@ -90,7 +90,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
           <button onClick={() => { hapticLight(); setTab('history'); }} role="tab" id="lib-tab-history" aria-selected={tab === 'history'} aria-controls="lib-panel" className={`interactive seg-pill ${tab === 'history' ? 'active' : ''}`}>
             <Clock size={16} />
             <span className="seg-label">History</span>
-            {history.length > 0 && <span className="seg-count">{history.length}</span>}
+            {shownHistory.length > 0 && <span className="seg-count">{shownHistory.length}</span>}
           </button>
           <button onClick={() => { hapticLight(); setTab('list'); }} role="tab" id="lib-tab-list" aria-selected={tab === 'list'} aria-controls="lib-panel" className={`interactive seg-pill ${tab === 'list' ? 'active' : ''}`}>
             <Bookmark size={16} />
