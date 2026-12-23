@@ -4,13 +4,15 @@
 //
 // --build next tests the builds of the coming version, with the released one as the version it updates.
 //
+// --form old is an old Android, where only the native player is driven.
+//
 // Expects apks/current.apk and apks/previous.apk, clip/ (a test stream made by the workflow) and writes
 // results/. It never stops at the first failure: every step runs and is recorded.
 import { createServer } from 'node:http';
 import { createReadStream, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, normalize, extname } from 'node:path';
 import { adb, sh, sleep, screencap, key, pid, resumedActivity, installedVersion, launch, mediaSession, tapSystem, screenText } from './lib/device.mjs';
-import { Page } from './lib/webview.mjs';
+import { Page, calls } from './lib/webview.mjs';
 
 const arg = name => process.argv[process.argv.indexOf(`--${name}`) + 1];
 const APP = arg('app');
@@ -71,7 +73,7 @@ async function step(id, name, fn) {
   const errors = page ? [...new Set(page.errors)].slice(0, 5) : [];
   detail += lost;
   const file = shot(`${id}-${status === 'pass' ? 'ok' : 'x'}`);
-  results.push({ id, name, status, detail: detail.slice(0, 600), errors, shot: file, seconds: Math.round((Date.now() - started) / 1000) });
+  results.push({ id, name, status, detail: detail.slice(0, 1200), errors, shot: file, seconds: Math.round((Date.now() - started) / 1000) });
   console.log(`${status.toUpperCase().padEnd(12)} ${id} ${name}${detail ? ` - ${detail}` : ''}`);
   return status === 'pass';
 }
@@ -487,8 +489,7 @@ async function player() {
     if (!playerUp()) return { skip: 'the player did not open' };
     const before = mediaSession(PKG).position;
     for (const r of [3, 1, 0]) { sh(`settings put system user_rotation ${r}`); await sleep(2500); }
-    const after = mediaSession(PKG);
-    if (!playing(after)) throw new Error(`not playing after rotation: ${JSON.stringify(after)}`);
+    const after = await waitForPlayback(20_000);
     if (after.position < before) throw new Error(`restarted: ${before} -> ${after.position} ms`);
   });
   await step('player.4', 'Home button while playing, then return', async () => {
@@ -528,10 +529,34 @@ async function player() {
     await closePlayer();
     return moved;
   });
+  await step('player.7', 'a stream that fails says so and offers to try again', async () => {
+    await reset();
+    await playClip('missing.m3u8');
+    await sleep(25_000);
+    const text = playerUp() ? screenText() : '';
+    shot('player-failed-stream');
+    const report = playerUp() ? `the player shows: ${text.slice(0, 300)}` : 'the player closed itself';
+    if (NEXT && !/try again|retry/i.test(text)) throw new Error(report);
+    await closePlayer();
+    return report;
+  });
+  if (NEXT) await step('player.8', 'a tap shows the player controls', async () => {
+    await reset();
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    await sleep(7000); // the controls hide themselves
+    sh('input tap 300 300');
+    const text = screenText();
+    shot('player-controls');
+    if (!/pause|play/i.test(text)) throw new Error(`no controls after a tap: ${text.slice(0, 300)}`);
+    await closePlayer();
+    return text.slice(0, 500);
+  });
 }
 
 const FILM = /his girl friday/i;
-const SEEDED = 'Device Test Anime';
+const SEEDS = 20;
+const seededTitle = n => `Device Test Anime ${String(n).padStart(2, '0')}`;
 
 /** Gives the installed app data a person would mind losing; says what it managed to create. */
 async function seed() {
@@ -557,8 +582,13 @@ async function seed() {
       had.download = true;
     } catch (e) { had.note = `${had.note || ''} no download: ${e.message.slice(0, 120)}`; }
   } else {
-    // AniStream has no freely licensed title to play, so one history entry is written the way it stores them.
-    await page.eval(`window.Capacitor.Plugins.Preferences.set({ key: 'anistream_watch_history', value: JSON.stringify([{ animeId: 'devicetest', animeTitle: '${SEEDED}', poster: '', episodeId: 'devicetest-3', episodeNumber: '3', currentTime: 600, duration: 1400, updatedAt: Date.now(), mode: 'sub' }]) }).then(() => true)`);
+    // AniStream has no freely licensed title to play, so history entries are written the way it stores them
+    // (it rejects an episode id that is not a number).
+    const entries = Array.from({ length: SEEDS }, (_, i) => ({ animeId: `devicetest-${i + 1}`, animeTitle: seededTitle(i + 1), poster: '',
+      episodeId: String(i + 1), episodeNumber: String(i + 1), currentTime: 600, duration: 1400, updatedAt: Date.now() - i * 60_000, mode: 'sub' }));
+    await page.eval(`window.Capacitor.Plugins.Preferences.set({ key: 'anistream_watch_history', value: ${JSON.stringify(JSON.stringify(entries))} }).then(() => true)`);
+    await start({ fresh: true });
+    await waitForHome();
     had.history = true;
   }
   return had;
@@ -573,8 +603,14 @@ async function kept(had, run) {
     await sleep(1500);
     return page.eval(`(() => { const p = document.querySelector('${activePane}'); return p.innerText + ' ' + [...p.querySelectorAll('[aria-label], img[alt]')].map(e => e.getAttribute('aria-label') || e.alt).join(' '); })()`);
   };
-  const historyTitle = CINE ? FILM : new RegExp(SEEDED, 'i');
-  if (had.history && !historyTitle.test(await section('History'))) lost.push('watch history');
+  if (had.history) {
+    const text = await section('History');
+    if (CINE) { if (!FILM.test(text)) lost.push('watch history'); }
+    else {
+      const gone = Array.from({ length: SEEDS }, (_, i) => seededTitle(i + 1)).filter(t => !text.toLowerCase().includes(t.toLowerCase()));
+      if (gone.length) lost.push(`${gone.length} of ${SEEDS} history entries (first missing: ${gone[0]})`);
+    }
+  }
   if (had.list && !(await section('My List')).toLowerCase().includes(had.listTitle.toLowerCase())) lost.push('My List');
   if (had.download && !FILM.test(await section('Downloads'))) lost.push('the download');
   shot(`after-upgrade-${run}`);
@@ -772,7 +808,7 @@ async function dpadTo(selector, pattern, limit = 40) {
 async function tv() {
   await common();
 
-  await step('tv.1', 'first-run picker can be passed with the remote', async () => {
+  const passed = await step('tv.1', 'first-run picker can be passed with the remote', async () => {
     if (!(await page.eval(`!!__t.find('button', ['^Skip$', ''])`))) return 'no picker shown';
     await press('down');
     const how = await dpadTo('button', /^Skip$/);
@@ -780,6 +816,8 @@ async function tv() {
     await waitForHome();
     return how;
   });
+  // So that the rest of the TV checks still run.
+  if (!passed) await page.tap('button', /^Skip$/).catch(() => undefined);
 
   for (const name of ['Search', 'Library', 'Settings', 'Home']) {
     await step(`tv.tab-${name.toLowerCase()}`, `remote reaches the ${name} tab and opens it`, async () => {
@@ -873,6 +911,26 @@ async function tv() {
     await attach();
     if ((await textLength()) < 20) throw new Error('blank after the player');
   });
+
+  if (NEXT) await step('tv.player-3', 'the arrows reach the buttons; Back hides the controls before it leaves', async () => {
+    await reset();
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    await sleep(6000);
+    await press('down', 800);
+    const seen = new Set([nativeFocus()]);
+    for (const dir of ['left', 'left', 'left', 'right', 'right', 'right', 'right', 'right', 'up', 'up', 'down', 'down', 'down']) {
+      await press(dir, 400);
+      if (!playerUp()) throw new Error(`the player closed on ${dir} (focus had been on: ${[...seen].join(', ')})`);
+      seen.add(nativeFocus());
+    }
+    shot('tv-player-buttons');
+    await press('down', 400); // the controls are up
+    await back();
+    if (!playerUp()) throw new Error(`the first Back closed the player (focus had been on: ${[...seen].join(', ')})`);
+    await closePlayer();
+    return `focus visited: ${[...seen].join(', ')}`;
+  });
 }
 
 const waitForTabs = () => page.find(...nav('Home'));
@@ -889,9 +947,13 @@ async function atv() {
     if (!out.includes(`${PKG}/`)) throw new Error('no TV launcher entry (no LEANBACK_LAUNCHER in the manifest), so it is not on the TV home screen');
   });
   await step('atv.3', 'the app starts on Android TV', async () => {
-    launch(PKG);
+    const said = sh(`am start -W -n ${PKG}/.MainActivity`).replace(/\s+/g, ' ');
     await sleep(25_000);
-    if (!pid(PKG) || !resumedActivity().startsWith(PKG)) throw new Error('not running in front after 25 s');
+    if (!pid(PKG) || !resumedActivity().startsWith(PKG)) {
+      const log = sh('logcat -d -v time').split('\n').filter(l => /anicli|cinehype/i.test(l) && /ActivityTaskManager|ActivityManager|AndroidRuntime|Capacitor|chromium|crash|died/i.test(l))
+        .slice(-8).map(l => l.slice(6, 200)).join(' ; ');
+      throw new Error(`not running in front after 25 s; pid ${pid(PKG) || 'none'}; in front: ${resumedActivity() || 'unknown'}; am start said: ${said}; log: ${log}`);
+    }
     return screenText().slice(0, 200);
   });
   await step('atv.4', 'remote keys on Android TV (see the screenshots)', async () => {
@@ -904,6 +966,48 @@ async function atv() {
       trail.push(`${k}: ${(node.match(/ (?:content-desc|text)="([^"]+)"/) || [])[1] || (node.match(/class="([^"]+)"/) || [])[1] || 'nothing focused'}`);
     }
     return trail.join('; ');
+  });
+}
+
+// ---- an old Android: the web page there depends on a WebView nobody has, so only the native player ------
+
+async function old() {
+  await step('old.1', `install ${target.version} on Android 7`, async () => {
+    adb(['install', 'apks/current.apk']);
+    return installedVersion(PKG).name;
+  });
+  await step('old.2', 'the app opens (this image has a 2016 WebView; a real phone has a newer one)', async () => {
+    launch(PKG);
+    await sleep(30_000);
+    if (!pid(PKG)) throw new Error('the app is not running');
+    return `on screen: ${screenText().slice(0, 200)}`;
+  });
+  const play = async file => {
+    const out = sh(`am start -W -n ${PKG}/.ExoPlayerActivity --es url http://10.0.2.2:8000/${file} --es title DeviceTest --es episode 1`);
+    if (/Error/i.test(out)) throw new Error(out);
+    await waitForPlayback(60_000);
+  };
+  await step('old.3', 'native player: HLS test stream plays', async () => {
+    await play('master.m3u8');
+    return await positionAdvances(6);
+  });
+  await step('old.4', 'pause and resume with media keys', async () => {
+    if (!playerUp()) return { skip: 'the player did not open' };
+    key('KEYCODE_MEDIA_PAUSE');
+    await sleep(3000);
+    if (!paused(mediaSession(PKG))) throw new Error(`not paused: ${JSON.stringify(mediaSession(PKG))}`);
+    key('KEYCODE_MEDIA_PLAY');
+    await waitForPlayback(15_000);
+  });
+  await step('old.5', 'Back leaves the player', async () => {
+    if (!playerUp()) return { skip: 'the player did not open' };
+    await closePlayer();
+  });
+  await step('old.6', 'MP4 file plays', async () => {
+    await play('clip.mp4');
+    const moved = await positionAdvances(5);
+    await closePlayer();
+    return moved;
   });
 }
 
@@ -926,7 +1030,7 @@ const device = `Android ${sh('getprop ro.build.version.release')} (API ${sh('get
 console.log(device);
 
 try {
-  await ({ phone, tv, atv })[FORM]();
+  await ({ phone, tv, atv, old })[FORM]();
 } catch (e) {
   results.push({ id: 'harness', name: 'the test run itself', status: 'fail', detail: e.stack?.slice(0, 800) ?? String(e), errors: [], seconds: 0 });
   console.log(e);
@@ -934,7 +1038,8 @@ try {
   page?.close();
   server.close();
   const log = adb(['logcat', '-d', '-v', 'time']);
-  writeFileSync('results/logcat.txt', log);
+  const redact = s => s.replace(/((?:api_?key|key|token|access_token|sig|signature|auth)=)[^&"'\s\\]+/gi, '$1***').replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '***');
+  writeFileSync('results/logcat.txt', redact(log));
   const lines = log.split('\n');
   const oomAt = lines.findIndex(l => /OutOfMemoryError/.test(l) && /cinehype|anicli/.test(l));
   let oom = [];
@@ -945,7 +1050,19 @@ try {
   }
   const oomCount = lines.filter(l => /Throwing OutOfMemoryError/.test(l)).length;
   const interesting = log.split('\n').filter(l => /FATAL EXCEPTION|AndroidRuntime|ANR in |Renderer process .*(crash|kill)|has died|Uncaught|OutOfMemory/.test(l) && /anicli|cinehype|AndroidRuntime|chromium|Capacitor/i.test(l)).slice(0, 60);
-  writeFileSync('results/report.json', JSON.stringify({ app: APP, form: FORM, version: target.version, device, results, crashes: crashLines().slice(0, 40), interesting, oomCount, oom, bigResponses: page?.big ?? [], notes }, null, 1));
+  // Native calls that never ended, carried a lot, or were running when memory ran out.
+  const byId = new Map();
+  for (const line of calls) {
+    const [kind, id, at, ...rest] = line.split(' ');
+    const call = byId.get(id) || byId.set(id, {}).get(id);
+    if (kind === 'start') Object.assign(call, { from: at, what: rest.join(' ') });
+    else Object.assign(call, { to: at, result: rest.join(' ') });
+  }
+  const oomTimes = [...new Set(lines.filter(l => /Throwing OutOfMemoryError/.test(l)).map(l => l.slice(6, 14)))];
+  const suspects = [...byId.values()].filter(c => c.from && (!c.to || Number((`${c.result}`.match(/chars=(\d+)/) || [])[1]) > 1e6 || /(sends|returns)=/.test(c.what)
+    || oomTimes.some(t => c.from <= t && (c.to ?? '99') >= t)));
+  const nativeCalls = { total: byId.size, oomTimes: oomTimes.slice(0, 20), suspects: suspects.slice(0, 60) };
+  writeFileSync('results/report.json', redact(JSON.stringify({ nativeCalls, app: APP, form: FORM, version: target.version, device, results, crashes: crashLines().slice(0, 40), interesting, oomCount, oom, bigResponses: page?.big ?? [], notes }, null, 1)));
   const failed = results.filter(r => r.status === 'fail').length;
   console.log(`\n${results.filter(r => r.status === 'pass').length} passed, ${failed} failed, ${results.filter(r => r.status === 'not testable').length} not testable`);
   process.exit(failed ? 1 : 0);

@@ -34,6 +34,44 @@ const HELPERS = `window.__t || (window.__t = {
   }
 });`;
 
+// Records what the app asks its native side for, with the device's clock, so that a memory failure in
+// logcat can be matched to the request that was running. URLs are cut before the query (keys live there).
+const NATIVE_TAP = `(() => {
+  const install = () => {
+    const c = window.Capacitor;
+    if (!c || !c.nativePromise) return false;
+    if (c.__dt) return true;
+    c.__dt = Math.random().toString(36).slice(2, 6);
+    const real = c.nativePromise.bind(c);
+    let n = 0;
+    const now = () => new Date().toTimeString().slice(0, 8);
+    const size = v => { try { return typeof v === 'string' ? v.length : JSON.stringify(v ?? '').length; } catch { return -1; } };
+    c.nativePromise = (plugin, method, options) => {
+      const http = plugin === 'CapacitorHttp';
+      const id = c.__dt + ++n;
+      const sent = http ? 0 : size(options);
+      const what = http
+        ? (options?.method || method) + ' ' + String(options?.url).split('?')[0].slice(0, 150)
+          + (options?.headers?.Range || options?.headers?.range ? ' Range' : '') + (options?.responseType ? ' as=' + options.responseType : '')
+        : plugin + '.' + method;
+      if (http) console.log('DT-CALL start ' + id + ' ' + now() + ' ' + what);
+      if (sent > 2e6) console.log('DT-CALL start ' + id + ' ' + now() + ' ' + what + ' sends=' + sent);
+      const done = text => { if (http || sent > 2e6) console.log('DT-CALL end ' + id + ' ' + now() + ' ' + text); };
+      return real(plugin, method, options).then(r => {
+        const got = size(http ? r?.data : r);
+        if (!http && got > 2e6) console.log('DT-CALL start ' + id + ' ' + now() + ' ' + what + ' returns=' + got);
+        done((http ? 'status=' + r?.status + ' ' : '') + 'chars=' + got);
+        return r;
+      }, e => { done('failed ' + String(e?.message || e).slice(0, 100)); throw e; });
+    };
+    return true;
+  };
+  if (!install()) { const t = setInterval(() => { if (install()) clearInterval(t); }, 50); }
+})()`;
+
+/** The lines NATIVE_TAP logged, over every page of the run. */
+export const calls = [];
+
 export class Page {
   constructor(ws) {
     this.ws = ws;
@@ -63,6 +101,9 @@ export class Page {
             const page = new Page(ws);
             await page.send('Runtime.enable');
             await page.send('Network.enable');
+            await page.send('Page.enable');
+            await page.send('Page.addScriptToEvaluateOnNewDocument', { source: NATIVE_TAP });
+            await page.send('Runtime.evaluate', { expression: NATIVE_TAP });
             return page;
           }
           last = 'no page target';
@@ -88,6 +129,8 @@ export class Page {
     } else if (msg.method === 'Runtime.exceptionThrown') {
       const d = msg.params.exceptionDetails;
       this.errors.push(`uncaught: ${(d.exception?.description || d.text).split('\n')[0]}`);
+    } else if (msg.method === 'Runtime.consoleAPICalled' && String(msg.params.args[0]?.value).startsWith('DT-CALL ')) {
+      calls.push(msg.params.args[0].value.slice(8));
     } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
       this.errors.push(`console: ${msg.params.args.map(a => a.value ?? a.description ?? a.type).join(' ').split('\n')[0]}`.slice(0, 300));
     }

@@ -1,7 +1,8 @@
 name: Device tests
 
-# Runs the released APKs of both apps on a virtual phone and virtual TVs (device-tests/). Which versions
-# are tested is in device-tests/targets.json. Nothing here builds, signs or publishes anything.
+# Runs both apps on a virtual phone, virtual TVs and an old Android (device-tests/). Which versions are
+# tested is in device-tests/targets.json. Builds made here are signed with a throwaway key; nothing is
+# published.
 on:
   workflow_dispatch:
   pull_request:
@@ -17,27 +18,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The coming versions, not released yet. CineStream has no signed build before its beta, so the released
-  # source and the coming one are both built here and signed with one throwaway key: one installs over the
-  # other as a real update would. Nothing built here is published.
-  cine-next:
-    name: Build CineStream (released and coming) with a test key
+  # The coming versions, not released yet. There may be no signed build of them, so the released source and
+  # the coming one are both built here and signed with one throwaway key: one installs over the other as a
+  # real update would. `merge` in targets.json adds branches that are not combined yet. Nothing is published.
+  next:
+    name: Build ${{ matrix.app }} (released and coming) with a test key
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [cine, anistream]
     steps:
       - uses: actions/checkout@v7
 
-      - id: refs
-        run: node -p "const n=require('./device-tests/targets.json').cine.next; Object.entries(n).map(([k,v])=>k+'='+v).join('\n')" >> "$GITHUB_OUTPUT"
+      - id: t
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          node -p "const t=require('./device-tests/targets.json')[process.env.APP], n=t.next; Object.entries({repo:t.repo, released:t.version, version:n.version, code:n.versionCode, ref:n.ref, merge:(n.merge||[]).join(' '), baseRef:n.baseRef, baseCode:n.baseCode}).map(([k,v])=>k+'='+(v??'')).join('\n')" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.refs.outputs.baseRef }}
+          repository: ${{ steps.t.outputs.repo }}
+          ref: ${{ steps.t.outputs.baseRef }}
           path: released
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.refs.outputs.ref }}
+          repository: ${{ steps.t.outputs.repo }}
+          ref: ${{ steps.t.outputs.ref }}
+          fetch-depth: 0
           path: coming
+
+      - name: Add the branches that are not combined yet
+        if: steps.t.outputs.merge != ''
+        working-directory: coming
+        env:
+          MERGE: ${{ steps.t.outputs.merge }}
+        run: |
+          for sha in $MERGE; do
+            git -c user.name=device-test -c user.email=device-test@example.invalid merge --no-edit "$sha"
+          done
 
       - uses: actions/setup-node@v7
         with:
@@ -51,14 +72,15 @@ jobs:
 
       - name: Build and sign both
         env:
+          APP: ${{ matrix.app }}
           VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           VITE_PROVIDER_CONFIG_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/provider-config.json
-          BASE_VERSION: ${{ steps.refs.outputs.baseRef }}
-          BASE_CODE: ${{ steps.refs.outputs.baseCode }}
-          NEXT_VERSION: ${{ steps.refs.outputs.version }}
-          NEXT_CODE: ${{ steps.refs.outputs.versionCode }}
+          RELEASED_VERSION: ${{ steps.t.outputs.released }}
+          BASE_CODE: ${{ steps.t.outputs.baseCode }}
+          NEXT_VERSION: ${{ steps.t.outputs.version }}
+          NEXT_CODE: ${{ steps.t.outputs.code }}
         run: |
           set -euo pipefail
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass devicetest -keypass devicetest -alias test \
@@ -68,26 +90,32 @@ jobs:
           build() { # directory version code output
             ( cd "$1"
               npm ci
-              APP_VERSION="$2" npm run build
-              npx cap add android
-              npx cap sync android
-              node scripts/patch-android.mjs --version "$2" --version-code "$3"
-              cd android && ./gradlew assembleRelease )
+              if [ "$APP" = cine ]; then
+                APP_VERSION="$2" npm run build
+                npx cap add android
+                npx cap sync android
+                node scripts/patch-android.mjs --version "$2" --version-code "$3"
+              else
+                node scripts/set-version.mjs "$2"
+                env -u VITE_PROVIDER_CONFIG_URL npm run build
+                npx cap sync android
+              fi
+              cd android && chmod +x gradlew && ./gradlew assembleRelease )
             "$tools/zipalign" -f -p 4 "$(ls "$1"/android/app/build/outputs/apk/release/*.apk | head -1)" aligned.apk
             "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:devicetest --out "apks/$4" aligned.apk
           }
-          build released "${BASE_VERSION#v}" "$BASE_CODE" previous.apk
+          build released "$RELEASED_VERSION" "$BASE_CODE" previous.apk
           build coming "$NEXT_VERSION" "$NEXT_CODE" current.apk
 
       - uses: actions/upload-artifact@v7
         with:
-          name: cine-next-apks
+          name: next-apks-${{ matrix.app }}
           path: apks/*.apk
           retention-days: 3
 
   device:
     name: ${{ matrix.app }} ${{ matrix.build }} on a virtual ${{ matrix.form }}
-    needs: cine-next
+    needs: next
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -95,12 +123,15 @@ jobs:
       fail-fast: false
       matrix:
         app: [cine, anistream]
-        form: [phone, tv, atv]
+        form: [phone, tv, atv, old]
         build: [stable, next]
+        # The released versions were run in full once; only CineStream on a phone is repeated, to find
+        # what runs it out of memory. Widen this again when the betas are out.
         exclude:
-          # The released versions' TV home screen entry is already known.
-          - build: stable
-            form: atv
+          - { build: stable, form: tv }
+          - { build: stable, form: atv }
+          - { build: stable, form: old }
+          - { build: stable, app: anistream }
         include:
           - form: phone
             api: 35
@@ -119,6 +150,12 @@ jobs:
             target: android-tv
             arch: x86
             profile: tv_1080p
+          # The oldest Android the apps allow (7.0): does the release build's player run.
+          - form: old
+            api: 24
+            target: google_apis
+            arch: x86_64
+            profile: pixel_2
     steps:
       - uses: actions/checkout@v7
 
@@ -138,25 +175,12 @@ jobs:
           gh release download "v$version" --repo "$repo" --pattern "$apk-v$version.apk" --output apks/current.apk
           gh release download "v$previous" --repo "$repo" --pattern "$apk-v$previous.apk" --output apks/previous.apk
 
-      - name: Get the coming CineStream build
-        if: matrix.build == 'next' && matrix.app == 'cine'
+      - name: Get the coming build
+        if: matrix.build == 'next'
         uses: actions/download-artifact@v7
         with:
-          name: cine-next-apks
+          name: next-apks-${{ matrix.app }}
           path: apks
-
-      # AniStream's build workflow already made a signed, unpublished file of the coming version.
-      - name: Get the coming AniStream build
-        if: matrix.build == 'next' && matrix.app == 'anistream'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          read -r repo apk version next run < <(node -p "const t=require('./device-tests/targets.json').anistream; [t.repo,t.apk,t.version,t.next.version,t.next.run].join(' ')")
-          mkdir apks
-          gh release download "v$version" --repo "$repo" --pattern "$apk-v$version.apk" --output apks/previous.apk
-          gh run download "$run" --repo "$repo" --name "$apk-v$next-APK" --dir next
-          cp "next/$apk-v$next.apk" apks/current.apk
 
       - name: Make the test stream (3 minutes, two qualities, with a running clock)
         run: |
