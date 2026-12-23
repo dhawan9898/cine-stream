@@ -698,6 +698,7 @@ async function player() {
 
 const FILM = /his girl friday/i;
 const SWITCHES = ['Autoplay Next Episode', 'Reduce Motion'];
+const waitForSwitches = () => page.waitFor(`!!document.querySelector('${activePane} [role="switch"]')`, 30_000, 'the settings switches');
 const SEEDS = 20;
 const seededTitle = n => `Device Test Anime ${String(n).padStart(2, '0')}`;
 
@@ -706,6 +707,7 @@ async function seed() {
   const had = { list: false, history: false, download: false, marker: true };
   await page.eval(`(localStorage.setItem('devicetest_marker', 'kept'), true)`);
   await goTab('Settings');
+  await waitForSwitches();
   had.settings = {};
   for (const label of SWITCHES) {
     const sw = `${activePane} [role="switch"][aria-label="${label}"]`;
@@ -782,6 +784,7 @@ async function kept(had, run) {
   if (had.list && !(await section('My List')).toLowerCase().includes(had.listTitle.toLowerCase())) lost.push('My List');
   if (had.download && !(CINE ? FILM : new RegExp(seededTitle(1), 'i')).test(await section('Downloads'))) lost.push('the download');
   await goTab('Settings');
+  await waitForSwitches();
   for (const [label, value] of Object.entries(had.settings ?? {})) {
     const now = await page.eval(`document.querySelector('${activePane} [role="switch"][aria-label="${label}"]')?.getAttribute('aria-checked') ?? 'missing'`);
     if (now !== value) lost.push(`the "${label}" setting (${value} before, ${now} after)`);
@@ -884,7 +887,15 @@ async function updates() {
       await start({ fresh: true });
       await dismissFirstRun();
       await waitForHome();
-      await kept(had, run);
+      try { await kept(had, run); } catch (e) {
+        if (!/connection closed/i.test(e.message)) throw e;
+        const alive = pid(PKG);
+        await attach();
+        notes.push(`update: the test lost the page on the ${run} start (app process ${alive || 'gone'}, on screen: ${screenText().slice(0, 120)}); looked again`);
+        had.note = `${had.note || ''} the test had to reattach on the ${run} start (process ${alive || 'gone'})`;
+        await waitForHome().catch(() => undefined);
+        await kept(had, run);
+      }
     }
     return `now ${installedVersion(PKG).name}; kept across two starts: ${Object.entries(had).filter(([, v]) => v).map(([k, v]) => k === 'settings' ? `settings (${Object.keys(v).join(', ') || 'none changed'})` : k).join(', ')}${had.note ? ` (${had.note})` : ''}`;
   };

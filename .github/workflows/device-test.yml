@@ -125,7 +125,8 @@ jobs:
         app: [cine, anistream]
         form: [phone]
         build: [next]
-        # The fourth round: only the player checks my test got wrong (leaving, the small window, seek bar).
+        # The fourth round: the checks my test got wrong (leaving the player, the small window, the seek bar,
+        # settings after an update).
         include:
           - form: phone
             api: 35
@@ -208,7 +209,7 @@ jobs:
           ram-size: 3072M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }} --build ${{ matrix.build }} --only install,launch,home,player,memory
+          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }} --build ${{ matrix.build }} --only install,launch,home,player,update,memory
 
       - name: Print the results into the log
         if: always()
