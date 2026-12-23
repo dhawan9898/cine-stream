@@ -95,6 +95,19 @@ const interleave = (a: MediaItem[], b: MediaItem[]): MediaItem[] => {
   return out;
 };
 
+/**
+ * One page from one or two requests (films, shows). A side that fails is left out, but when nothing
+ * is left and something failed, that is an error: an empty page would end the list for good.
+ */
+export async function mixedPage(requests: Promise<MediaItem[]>[]): Promise<MediaItem[]> {
+  const results = await Promise.allSettled(requests);
+  const lists = results.map(r => (r.status === 'fulfilled' ? r.value : []));
+  const page = lists.length === 2 ? interleave(lists[0], lists[1]) : (lists[0] ?? []);
+  const failure = results.find(r => r.status === 'rejected');
+  if (page.length === 0 && failure) throw failure.reason;
+  return page;
+}
+
 // A browse source for a category, optionally narrowed to a language (so
 // "Telugu" + "Action" gives Telugu action) and to movies or TV.
 export function categorySource(category: Category, filter: TypeFilter = 'all', opts: { language?: Category; title?: string } = {}): BrowseSource {
@@ -106,13 +119,8 @@ export function categorySource(category: Category, filter: TypeFilter = 'all', o
     key: `cat-${filter}-${category.key}${opts.language ? `-${opts.language.key}` : ''}`,
     title: opts.title ?? (category.group === 'language' && filter === 'all' ? `${base} Movies & Shows` : `${base}${suffix}`),
     category: { key: category.key, filter },
-    load: async (page: number, sortBy: SortBy) => {
-      const lists = await Promise.all(
-        kinds.map(type =>
-          discoverMedia({ type, genres: (type === 'movie' ? category.movie : category.tv) || undefined, language, page, sortBy }).catch(() => [] as MediaItem[])
-        )
-      );
-      return lists.length === 2 ? interleave(lists[0], lists[1]) : (lists[0] ?? []);
-    }
+    load: (page: number, sortBy: SortBy) => mixedPage(
+      kinds.map(type => discoverMedia({ type, genres: (type === 'movie' ? category.movie : category.tv) || undefined, language, page, sortBy }))
+    )
   };
 }

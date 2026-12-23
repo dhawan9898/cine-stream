@@ -6,6 +6,7 @@ import {
   clearWatchHistory,
   getBookmarks,
   getWatchHistory,
+  isEpisodeFinished,
   removeWatchHistory,
   subscribeLibraryChanges,
   type WatchHistoryItem
@@ -16,6 +17,8 @@ import { DownloadsList } from '../components/DownloadsList.tsx';
 import { useDownloads } from '../services/useDownloads.ts';
 import type { DownloadRecord } from '../services/downloadService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
+import { removeWithUndo } from 'streamkit/core/undo.ts';
+import { usePendingRemovalKey } from 'streamkit/ui/UndoToast.tsx';
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '../services/hapticsService.ts';
 import { EmptyState } from 'streamkit/ui/EmptyState.tsx';
 import { imageSrcSet } from '../services/tmdb.ts';
@@ -27,7 +30,12 @@ interface LibraryScreenProps {
   onPlayDownload: (record: DownloadRecord) => void;
   // Empty lists offer a way to fill them: Home.
   onBrowse?: () => void;
+  // Goes up each time Downloads should be shown.
+  showDownloads?: number;
 }
+
+// Titles shown at first, and added by each "Show more".
+const PAGE = 60;
 
 const historyToMedia = (item: WatchHistoryItem): MediaItem => ({
   id: item.id,
@@ -41,12 +49,20 @@ const historyToMedia = (item: WatchHistoryItem): MediaItem => ({
 });
 
 
-export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSelectMedia, onPlayDownload, onBrowse }) => {
+export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSelectMedia, onPlayDownload, onBrowse, showDownloads = 0 }) => {
   const [tab, setTab] = useState<'history' | 'list' | 'downloads'>('history');
+  const [shownFor, setShownFor] = useState(0);
+  if (showDownloads !== shownFor) {
+    setShownFor(showDownloads);
+    setTab('downloads');
+  }
+  const [visible, setVisible] = useState(PAGE);
   const downloadedCount = useDownloads().filter(d => d.state === 'completed').length;
   const [history, setHistory] = useState<WatchHistoryItem[]>(() => getWatchHistory());
   const [list, setList] = useState<MediaItem[]>(() => getBookmarks());
   const [confirming, setConfirming] = useState(false);
+  const removing = usePendingRemovalKey();
+  const shownHistory = history.filter(h => removing !== `${h.type}-${h.id}`);
 
   useEffect(() => subscribeLibraryChanges(() => {
     setHistory(getWatchHistory());
@@ -86,7 +102,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
           <button onClick={() => { hapticLight(); setTab('history'); }} role="tab" id="lib-tab-history" aria-selected={tab === 'history'} aria-controls="lib-panel" className={`interactive seg-pill ${tab === 'history' ? 'active' : ''}`}>
             <Clock size={16} />
             <span className="seg-label">History</span>
-            {history.length > 0 && <span className="seg-count">{history.length}</span>}
+            {shownHistory.length > 0 && <span className="seg-count">{shownHistory.length}</span>}
           </button>
           <button onClick={() => { hapticLight(); setTab('list'); }} role="tab" id="lib-tab-list" aria-selected={tab === 'list'} aria-controls="lib-panel" className={`interactive seg-pill ${tab === 'list' ? 'active' : ''}`}>
             <Bookmark size={16} />
@@ -105,11 +121,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
         {tab === 'downloads' ? (
           <DownloadsList onPlay={onPlayDownload} />
         ) : tab === 'history' ? (
-          history.length === 0 ? (
+          shownHistory.length === 0 ? (
             <EmptyState icon={<Clock size={40} color="var(--accent-primary)" />} title="No watch history" text="Movies and episodes you stream will appear here so you can easily resume." action={onBrowse ? { label: 'Find something to watch', onClick: onBrowse } : undefined} />
           ) : (
             <div className="tab-panel" style={{ display: 'flex', flexDirection: 'column' }}>
-              {history.map(item => (
+              {shownHistory.slice(0, visible).map(item => (
                 <div
                   key={`${item.type}-${item.id}`}
                   role="button"
@@ -127,11 +143,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
                   <div className="media-row-text">
                     <h3>{item.title}</h3>
                     <p className="status">
-                      {item.type === 'tv' && item.season ? `S${item.season} E${item.episode} · ` : ''}{Math.round(item.progressPercent)}% watched
+                      {item.type === 'tv' && item.season ? `S${item.season} E${item.episode} · ` : ''}{item.type === 'tv' && isEpisodeFinished(item) ? 'Watched, plays the next one' : `${Math.round(item.progressPercent)}% watched`}
                     </p>
                   </div>
                   <button
-                    onClick={(e) => { e.stopPropagation(); hapticLight(); removeWatchHistory(item.id, item.type); }}
+                    onClick={(e) => { e.stopPropagation(); hapticLight(); removeWithUndo({ key: `${item.type}-${item.id}`, label: item.title, commit: () => removeWatchHistory(item.id, item.type) }); }}
                     className="interactive glass-pill"
                     aria-label={`Remove ${item.title} from history`}
                     style={{ width: '32px', height: '32px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', color: 'var(--text-muted)', flexShrink: 0 }}
@@ -140,6 +156,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
                   </button>
                 </div>
               ))}
+              {shownHistory.length > visible && (
+                <button onClick={() => { hapticLight(); setVisible(n => n + PAGE); }} className="interactive glass-pill" style={{ alignSelf: 'center', minHeight: '44px', margin: '12px 0', padding: '0 20px', borderRadius: 'var(--radius-full)', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Show more
+                </button>
+              )}
             </div>
           )
         ) : list.length === 0 ? (

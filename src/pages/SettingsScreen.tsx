@@ -1,8 +1,8 @@
 // SettingsScreen.tsx - Laid out like AniStream's and Mangapill's: Appearance, Playback, Sources,
 // Downloads, Haptic Feedback, Data, About (with updates and stream diagnostics).
 import React, { useState, useEffect, useRef } from 'react';
-import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical, ShieldCheck, Stethoscope } from 'lucide-react';
-import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows } from 'streamkit/ui/Settings.tsx';
+import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical, ShieldCheck, Stethoscope, Wifi } from 'lucide-react';
+import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows, AdvancedSettings } from 'streamkit/ui/Settings.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, saveUserPreferences, getWatchHistory, getEpisodeLogCount, exportBackup, importBackup, subscribeLibraryChanges } from '../services/historyService.ts';
 import { Capacitor } from '@capacitor/core';
@@ -13,6 +13,8 @@ import { clearAllCaches } from '../services/cacheService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
 import { getGlassStyle, setGlassStyle } from '../services/glassService.ts';
 import { getHapticSettings, saveHapticSettings, hapticLight, hapticMedium, hapticSelection, hapticToggle, type HapticIntensity } from '../services/hapticsService.ts';
+import { getDownloadSettings, setDownloadSettings } from '../services/downloadService.ts';
+import { STORAGE_LIMITS } from 'streamkit/core/downloadQueue.ts';
 import { checkForUpdate, getUpdateChannel, installUpdate, openUpdate, setUpdateChannel } from '../services/updateService.ts';
 import { testJellyfinConnection, streamStoreSize, clearTimings, formatTimingReport, summarize, getNetMirrorSession, sessionExpiresAt, verifyNetMirror, forgetNetMirrorSession } from '../providers/index.ts';
 import { getReduceMotion, setReduceMotion } from 'streamkit/core/motion.ts';
@@ -20,7 +22,7 @@ import { clearDismissed, getDismissed } from 'streamkit/core/dismissed.ts';
 import { NOT_INTERESTED_KEY } from '../services/suggestionPrefs.ts';
 import { SourceStatusList } from 'streamkit/ui/SourceStatusList.tsx';
 import { stateFromCounts, type SourceStatusRow } from 'streamkit/core/sourceStatus.ts';
-import { clearRecentProblems, recentProblems } from '../services/errorReporter.ts';
+import { clearRecentProblems, errorReportsOn, recentProblems, setErrorReportsOn } from '../services/errorReporter.ts';
 import { getYouTubeKey, setYouTubeKey } from '../services/youtubeKey.ts';
 import { ProviderHealthCheck } from '../components/ProviderHealthCheck.tsx';
 
@@ -114,10 +116,19 @@ export const SettingsScreen: React.FC = () => {
 
   // Keep counts in sync whenever history or bookmarks change across tabs/player
   useEffect(() => {
+    let jellyfinUrl = getUserPreferences().jellyfinUrl;
     return subscribeLibraryChanges(() => {
       setHistoryCount(getWatchHistory().length);
       setEpisodeCount(getEpisodeLogCount());
       setBookmarkCount(getBookmarks().length);
+      // Settings can change on another device while this screen is open.
+      const next = getUserPreferences();
+      setPrefs(next);
+      setTheme(getSavedTheme());
+      // An address being typed is left alone.
+      const before = jellyfinUrl;
+      jellyfinUrl = next.jellyfinUrl;
+      setJfUrl(typed => (typed === before ? next.jellyfinUrl : typed));
     });
   }, []);
 
@@ -234,10 +245,16 @@ export const SettingsScreen: React.FC = () => {
   const toggle = (on: boolean, change: () => void) => () => { hapticToggle(!on); change(); };
   const [reduceMotion, setReduceMotionState] = useState(getReduceMotion);
   const [betaUpdates, setBetaUpdates] = useState(() => getUpdateChannel() === 'beta');
+  const [downloadSettings, setDownloadState] = useState(getDownloadSettings);
+  const changeDownloads = (patch: { wifiOnly?: boolean; limitGb?: number }) => {
+    void setDownloadSettings(patch);
+    setDownloadState(getDownloadSettings());
+  };
   const [notInterested, setNotInterested] = useState(() => getDismissed(NOT_INTERESTED_KEY).size);
   const [showSources, setShowSources] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
   const [problems, setProblems] = useState(recentProblems);
+  const [reports, setReports] = useState(errorReportsOn);
   const inputStyle: React.CSSProperties = { width: '100%', padding: '10px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', background: 'var(--bg-elevated, rgba(255,255,255,0.06))', color: 'var(--text-primary)', fontSize: '14px' };
 
   return (
@@ -303,58 +320,16 @@ export const SettingsScreen: React.FC = () => {
         <SettingsSection title="Sources">
           <SettingsRow
             first
-            icon={<Activity size={18} />}
-            title="Source Status"
-            hint="Which sources gave streams lately, and how fast"
-            onClick={() => { hapticLight(); setTimings(summarize()); setShowSources(v => !v); }}
-            trailing={showSources ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
-          />
-          {showSources && <SourceStatusList rows={sourceRows(timings)} />}
-          <SettingsRow
-            icon={<Stethoscope size={18} />}
-            title="Provider Health Check"
-            hint="Test every provider with a title: qualities, audio, server speed"
-            onClick={() => { hapticLight(); setShowHealthCheck(v => !v); }}
-            trailing={showHealthCheck ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
-          />
-          {showHealthCheck && <ProviderHealthCheck />}
-          <SettingsRow
-            icon={<AlertTriangle size={18} />}
-            title="Recent Problems"
-            hint="What failed lately, kept on this device"
-            onClick={() => { hapticLight(); setProblems(recentProblems()); setShowProblems(v => !v); }}
-            trailing={<RowValue>{problems.length === 0 ? 'None' : problems.length}</RowValue>}
-          />
-          {showProblems && (
-            <div style={{ padding: '0 16px 14px' }}>
-              {problems.length === 0 ? (
-                <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Nothing has gone wrong lately.</p>
-              ) : (
-                <>
-                  {problems.slice(0, 10).map(p => (
-                    <div key={`${p.kind}-${p.at}`} style={{ padding: '6px 0', borderBottom: '1px solid var(--border-subtle)' }}>
-                      <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{new Date(p.at).toLocaleString()} · {p.kind}{p.count > 1 ? ` · ${p.count}×` : ''}</div>
-                      <div style={{ fontSize: '13px', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{p.message}</div>
-                    </div>
-                  ))}
-                  <button onClick={() => { hapticLight(); clearRecentProblems(); setProblems([]); }} className="interactive glass-pill" style={{ marginTop: '10px', padding: '7px 14px', borderRadius: 'var(--radius-full)', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    Clear
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-          <SettingsRow
             icon={<Film size={18} />}
             title="YouTube Films"
-            hint={ytKey ? 'On: full films from official channels' : 'Free full films from official channels. Needs your own free key'}
+            hint={ytKey ? 'On: full films from official channels' : 'Full films from studios and official channels. Your own free key finds more'}
             onClick={() => { hapticLight(); setShowYouTube(v => !v); }}
             trailing={showYouTube ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
           />
           {showYouTube && (
             <div style={{ padding: '0 16px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <p style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                Film pages then show &quot;Free on YouTube&quot; when Goldmines, Shemaroo or another official channel has the full film.
+                Films on the app&apos;s own list show &quot;Free on YouTube&quot; without a key. With one, the app also searches Goldmines, Shemaroo and other official channels.
                 Turn on <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-primary)' }}>YouTube Data API v3</a> in
                 Google Cloud, create an <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-primary)' }}>API key</a> and
                 paste it here. The key stays on this device. It looks up 100 new films a day.
@@ -424,6 +399,20 @@ export const SettingsScreen: React.FC = () => {
             options={DOWNLOAD_QUALITIES}
             value={prefs.downloadQuality || '720'}
             onSelect={(q: string) => { hapticSelection(); update({ downloadQuality: q as '1080' | '720' | '480' }); }}
+          />
+          <SettingsRow
+            icon={<Wifi size={18} />}
+            title="Download on Wi-Fi Only"
+            hint="Downloads wait for Wi-Fi instead of using mobile data"
+            onClick={toggle(downloadSettings.wifiOnly, () => changeDownloads({ wifiOnly: !downloadSettings.wifiOnly }))}
+            trailing={<Switch on={downloadSettings.wifiOnly} label="Download on Wi-Fi Only" />}
+          />
+          <ChoiceRow
+            title="Storage Limit"
+            hint="Downloads pause when they take up this much space"
+            options={STORAGE_LIMITS}
+            value={String(downloadSettings.limitGb)}
+            onSelect={v => { hapticSelection(); changeDownloads({ limitGb: Number(v) }); }}
           />
         </SettingsSection>
 
@@ -499,17 +488,19 @@ export const SettingsScreen: React.FC = () => {
             onClick={() => { hapticLight(); setConfirmingBookmarks(true); }}
             trailing={<RowValue>{bookmarkCount}</RowValue>}
           />
-          {crashReport && (
-            <SettingsRow
-              danger
-              icon={<Bug size={18} />}
-              title={crashCopied ? 'Crash report copied' : 'Copy Last Crash Report'}
-              hint="The app closed unexpectedly earlier. Copies what happened for the developer."
-              onClick={() => void handleCopyClearCrash()}
-            />
-          )}
           {backupStatus && <SettingsNote>{backupStatus}</SettingsNote>}
           <input ref={fileInputRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleImportFile} />
+        </SettingsSection>
+
+        <SettingsSection title="Privacy">
+          <SettingsRow
+            first
+            icon={<ShieldCheck size={18} />}
+            title="Send Error Reports"
+            hint="Tells the developer what failed, without titles or your account"
+            onClick={toggle(reports, () => { setErrorReportsOn(!reports); setReports(!reports); })}
+            trailing={<Switch on={reports} label="Send Error Reports" />}
+          />
         </SettingsSection>
 
         <SettingsSection title="About">
@@ -543,6 +534,53 @@ export const SettingsScreen: React.FC = () => {
             title="Disclaimer"
             hint="CineStream does not host any media. Metadata from TMDB; this product uses the TMDB API but is not endorsed or certified by TMDB."
           />
+        </SettingsSection>
+
+        <AdvancedSettings hint="Source checks, problem logs and timings" onTap={hapticLight}>
+        <SettingsSection title="Troubleshooting">
+          <SettingsRow
+            first
+            icon={<Activity size={18} />}
+            title="Source Status"
+            hint="Which sources gave streams lately, and how fast"
+            onClick={() => { hapticLight(); setTimings(summarize()); setShowSources(v => !v); }}
+            trailing={showSources ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
+          />
+          {showSources && <SourceStatusList rows={sourceRows(timings)} />}
+          <SettingsRow
+            icon={<Stethoscope size={18} />}
+            title="Provider Health Check"
+            hint="Test every provider with a title: qualities, audio, server speed"
+            onClick={() => { hapticLight(); setShowHealthCheck(v => !v); }}
+            trailing={showHealthCheck ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
+          />
+          {showHealthCheck && <ProviderHealthCheck />}
+          <SettingsRow
+            icon={<AlertTriangle size={18} />}
+            title="Recent Problems"
+            hint="What failed lately, kept on this device"
+            onClick={() => { hapticLight(); setProblems(recentProblems()); setShowProblems(v => !v); }}
+            trailing={<RowValue>{problems.length === 0 ? 'None' : problems.length}</RowValue>}
+          />
+          {showProblems && (
+            <div style={{ padding: '0 16px 14px' }}>
+              {problems.length === 0 ? (
+                <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Nothing has gone wrong lately.</p>
+              ) : (
+                <>
+                  {problems.slice(0, 10).map(p => (
+                    <div key={`${p.kind}-${p.at}`} style={{ padding: '6px 0', borderBottom: '1px solid var(--border-subtle)' }}>
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{new Date(p.at).toLocaleString()} · {p.kind}{p.count > 1 ? ` · ${p.count}×` : ''}</div>
+                      <div style={{ fontSize: '13px', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{p.message}</div>
+                    </div>
+                  ))}
+                  <button onClick={() => { hapticLight(); clearRecentProblems(); setProblems([]); }} className="interactive glass-pill" style={{ marginTop: '10px', padding: '7px 14px', borderRadius: 'var(--radius-full)', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    Clear
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           <SettingsRow
             icon={<Activity size={18} />}
             title="Stream Diagnostics"
@@ -586,7 +624,17 @@ export const SettingsScreen: React.FC = () => {
             </div>
           </div>
           )}
+          {crashReport && (
+            <SettingsRow
+              danger
+              icon={<Bug size={18} />}
+              title={crashCopied ? 'Crash report copied' : 'Copy Last Crash Report'}
+              hint="The app closed unexpectedly earlier. Copies what happened for the developer."
+              onClick={() => void handleCopyClearCrash()}
+            />
+          )}
         </SettingsSection>
+        </AdvancedSettings>
       </div>
 
       <ConfirmModal

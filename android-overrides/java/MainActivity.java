@@ -32,6 +32,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(WidgetPlugin.class);
         registerPlugin(SiteSessionPlugin.class);
         registerPlugin(FullScreenPlugin.class);
+        registerPlugin(LibraryStorePlugin.class);
+        registerPlugin(LimitedHttpPlugin.class);
         super.onCreate(savedInstanceState);
         RendererRecovery.install(this);
         // Opened from a Continue watching widget row: show that title (not again when recreated).

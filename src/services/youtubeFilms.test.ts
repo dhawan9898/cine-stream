@@ -1,12 +1,13 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import list from './youtubeFilmList.json' with { type: 'json' };
 
 const store = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = {
   getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); },
   removeItem: (k: string) => { store.delete(k); }, key: (i: number) => [...store.keys()][i] ?? null, get length() { return store.size; }
 };
-const { filmsAmong, findYouTubeFilms, minutesOf, testYouTubeKey } = await import('./youtubeFilms.ts');
+const { filmsAmong, findYouTubeFilms, listedYouTubeFilms, minutesOf, testYouTubeKey, withListed } = await import('./youtubeFilms.ts');
 const { getYouTubeKey, saveYouTubePosition, setYouTubeKey, youTubePosition } = await import('./youtubeKey.ts');
 const { exportBackup } = await import('./historyService.ts');
 
@@ -117,4 +118,32 @@ test('resumes a film, but not from its first minute or its end credits', () => {
   assert.equal(youTubePosition('hindidubbed'), 1200);
   saveYouTubePosition('hindidubbed', 6900, 7000);
   assert.equal(youTubePosition('hindidubbed'), 0);
+});
+
+test('a film on the list needs no key and no request, its own language comes first', async () => {
+  youTube(() => { throw new Error('no request expected'); });
+  const id = Number(Object.keys(list).find(k => new Set(list[k as keyof typeof list].map(f => f[1])).size > 1));
+  const last = list[String(id) as keyof typeof list].at(-1)!;
+  const films = await listedYouTubeFilms(id, String(last[1]));
+  assert.equal(films[0].language, last[1]);
+  assert.deepEqual(await listedYouTubeFilms(999999999), []);
+  assert.equal(asked.length, 0);
+});
+
+test('listed uploads join a search result once, and stand in for a failed search', () => {
+  const film = (videoId: string) => ({ videoId, language: 'hi', minutes: 120, channel: 'Studio' });
+  assert.deepEqual(withListed({ films: [film('a')] }, [film('a'), film('b')])?.films.map(f => f.videoId), ['a', 'b']);
+  assert.deepEqual(withListed({ films: [], problem: 'limit' }, [film('b')]), { films: [film('b')] });
+  assert.equal(withListed(null, []), null);
+});
+
+test('every entry on the list is complete', () => {
+  for (const [id, films] of Object.entries(list)) {
+    assert.match(id, /^\d+$/);
+    for (const [video, language, minutes, channel] of films) {
+      assert.match(String(video), /^[\w-]{11}$/, `film ${id}`);
+      assert.match(String(language), /^[a-z]{2,3}$/, `film ${id}`);
+      assert.ok(Number(minutes) >= 40 && channel, `film ${id}`);
+    }
+  }
 });

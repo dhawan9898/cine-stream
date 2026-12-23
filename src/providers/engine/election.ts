@@ -135,11 +135,16 @@ export function elect(streams: ExtractedStream[], ctx: ElectionContext): Extract
   return [...streams].sort((a, b) => compareStreams(a, b, ctx) || a.url.localeCompare(b.url))[0] ?? null;
 }
 
+/** A list of free films, each checked to be the right one: 720p from it needs no comparison. */
+const CHECKED_LISTS = new Set(['publicdomain']);
+
 /**
  * Nothing found later is worth waiting for: an original print of 1080p or more (unknown height counts)
- * that has the title's language, or is not known to lack it (always, for English titles).
+ * that has the title's language, or is not known to lack it (always, for English titles); or a film from
+ * the checked free list in 720p or more.
  */
 export function isGoodEnough(s: ExtractedStream, wanted: string | undefined): boolean {
+  if (CHECKED_LISTS.has(s.serverId ?? '') && (streamHeight(s) ?? 0) >= 720) return true;
   if (printOf(s) !== 'original' || (streamHeight(s) ?? 1080) < 1080) return false;
   return languageRank(s, wanted) === 0 || !wanted || wanted === 'English';
 }

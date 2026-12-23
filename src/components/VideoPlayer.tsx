@@ -1,7 +1,10 @@
 // VideoPlayer.tsx - Background stream resolution engine with dual ExoPlayer/WebPlayer (direct streams only, never iframes)
 import { reportError } from '../services/errorReporter.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, WifiOff, PlayCircle, AlertTriangle } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { PlayerMessage, PlayerPill } from 'streamkit/player/PlayerMessage.tsx';
+import { playerSleep } from 'streamkit/player/sleepTimer.ts';
+import { isOnline, playbackProblem } from 'streamkit/player/playbackProblem.ts';
 import { StreamLoading } from './StreamLoading.tsx';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { getTVSeasonEpisodes, type MediaItem, type EpisodeItem } from '../services/tmdb.ts';
@@ -10,8 +13,9 @@ import { subtitlesForPlayer, applyPreferredQuality, chooseStartAudio } from '../
 import { getResumePositionMs, getUserPreferences, saveWatchProgress } from '../services/historyService.ts';
 import { rememberAudioChoice, rememberSubtitleChoice } from '../services/playerChoices.ts';
 import { openNativeExoPlayer } from '../services/nativePlayer.ts';
-import { ExoPlayerPlugin } from '../plugins/exoPlayerPlugin.ts';
+import { ExoPlayerPlugin, type PlayEpisodeOption } from '../plugins/exoPlayerPlugin.ts';
 import { findCompletedDownload } from '../services/downloadService.ts';
+import { nextInSeason, nextSeasonEpisodes, tmdbEpisodes } from '../services/nextEpisode.ts';
 import type { StreamSource, EpisodeItem as PlayerEpisode } from './WebPlayer.tsx';
 // The web player (and hls.js, ~600 kB) loads only when a stream plays in the WebView: on the phone the
 // native player plays it, and parsing hls.js there cost memory and time on every first open.
@@ -29,9 +33,24 @@ interface VideoPlayerProps {
   episodeList?: EpisodeItem[];
   onBack: () => void;
   onSelectEpisode?: (ep: EpisodeItem) => void;
+  /** Called before onBack when the viewer wants their downloads instead. */
+  onOpenDownloads?: () => void;
 }
 
 const isNative = Capacitor.isNativePlatform();
+const NO_EPISODES: EpisodeItem[] = [];
+const isEpisode = (at: { season?: number; episode?: number } | null, season: number, episode: number): boolean =>
+  at?.season === season && at.episode === episode;
+
+/** The native player's episode list: number, title, description and thumbnail of every episode. */
+const forNativePlayer = (list: EpisodeItem[]): PlayEpisodeOption[] =>
+  list.map(e => ({ id: String(e.id), number: String(e.episodeNumber), title: e.name || undefined, synopsis: e.overview || undefined, thumbnail: e.still || undefined }));
+
+/** "S2:", as the native player labels a season, back to 2. */
+const seasonOf = (prefix: string | undefined): number | undefined => {
+  const n = parseInt((prefix ?? '').replace(/\D/g, ''), 10);
+  return Number.isNaN(n) ? undefined : n;
+};
 
 function isDirectVideoUrl(url: string): boolean {
   if (!url) return false;
@@ -47,6 +66,8 @@ function isDirectVideoUrl(url: string): boolean {
 // How long a resolved stream waits for the season's episode list before the native player is
 // started without one (it then has no episode picker / next episode for this episode).
 const EPISODE_LIST_WAIT_MS = 2500;
+// The same wait when nothing is held up by it: the episode is playing already.
+const LIST_WAIT_WHILE_PLAYING_MS = 30_000;
 const NO_PLAYABLE_STREAM = "This server didn't return a playable stream. Try another server.";
 
 // Longest a stream lookup may keep the loading page up (the lookup's own deadline is about 14 s).
@@ -76,10 +97,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   episode = 1,
   episodeList = [],
   onBack,
-  onSelectEpisode
+  onSelectEpisode,
+  onOpenDownloads
 }) => {
   const isSeries = media.mediaType === 'tv';
   const [source, setSource] = useState<ResolvedStream | null>(null);
+  // The web player's sleep timer lasts from episode to episode, and ends with the player.
+  useEffect(() => () => playerSleep.cancel(), []);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<number>(0);
@@ -91,6 +115,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // Bumped by every pick in the native Servers tile: picking a server again after it failed must ask again.
   const [serverPicks, setServerPicks] = useState<number>(0);
   const show = { type: media.mediaType, id: media.id };
+  const art = media.backdrop || media.poster || undefined;
   // Where the stream now loaded should start (the web player reads it; native gets it with play()).
   const [startMs, setStartMs] = useState<number>(0);
   const sourceRef = useRef<ResolvedStream | null>(null);
@@ -120,9 +145,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // Holds the resume position requested by ExoPlayerActivity when an HTTP error triggers a fresh reload
   const reloadResumeMsRef = useRef<number | null>(null);
   // Tracks when ExoPlayerActivity already started a prefetched next episode on its own
-  const nativePrefetchStartedEpRef = useRef<number | null>(null);
+  const nativePrefetchStartedEpRef = useRef<{ season: number; episode: number } | null>(null);
   // Stores the prefetched stream so the correct server is attributed if it fails or starts
-  const prefetchedSourceRef = useRef<{ episode: number; source: ResolvedStream } | null>(null);
+  const prefetchedSourceRef = useRef<{ season: number; episode: number; source: ResolvedStream } | null>(null);
 
   // Immediately open native ExoPlayer window when mounted on Android
   useEffect(() => {
@@ -130,14 +155,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     // The player moved to this episode by itself (a prefetched next episode, see nextEpisodeStarted) and is
     // already playing it: opening it in its loading state again paused it on a spinner that no stream
     // would ever replace (the lookup below is skipped for this case).
-    if (nativePrefetchStartedEpRef.current === episode) return;
+    if (isEpisode(nativePrefetchStartedEpRef.current, season, episode)) return;
     ExoPlayerPlugin.open({
       title: media.title,
       episode: isSeries ? String(episode) : '1',
       seasonPrefix: isSeries ? `S${season}:` : '',
-      mode: langMode
+      mode: langMode,
+      art
     }).catch(() => {});
-  }, [media.title, isSeries, season, episode, langMode]);
+  }, [media.title, art, isSeries, season, episode, langMode]);
 
   // Ensure episode list is available even when playback starts directly from Home or Library
   useEffect(() => {
@@ -166,22 +192,36 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     return fetchedEpisodes.filter(e => e.seasonNumber === season);
   }, [isSeries, episodeList, fetchedEpisodes, season]);
 
-  // The native player's episode list: number, title, description and thumbnail of every episode.
-  const playerEpisodes = useMemo(
-    () => episodes.map(e => ({ id: String(e.id), number: String(e.episodeNumber), title: e.name || undefined, synopsis: e.overview || undefined, thumbnail: e.still || undefined })),
-    [episodes]
-  );
-  const hasNextEpisode = isSeries && episodes.some(e => e.episodeNumber === episode + 1);
+  const playerEpisodes = useMemo(() => forNativePlayer(episodes), [episodes]);
+
+  // On the last episode of a season the next one is the first of the next season. Looked up from the
+  // episode before it, so the player knows by the time it is needed.
+  const [nextSeason, setNextSeason] = useState<{ key: string; episodes: EpisodeItem[] }>({ key: '', episodes: [] });
+  const nearSeasonEnd = isSeries && episodes.length > 0 && episodes.filter(e => e.episodeNumber > episode).length <= 1;
+  const seasonKey = `${media.id}|${season}`;
+  const nextSeasonKnown = nextSeason.key === seasonKey;
+  useEffect(() => {
+    if (!nearSeasonEnd || nextSeasonKnown) return;
+    let cancelled = false;
+    nextSeasonEpisodes(tmdbEpisodes(media.id), season)
+      .then(list => { if (!cancelled) setNextSeason({ key: seasonKey, episodes: list }); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // `episode`: a lookup that failed on the last episode but one is made again on the last.
+  }, [nearSeasonEnd, nextSeasonKnown, media.id, season, episode, seasonKey]);
+  const followingSeason = nextSeasonKnown ? nextSeason.episodes : NO_EPISODES;
+  const upNext = !isSeries || episodes.length === 0 ? undefined : nextInSeason(episodes, season, episode) ?? followingSeason[0];
+  const hasNextEpisode = upNext !== undefined;
 
   // The stream lookup below must not depend on the episode list: the list often arrives after the
   // stream, and re-running the lookup then handed the same stream to the player a second time,
   // which restarted playback from the old resume point. The hand-off reads the list from here
   // instead, waiting briefly for it when it is still on its way.
   const listReady = !isSeries || episodeList.some(e => e.seasonNumber === season) || listSettledFor === `${media.id}|${season}`;
-  const listRef = useRef({ episodes, playerEpisodes, hasNextEpisode, ready: listReady });
+  const listRef = useRef({ episodes, playerEpisodes, followingSeason, ready: listReady });
   const listWaitersRef = useRef<(() => void)[]>([]);
   useEffect(() => {
-    listRef.current = { episodes, playerEpisodes, hasNextEpisode, ready: listReady };
+    listRef.current = { episodes, playerEpisodes, followingSeason, ready: listReady };
     if (listReady) listWaitersRef.current.splice(0).forEach(done => done());
   });
   const episodeListForHandOff = useCallback(async (maxWaitMs: number) => {
@@ -219,40 +259,41 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   // Track watch progress
-  const saveProgress = useCallback((positionMs: number, durationMs: number, epOverride?: number) => {
+  const saveProgress = useCallback((positionMs: number, durationMs: number, epOverride?: number, seasonOverride?: number) => {
     notePlaying(positionMs);
     if (durationMs <= 0) return;
     const activeEp = epOverride ?? episode;
-    const epData = episodes.find(e => e.episodeNumber === activeEp);
+    const activeSeason = seasonOverride ?? season;
+    const epData = [...episodes, ...followingSeason].find(e => e.seasonNumber === activeSeason && e.episodeNumber === activeEp);
     saveWatchProgress({
       media,
-      season: isSeries ? season : undefined,
+      season: isSeries ? activeSeason : undefined,
       episode: isSeries ? activeEp : undefined,
       episodeName: epData?.name,
       progressPercent: (positionMs / durationMs) * 100,
       positionMs,
       durationMs
     });
-  }, [media, season, episode, isSeries, episodes]);
+  }, [media, season, episode, isSeries, episodes, followingSeason]);
 
-  const resolveEpisodeTarget = useCallback((epNum: number): EpisodeItem => {
-    const found = episodes.find(ep => ep.episodeNumber === epNum);
+  const resolveEpisodeTarget = useCallback((epNum: number, seasonNum: number = season): EpisodeItem => {
+    const found = [...episodes, ...followingSeason].find(ep => ep.seasonNumber === seasonNum && ep.episodeNumber === epNum);
     if (found) return found;
     return {
       id: epNum,
       episodeNumber: epNum,
-      seasonNumber: season,
+      seasonNumber: seasonNum,
       name: `Episode ${epNum}`,
       overview: '',
       still: ''
     };
-  }, [episodes, season]);
+  }, [episodes, followingSeason, season]);
 
   // What the native-event listeners call. They are registered once for the life of this screen and
   // read the current callbacks from here: re-registering on every change left short gaps with no
   // listener, and a "player closed" event landing in one was lost (the app then sat on a loading page).
-  const nativeHandlersRef = useRef({ onBack, saveProgress, onSelectEpisode, resolveEpisodeTarget, episode, isSeries });
-  useEffect(() => { nativeHandlersRef.current = { onBack, saveProgress, onSelectEpisode, resolveEpisodeTarget, episode, isSeries }; });
+  const nativeHandlersRef = useRef({ onBack, onOpenDownloads, saveProgress, onSelectEpisode, resolveEpisodeTarget, upNext, season, episode, isSeries });
+  useEffect(() => { nativeHandlersRef.current = { onBack, onOpenDownloads, saveProgress, onSelectEpisode, resolveEpisodeTarget, upNext, season, episode, isSeries }; });
 
   // Native ExoPlayer event listeners (playerClosed, progressUpdate, episode navigation, reloadRequested)
   useEffect(() => {
@@ -265,6 +306,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         const h1 = await ExoPlayerPlugin.addListener('playerClosed', () => {
           nativeHandlersRef.current.onBack();
         });
+        const h0 = await ExoPlayerPlugin.addListener('openDownloads', () => nativeHandlersRef.current.onOpenDownloads?.());
         const h2 = await ExoPlayerPlugin.addListener('progressUpdate', (e) => {
           const H = nativeHandlersRef.current;
           if (e.positionMs > 0 && e.durationMs > 0) {
@@ -272,7 +314,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             H.saveProgress(
               e.positionMs,
               e.durationMs,
-              reportedEp && !isNaN(reportedEp) ? reportedEp : undefined
+              reportedEp && !isNaN(reportedEp) ? reportedEp : undefined,
+              // The last report of a season's final episode can arrive after the next season started.
+              seasonOf(e.seasonPrefix)
             );
           }
         });
@@ -286,17 +330,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         const h4 = await ExoPlayerPlugin.addListener('nextEpisodeRequested', (e) => {
           const H = nativeHandlersRef.current;
           const prevNum = parseInt(e.episode, 10);
-          const nextNum = !isNaN(prevNum) ? prevNum + 1 : H.episode + 1;
-          if (H.onSelectEpisode) {
-            H.onSelectEpisode(H.resolveEpisodeTarget(nextNum));
-          }
+          const stillThere = isNaN(prevNum) || (prevNum === H.episode && (seasonOf(e.seasonPrefix) ?? H.season) === H.season);
+          // What follows the episode on screen: the next in the list, or the start of the next season.
+          H.onSelectEpisode?.(stillThere && H.upNext ? H.upNext : H.resolveEpisodeTarget((isNaN(prevNum) ? H.episode : prevNum) + 1));
         });
         const h5 = await ExoPlayerPlugin.addListener('nextEpisodeStarted', (e) => {
           const H = nativeHandlersRef.current;
           const startedNum = parseInt(e.episode, 10);
           if (!isNaN(startedNum) && H.onSelectEpisode) {
-            nativePrefetchStartedEpRef.current = startedNum;
-            H.onSelectEpisode(H.resolveEpisodeTarget(startedNum));
+            const startedSeason = seasonOf(e.seasonPrefix) ?? H.season;
+            nativePrefetchStartedEpRef.current = { season: startedSeason, episode: startedNum };
+            H.onSelectEpisode(H.resolveEpisodeTarget(startedNum, startedSeason));
           }
         });
         const h6 = await ExoPlayerPlugin.addListener('reloadRequested', (e) => {
@@ -308,14 +352,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           // skip that server, and look the title up again on the others.
           const L = latestRef.current;
           const reqEp = parseInt(e.episode, 10);
-          const isPrefetched = !isNaN(reqEp) && prefetchedSourceRef.current?.episode === reqEp;
+          const reqSeason = seasonOf(e.seasonPrefix) ?? L.season;
+          const isPrefetched = !isNaN(reqEp) && prefetchedSourceRef.current?.episode === reqEp && prefetchedSourceRef.current.season === reqSeason;
           const failedServer = isPrefetched ? prefetchedSourceRef.current?.source.serverId : sourceRef.current?.serverId;
-          const failedKey = (!isNaN(reqEp) && reqEp !== L.episode)
-            ? `${L.media.mediaType}|${L.media.id}|${L.season}|${reqEp}`
+          const failedKey = !isNaN(reqEp) && (reqEp !== L.episode || reqSeason !== L.season)
+            ? `${L.media.mediaType}|${L.media.id}|${reqSeason}|${reqEp}`
             : L.contentKey;
           markServerFailed(failedServer, failedKey);
           noteFailed(failedServer, { type: L.media.mediaType, id: L.media.id });
-          forgetStream({ id: L.media.id, type: L.media.mediaType, season: L.season, episode: !isNaN(reqEp) ? reqEp : L.episode, languageMode: L.langMode, language: L.media.language, title: L.media.title, preferredServerId: L.selectedServerId }, failedServer);
+          forgetStream({ id: L.media.id, type: L.media.mediaType, season: reqSeason, episode: !isNaN(reqEp) ? reqEp : L.episode, languageMode: L.langMode, language: L.media.language, title: L.media.title, preferredServerId: L.selectedServerId }, failedServer);
           setSelectedServerId(undefined);
           setAttempt(n => n + 1);
         });
@@ -346,7 +391,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           [h1, h2, h3, h4, h5, h6, h7, h8, h9].forEach(h => h.remove());
           return;
         }
-        handles = [h1, h2, h3, h4, h5, h6, h7, h8, h9];
+        handles = [h0, h1, h2, h3, h4, h5, h6, h7, h8, h9];
       } catch (err) {
         console.warn('[VideoPlayer] Error setting up ExoPlayer listeners:', err);
       }
@@ -364,20 +409,50 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // Helper to prefetch the next episode for Native ExoPlayer
   const prefetchNativeNextEpisode = useCallback((currentEp: number) => {
     if (!isNative || !isSeries) return;
-    const nextEpNum = currentEp + 1;
-    if (!listRef.current.episodes.some(e => e.episodeNumber === nextEpNum)) return;
+    const { episodes: list, followingSeason: following } = listRef.current;
+    if (list.length === 0) return;
+    const next = nextInSeason(list, season, currentEp) ?? following[0];
+    if (!next) return;
+    const nextEpNum = next.episodeNumber;
+    const nextSeasonNum = next.seasonNumber;
+    // Its own episode list goes along when the next episode opens another season.
+    const newList = nextSeasonNum === season ? undefined : forNativePlayer(following);
 
-    resolveStream({ id: media.id, type: media.mediaType, season, episode: nextEpNum, language: media.language, title: media.title, ...searchKeys, preferredServerId: selectedServerId })
+    // A downloaded next episode plays from the phone.
+    const saved = findCompletedDownload(media.mediaType, media.id, nextSeasonNum, nextEpNum);
+    if (saved) {
+      prefetchedSourceRef.current = {
+        season: nextSeasonNum, episode: nextEpNum,
+        source: { id: media.id, type: media.mediaType, season: nextSeasonNum, episode: nextEpNum, title: media.title, url: saved.streamUrl, format: 'hls', headers: saved.headers }
+      };
+      ExoPlayerPlugin.setNextEpisode({
+        afterEpisode: String(currentEp),
+        url: saved.streamUrl,
+        title: media.title,
+        episode: String(nextEpNum),
+        seasonPrefix: `S${nextSeasonNum}:`,
+        episodes: newList,
+        referer: saved.referer,
+        headers: saved.headers,
+        subtitles: saved.subtitles,
+        autoPlayNext: getUserPreferences().autoplayNext,
+        offline: true
+      }).catch(() => {});
+      return;
+    }
+
+    resolveStream({ id: media.id, type: media.mediaType, season: nextSeasonNum, episode: nextEpNum, language: media.language, title: media.title, ...searchKeys, preferredServerId: selectedServerId })
       .then(nextRes => {
         if (!nextRes?.url) return;
-        prefetchedSourceRef.current = { episode: nextEpNum, source: nextRes };
+        prefetchedSourceRef.current = { season: nextSeasonNum, episode: nextEpNum, source: nextRes };
         const prefs = getUserPreferences();
         ExoPlayerPlugin.setNextEpisode({
           afterEpisode: String(currentEp),
           url: nextRes.url,
           title: media.title,
           episode: String(nextEpNum),
-          seasonPrefix: `S${season}:`,
+          seasonPrefix: `S${nextSeasonNum}:`,
+          episodes: newList,
           referer: nextRes.headers?.Referer || nextRes.headers?.referer || '',
           headers: nextRes.headers,
           subtitles: subtitlesForPlayer(nextRes.subtitles, prefs.subtitleLanguage),
@@ -390,20 +465,35 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       .catch(() => {});
   }, [isSeries, media.id, media.mediaType, media.title, media.language, season, selectedServerId, searchKeys]);
 
+  // The native player shows Next Episode on a season's last episode once it knows what follows, and
+  // gets that stream ahead of time like any other next episode.
+  useEffect(() => {
+    if (!isNative || followingSeason.length === 0) return;
+    ExoPlayerPlugin.setNextSeason({
+      title: media.title,
+      afterSeasonPrefix: `S${season}:`,
+      seasonPrefix: `S${followingSeason[0].seasonNumber}:`,
+      episode: String(followingSeason[0].episodeNumber)
+    }).catch(() => {});
+    // (Once this episode has its own stream; before that, its hand-off does it.)
+    if (sourceRef.current && isEpisode(sourceRef.current, season, episode) && upNext === followingSeason[0]) prefetchNativeNextEpisode(episode);
+  }, [followingSeason, media.title, season, episode, upNext, prefetchNativeNextEpisode]);
+
   // Background stream resolution
   useEffect(() => {
     let active = true;
 
     // If ExoPlayerActivity already transitioned to this episode via a prefetched intent,
     // don't re-trigger play(); just prefetch the episode after it.
-    if (isNative && nativePrefetchStartedEpRef.current === episode) {
+    if (isNative && isEpisode(nativePrefetchStartedEpRef.current, season, episode)) {
       nativePrefetchStartedEpRef.current = null;
-      if (prefetchedSourceRef.current?.episode === episode) {
+      if (prefetchedSourceRef.current && isEpisode(prefetchedSourceRef.current, season, episode)) {
         sourceRef.current = prefetchedSourceRef.current.source;
         setSource(prefetchedSourceRef.current.source);
       }
-      prefetchNativeNextEpisode(episode);
-      return;
+      // Into a new season its episode list is still on its way: what comes next is only known with it.
+      void episodeListForHandOff(LIST_WAIT_WHILE_PLAYING_MS).then(() => { if (active) prefetchNativeNextEpisode(episode); });
+      return () => { active = false; };
     }
 
     setLoading(true);
@@ -443,9 +533,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           subtitles: download.subtitles,
           episodes: isSeries ? list.playerEpisodes : undefined,
           startPositionMs: startPositionMs > 0 ? startPositionMs : undefined,
-          autoPlayNext: prefs.autoplayNext && list.hasNextEpisode,
+          autoPlayNext: prefs.autoplayNext, // the player checks that there is a next one
           offline: true
         });
+        if (isSeries) prefetchNativeNextEpisode(episode);
       });
       return () => { active = false; };
     }
@@ -507,6 +598,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           openNativeExoPlayer({
             url: audio.url,
             title: media.title,
+            art,
             episode: isSeries ? String(episode) : '1',
             seasonPrefix: isSeries ? `S${season}:` : '',
             // A language from another provider plays with that provider's headers.
@@ -514,6 +606,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             headers: audio.headers ?? res.headers,
             mode: langMode,
             subtitles: subtitlesForPlayer(res.subtitles, prefs.subtitleLanguage),
+            streamName: res.quality,
+            streamLanguages: res.languages?.join(' + '),
             preferredAudio: start.languages.join(','),
             dataSaver: prefs.dataSaver,
             defaultQuality: prefs.defaultQuality,
@@ -528,14 +622,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             episodes: isSeries ? list.playerEpisodes : undefined,
             startPositionMs: startPositionMs > 0 ? startPositionMs : undefined,
             isFallback: false,
-            autoPlayNext: prefs.autoplayNext && list.hasNextEpisode,
+            autoPlayNext: prefs.autoplayNext, // the player checks that there is a next one
             serverId: res.serverId,
             alternates: res.alternates,
             servers: serversFor(media.id, media.mediaType, media.language, season, episode, langMode, res.serverId)
           });
-          if (list.hasNextEpisode) {
-            prefetchNativeNextEpisode(episode);
-          }
+          if (isSeries) prefetchNativeNextEpisode(episode);
         }
       })
       .catch(err => {
@@ -554,7 +646,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         setLoading(false);
         setError(message);
         if (isNative) {
-          ExoPlayerPlugin.fail({ message }).catch(() => {});
+          ExoPlayerPlugin.fail({ message: playbackProblem(message, isOnline()).text }).catch(() => {});
         }
       });
 
@@ -571,6 +663,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     attempt,
     isSeries,
     media.title,
+    art,
     initialPositionMs,
     prefetchNativeNextEpisode,
     episodeListForHandOff,
@@ -581,9 +674,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   ]);
 
   const handleNextEpisode = () => {
-    if (!hasNextEpisode || !onSelectEpisode) return;
-    const nextEp = episodes.find(e => e.episodeNumber === episode + 1);
-    if (nextEp) onSelectEpisode(nextEp);
+    if (upNext) onSelectEpisode?.(upNext);
   };
 
   const webSource = useMemo<StreamSource | null>(() => {
@@ -623,14 +714,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }, [media.id, media.mediaType, media.language, season, episode, langMode]);
 
   const webEpisodes = useMemo<PlayerEpisode[]>(
-    () => episodes.map(e => ({ id: String(e.id), number: String(e.episodeNumber), title: e.name })),
+    () => episodes.map(e => ({ id: String(e.id), number: String(e.episodeNumber), title: e.name, synopsis: e.overview || undefined, thumbnail: e.still || undefined })),
     [episodes]
   );
   const currentWebEpisode = webEpisodes.find(e => e.number === String(episode));
 
   // Error View
   if (error) {
-    const isSlowNetwork = (typeof navigator !== 'undefined' && !navigator.onLine) || /took too long|timeout|network|failed to fetch|offline/i.test(error);
+    const problem = playbackProblem(error, isOnline());
     const completed = findCompletedDownload(media.mediaType, media.id, isSeries ? season : undefined, isSeries ? episode : undefined);
 
     const playOffline = () => {
@@ -660,78 +751,22 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
     };
 
+    const lookAgain = () => {
+      setError(null);
+      setLoading(true);
+      setAttempt(n => n + 1);
+    };
     return (
-      <div className="player-state" role="alert" style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 9999, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#fff', gap: '16px', padding: '24px' }}>
-        <button onClick={onBack} className="interactive nf-icon-btn" aria-label="Back" style={{ position: 'absolute', top: 'calc(16px + var(--safe-top))', left: '16px', width: 44, height: 44, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.18)', background: 'rgba(255,255,255,0.1)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <ArrowLeft size={22} color="#fff" />
-        </button>
-
-        {isSlowNetwork ? (
-          <>
-            <WifiOff size={44} color="#f59e0b" style={{ marginBottom: '4px' }} />
-            <h3 style={{ fontSize: '20px', fontWeight: 800 }}>Slow or Offline Network</h3>
-            <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.7)', textAlign: 'center', maxWidth: '420px', lineHeight: 1.4 }}>
-              Connection to streaming servers timed out. Check your network or play your downloaded content offline.
-            </p>
-          </>
-        ) : (
-          <>
-            <AlertTriangle size={44} color="#f59e0b" style={{ marginBottom: '4px' }} />
-            <h3 style={{ fontSize: '20px', fontWeight: 800 }}>Couldn't start playback</h3>
-            <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.7)', textAlign: 'center', maxWidth: '400px' }}>{error}</p>
-          </>
+      <PlayerMessage text={problem.text} onBack={onBack} art={art}>
+        {completed && <PlayerPill first onClick={playOffline}>Play the download</PlayerPill>}
+        {!completed && problem.offline && <PlayerPill first onClick={() => { onOpenDownloads?.(); onBack(); }}>Open Downloads</PlayerPill>}
+        <PlayerPill first={!completed && !problem.offline} onClick={lookAgain}>Try again</PlayerPill>
+        {!problem.offline && (
+          <PlayerPill onClick={() => { markServerFailed(source?.serverId); setSelectedServerId(undefined); lookAgain(); }}>
+            Try another server
+          </PlayerPill>
         )}
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%', maxWidth: '340px', marginTop: '10px' }}>
-          {completed && (
-            <button
-              className="interactive btn-primary"
-              onClick={playOffline}
-              style={{ width: '100%', padding: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-            >
-              <PlayCircle size={18} />
-              Play Downloaded Copy (Offline)
-            </button>
-          )}
-
-          <div style={{ display: 'flex', gap: '10px' }}>
-            <button
-              className="interactive btn-secondary"
-              onClick={() => {
-                setError(null);
-                setLoading(true);
-                setAttempt(n => n + 1);
-              }}
-              style={{ flex: 1, padding: '10px 16px', background: 'rgba(255,255,255,0.2)' }}
-            >
-              Retry
-            </button>
-            {source?.serverId && (
-              <button
-                className="interactive btn-secondary"
-                onClick={() => {
-                  markServerFailed(source.serverId);
-                  setSelectedServerId(undefined);
-                  setError(null);
-                  setLoading(true);
-                  setAttempt(n => n + 1);
-                }}
-                style={{ flex: 1, padding: '10px 16px', background: 'rgba(255,255,255,0.2)' }}
-              >
-                Next Server
-              </button>
-            )}
-          </div>
-
-          <button
-            className="interactive btn-secondary"
-            onClick={onBack}
-            style={{ width: '100%', padding: '10px', background: 'transparent', border: '1px solid rgba(255,255,255,0.2)' }}
-          >
-            Back to Title
-          </button>
-        </div>
-      </div>
+      </PlayerMessage>
     );
   }
 

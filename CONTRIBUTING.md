@@ -42,8 +42,8 @@ Native code lives in `android-overrides/java` (CineStream only) and `streamkit/a
 
 ## Releases
 
-- **Every push to `main` publishes a beta.** That's a GitHub pre-release, `v<major>.<minor>.<run number>`; the first build of a new major.minor is exactly `v<major>.<minor>.0` (so bumping to 4.1.x publishes `v4.1.0`). Phones with Settings > **Get Beta Updates** turned on are offered it.
-- **Stable is promoted by hand.** Go to Actions > **Promote release to stable** > Run workflow. Leave the tag empty to promote the newest beta. Every phone is then offered it, with notes covering everything since the previous stable.
+- **A build is not a release.** Every push to `main` builds and signs the next version, `v<major>.<minor>.<run number>` (the first build of a new major.minor is exactly `v<major>.<minor>.0`), and keeps the APK with the run for 30 days. To build another branch, run **Build CineStream APK** on it by hand. Install that file to test it.
+- **Releasing is done by hand.** Go to Actions > **Release to everyone** > Run workflow, with the number of the build run you tested (empty: the newest build of `main`). Every phone is offered that same file, with notes covering everything since the previous release. Its commit must be in `main`.
 - To change the major or minor part of the version, edit `version` in `package.json`.
 - Release notes are made from commit subjects. The app's "What's new" shows only the subjects, so write them for people who use the app.
 
@@ -59,3 +59,11 @@ See `docs/provider-architecture.md` > "Adding a source".
 ## streamkit
 
 `streamkit/` is shared with AniStream and copied in both repositories. When you change it here, copy the change to AniStream as well. CI warns when the two copies differ.
+
+## Account and sync
+
+Both apps share one Supabase project. The apps work with and without the newest version of these files, and with older app versions signed in to the same account.
+
+- Run `supabase/schema.sql`, then `supabase/errors.sql`, in the Supabase SQL editor after either changes. Both are safe to run again. Until `schema.sql` has been run, deleting an account removes the synced data but not the sign-in.
+- The "Reset password" email has to contain the code: in Supabase, open Authentication > Emails > Reset password and add `{{ .Token }}` to the text. Without it people have to paste the link from the email.
+- A push names the `updated_at` it was made from, and app versions that do not are recognised by whole milliseconds in that column. Do not set the column in the database.

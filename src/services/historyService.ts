@@ -1,6 +1,8 @@
 // historyService.ts - Watch history, continue watching & watchlist persistence
 import type { MediaItem, MediaType } from './tmdb.ts';
 import { createChangeNotifier, parseValidatedList } from 'streamkit/core/library.ts';
+import { checkSpace, createRecordCollection, libraryDb, newestOf, phoneIsFull, type LibraryDb, type RecordCollection } from 'streamkit/core/libraryStore.ts';
+import { isStorageFull, setSaveFailing } from 'streamkit/core/storageAlert.ts';
 
 export interface WatchHistoryItem {
   id: number;
@@ -44,6 +46,12 @@ const HISTORY_KEY = 'cinestream_watch_history';
 const BOOKMARKS_KEY = 'cinestream_bookmarks';
 const PREFS_KEY = 'cinestream_preferences';
 
+/** Titles kept in history, and what app versions up to 4.3.180 kept (cloudAccount.ts needs both). */
+export const HISTORY_MAX = 1000;
+export const HISTORY_MAX_OLD = 30;
+export const EPISODES_MAX = 5000;
+export const EPISODES_MAX_OLD = 600;
+
 const DEFAULT_PREFS: UserPreferences = {
   defaultServer: 'vidsrc',
   autoplayNext: true,
@@ -70,6 +78,90 @@ const library = createChangeNotifier();
 const notify = library.notify;
 export const subscribeLibraryChanges = library.subscribe;
 export const setPlaybackActive = library.setPlaybackActive;
+
+// ---- storage
+//
+// On the phone, history and episode progress live in a database (streamkit/core/libraryStore.ts). The
+// newest entries are also in localStorage: they are there at once when the app starts, and they are
+// what is left if the database cannot be opened. Everything else is in localStorage only, and in a
+// browser all of it is.
+
+// Keys whose last save failed, with what should be there.
+const unsaved = new Map<string, string | null>();
+
+/** Saves to localStorage. A failure is shown to the viewer (StorageAlert) and tried again later. */
+function persist(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value);
+    unsaved.delete(key);
+  } catch (e) {
+    unsaved.set(key, value);
+    if (!isStorageFull(e)) console.error(`Could not save ${key}:`, e);
+  }
+  setSaveFailing('localStorage', unsaved.size > 0);
+  checkSpace();
+}
+
+let historyRecords: RecordCollection<WatchHistoryItem> | null = null;
+let episodeRecords: RecordCollection<[string, EpisodeLog[string]]> | null = null;
+let databaseOpen = false;
+let opening: Promise<void> | null = null;
+
+const historyKey = { key: (h: WatchHistoryItem) => `${h.type}|${h.id}`, at: (h: WatchHistoryItem) => Number(h.lastWatchedAt) || 0 };
+const episodeRow = { key: (e: [string, EpisodeLog[string]]) => e[0], at: (e: [string, EpisodeLog[string]]) => e[1].at };
+
+/** Opens the database once and adds what it holds to what localStorage had at the start. */
+export function openLibrary(db: LibraryDb | null = libraryDb()): Promise<void> {
+  opening ??= (async () => {
+    if (!db) return;
+    historyRecords = createRecordCollection<WatchHistoryItem>(db, { collection: 'history', isValid: isHistoryItem, ...historyKey });
+    episodeRecords = createRecordCollection<[string, EpisodeLog[string]]>(db, {
+      collection: 'episodes', isValid: e => Array.isArray(e) && Object.keys(cleanEpisodeLog({ x: e[1] })).length === 1, ...episodeRow
+    });
+    const [history, episodes] = await Promise.all([historyRecords.load(), episodeRecords.load()]);
+    // Unusable: localStorage goes on alone, with the longer limits.
+    if (!history || !episodes) { historyRecords = episodeRecords = null; return; }
+    databaseOpen = true;
+    // Removals made while it was opening, or that it missed, are in the removed log.
+    const kept = withoutRemoved(
+      newestOf(historyKey, getWatchHistory(), history),
+      Object.fromEntries(newestOf(episodeRow, Object.entries(readEpisodeLog()), episodes)),
+      readRemoved()
+    );
+    writeHistory(kept.history);
+    writeEpisodeLog(kept.episodeLog);
+    notify();
+  })();
+  return opening;
+}
+
+/** Whether history is in the database now, and not only its newest titles in localStorage. */
+export const libraryInDatabase = (): boolean => databaseOpen;
+
+/** Resolves once everything is stored for good; rejects when the phone has no room for it. */
+export async function libraryStored(): Promise<void> {
+  for (const [key, value] of [...unsaved]) persist(key, value);
+  if (unsaved.size > 0 || await phoneIsFull()) throw new Error('Your phone is full. Free up space, then sync again.');
+  await Promise.all([historyRecords?.stored(), episodeRecords?.stored()]);
+}
+
+function writeHistory(list: WatchHistoryItem[]): void {
+  cachedHistory = list.slice(0, HISTORY_MAX);
+  persist(HISTORY_KEY, cachedHistory.length ? JSON.stringify(databaseOpen ? cachedHistory.slice(0, HISTORY_MAX_OLD) : cachedHistory) : null);
+  void historyRecords?.save(cachedHistory).catch(() => undefined);
+}
+
+const newestEpisodes = (log: EpisodeLog, max: number): EpisodeLog => {
+  const entries = Object.entries(log);
+  return entries.length <= max ? log : Object.fromEntries(entries.sort((a, b) => b[1].at - a[1].at).slice(0, max));
+};
+
+function writeEpisodeLog(log: EpisodeLog): void {
+  cachedEpisodeLog = newestEpisodes(log, EPISODES_MAX);
+  const copy = databaseOpen ? newestEpisodes(cachedEpisodeLog, EPISODES_MAX_OLD) : cachedEpisodeLog;
+  persist(EPISODE_LOG_KEY, Object.keys(copy).length ? JSON.stringify(copy) : null);
+  void episodeRecords?.save(Object.entries(cachedEpisodeLog)).catch(() => undefined);
+}
 
 // Stored entries with the wrong shape (an interrupted write, an old build) are
 // dropped one by one instead of crashing whichever screen renders them.
@@ -115,7 +207,7 @@ function writeRemoved(log: RemovedLog): void {
     keys.sort((a, b) => log[a] - log[b]).slice(0, keys.length - REMOVED_MAX).forEach(k => delete log[k]);
   }
   cachedRemoved = log;
-  try { localStorage.setItem(REMOVED_KEY, JSON.stringify(log)); } catch { /* storage full */ }
+  persist(REMOVED_KEY, JSON.stringify(log));
 }
 
 const removedAt = (log: RemovedLog, type: string, id: number) => Math.max(Number(log[`${type}|${id}`]) || 0, Number(log[ALL]) || 0);
@@ -204,10 +296,7 @@ export function saveWatchProgress(item: {
     }
     history.unshift(record);
 
-    // Keep top 30 history items
-    const trimmed = history.slice(0, 30);
-    cachedHistory = trimmed;
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
+    writeHistory(history);
     if (item.media.mediaType === 'tv' && item.positionMs !== undefined && item.durationMs !== undefined) {
       recordEpisode(item.media.id, item.season ?? 1, item.episode ?? 1, item.positionMs, item.durationMs);
     }
@@ -219,7 +308,6 @@ export function saveWatchProgress(item: {
 // holds only the latest episode per title), so the episode list can show what
 // has been seen and what is half-finished.
 const EPISODE_LOG_KEY = 'cinestream_episode_log';
-const EPISODE_LOG_MAX = 600;
 export interface EpisodeProgress { positionMs: number; durationMs: number }
 type EpisodeLog = Record<string, EpisodeProgress & { at: number }>;
 let cachedEpisodeLog: EpisodeLog | null = null;
@@ -250,13 +338,7 @@ function readEpisodeLog(): EpisodeLog {
 
 function recordEpisode(id: number, season: number, episode: number, positionMs: number, durationMs: number): void {
   if (!(durationMs > 0)) return;
-  const log = { ...readEpisodeLog(), [episodeKey(id, season, episode)]: { positionMs, durationMs, at: Date.now() } };
-  const keys = Object.keys(log);
-  if (keys.length > EPISODE_LOG_MAX) {
-    keys.sort((a, b) => log[a].at - log[b].at).slice(0, keys.length - EPISODE_LOG_MAX).forEach(k => delete log[k]);
-  }
-  cachedEpisodeLog = log;
-  localStorage.setItem(EPISODE_LOG_KEY, JSON.stringify(log));
+  writeEpisodeLog({ ...readEpisodeLog(), [episodeKey(id, season, episode)]: { positionMs, durationMs, at: Date.now() } });
 }
 
 /** How far the viewer got in each episode of a title, keyed `season|episode`. */
@@ -285,9 +367,7 @@ export function episodeWatchState(p: EpisodeProgress | undefined): 'finished' | 
 export function removeWatchHistory(id: number, type: MediaType): void {
   try {
     writeRemoved({ ...readRemoved(), [`${type}|${id}`]: Date.now() });
-    const history = getWatchHistory().filter(h => !(h.id === id && h.type === type));
-    cachedHistory = history;
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    writeHistory(getWatchHistory().filter(h => !(h.id === id && h.type === type)));
 
     // Also remove per-episode progress log for this title so episodes don't stay marked as watched
     // (the log is kept for series only, so a movie with the same id has none).
@@ -300,10 +380,7 @@ export function removeWatchHistory(id: number, type: MediaType): void {
         changed = true;
       }
     }
-    if (changed) {
-      cachedEpisodeLog = log;
-      localStorage.setItem(EPISODE_LOG_KEY, JSON.stringify(log));
-    }
+    if (changed) writeEpisodeLog(log);
     notify();
   } catch {}
 }
@@ -312,10 +389,8 @@ export function clearWatchHistory(): void {
   try {
     // One mark for everything saved until now (it replaces the per-title ones it covers).
     writeRemoved({ [ALL]: Date.now() });
-    cachedHistory = [];
-    cachedEpisodeLog = {};
-    localStorage.removeItem(HISTORY_KEY);
-    localStorage.removeItem(EPISODE_LOG_KEY);
+    writeHistory([]);
+    writeEpisodeLog({});
     notify();
   } catch {}
 }
@@ -355,7 +430,7 @@ export function toggleBookmark(media: MediaItem): boolean {
     }
 
     cachedBookmarks = bookmarks;
-    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks));
+    persist(BOOKMARKS_KEY, JSON.stringify(bookmarks));
     notify();
     return bookmarked;
   } catch {
@@ -394,7 +469,7 @@ export function saveUserPreferences(prefs: Partial<UserPreferences>): void {
     const current = getUserPreferences();
     const updated = { ...current, ...prefs };
     cachedPrefs = updated;
-    localStorage.setItem(PREFS_KEY, JSON.stringify(updated));
+    persist(PREFS_KEY, JSON.stringify(updated));
     notify();
   } catch {}
 }
@@ -402,7 +477,7 @@ export function saveUserPreferences(prefs: Partial<UserPreferences>): void {
 export function clearBookmarks(): void {
   try {
     cachedBookmarks = [];
-    localStorage.removeItem(BOOKMARKS_KEY);
+    persist(BOOKMARKS_KEY, null);
     notify();
   } catch {}
 }
@@ -429,17 +504,19 @@ function shareablePrefs(): Partial<UserPreferences> {
   return rest;
 }
 
-export function exportBackup(): string {
-  const data: BackupData = {
-    version: 1,
-    app: 'CineStream',
-    exportedAt: Date.now(),
+/** What a backup and the cloud copy hold. Read only: these are the lists in use. */
+export function librarySnapshot() {
+  return {
     history: getWatchHistory(),
     bookmarks: getBookmarks(),
     preferences: shareablePrefs(),
     episodeLog: readEpisodeLog(),
     historyRemoved: readRemoved()
   };
+}
+
+export function exportBackup(): string {
+  const data: BackupData = { version: 1, app: 'CineStream', exportedAt: Date.now(), ...librarySnapshot() };
   return JSON.stringify(data, null, 2);
 }
 
@@ -469,32 +546,34 @@ export function importBackup(jsonStr: string, options: { keepRemovals?: boolean 
       throw new Error(`Invalid backup file: created by ${data.app}`);
     }
 
-    // Restoring a backup file brings its titles back, even ones removed since.
-    if (!options.keepRemovals && Array.isArray(data.history)) writeRemoved({});
+    // Restoring a backup file adds to what is here: replacing it would take everything newer than the
+    // file off this phone and, through sync, off the others. It also brings back removed titles.
+    const restoring = !options.keepRemovals;
+    if (restoring && Array.isArray(data.history)) writeRemoved({});
 
     if (Array.isArray(data.history)) {
       const valid = data.history.filter(isHistoryItem);
-      cachedHistory = valid;
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(valid));
+      writeHistory(restoring ? newestOf(historyKey, getWatchHistory(), valid) : valid);
     }
 
     if (Array.isArray(data.bookmarks)) {
-      const valid = data.bookmarks.filter(isMediaItem);
+      const inFile = data.bookmarks.filter(isMediaItem);
+      const here = restoring ? getBookmarks() : [];
+      const valid = [...here, ...inFile.filter(m => !here.some(b => b.id === m.id && b.mediaType === m.mediaType))];
       cachedBookmarks = valid;
-      localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(valid));
+      persist(BOOKMARKS_KEY, JSON.stringify(valid));
     }
 
     if (isPlainObject(data.preferences)) {
       const current = getUserPreferences();
       const updated = { ...current, ...cleanPrefs(data.preferences) };
       cachedPrefs = updated;
-      localStorage.setItem(PREFS_KEY, JSON.stringify(updated));
+      persist(PREFS_KEY, JSON.stringify(updated));
     }
 
     if (isPlainObject(data.episodeLog)) {
-      const clean = cleanEpisodeLog(data.episodeLog);
-      cachedEpisodeLog = clean;
-      localStorage.setItem(EPISODE_LOG_KEY, JSON.stringify(clean));
+      const inFile = cleanEpisodeLog(data.episodeLog);
+      writeEpisodeLog(restoring ? Object.fromEntries(newestOf(episodeRow, Object.entries(readEpisodeLog()), Object.entries(inFile))) : inFile);
     }
 
     notify();

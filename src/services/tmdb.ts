@@ -242,6 +242,9 @@ void cachePrune(STALE_MAX_AGE_MS, STALE_MAX_ENTRIES);
 // How long a list or title may keep the viewer waiting when a copy from an earlier visit is at hand.
 // The request goes on in the background, so the next visit has the new answer.
 const SLOW_NETWORK_MS = 1500;
+// Less for a copy from the last day, which is all but certain to say the same.
+const RECENT_COPY_MS = 400;
+const RECENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const EARLY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 // A saved copy that stood in for the network is asked for again after this long.
 const STAND_IN_TTL_MS = 60 * 1000;
@@ -304,11 +307,16 @@ async function tmdbFetchOnce<T>(endpoint: string, params: Record<string, string 
   const answer = fromNetwork<T>(url, endpoint);
   // A slow connection: show the copy from an earlier visit instead of waiting out every retry.
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const slow = new Promise<'slow'>(resolve => { timer = setTimeout(() => resolve('slow'), SLOW_NETWORK_MS); });
+  const quietFor = async (ms: number) => {
+    clearTimeout(timer);
+    const slow = new Promise<'slow'>(resolve => { timer = setTimeout(() => resolve('slow'), ms); });
+    return await Promise.race([answer, slow]) === 'slow';
+  };
   try {
-    if (await Promise.race([answer, slow]) === 'slow') {
+    if (await quietFor(RECENT_COPY_MS)) {
       const copy = await readStale<T>(url);
-      if (copy && copy.savedAt > cacheClearedAt() && Date.now() - copy.savedAt < EARLY_MAX_AGE_MS) {
+      const age = copy && copy.savedAt > cacheClearedAt() ? Date.now() - copy.savedAt : Infinity;
+      if (copy && age < EARLY_MAX_AGE_MS && (age < RECENT_MAX_AGE_MS || await quietFor(SLOW_NETWORK_MS - RECENT_COPY_MS))) {
         answer.catch(() => undefined);
         return standIn(copy.value);
       }
@@ -568,11 +576,20 @@ export async function getRecommendations(id: number, type: MediaType): Promise<M
   // Details carry the language-aware list (Telugu/Hindi/... titles get
   // same-language suggestions first) and are cached, so this is cheap.
   const details = await getMediaDetails(id, type);
-  return details.recommendations;
+  if (!hasRegionalSuggestions(details)) return details.recommendations;
+  const cacheKey = `recs1_${type}_${id}`;
+  const cached = await getCached<MediaItem[]>(cacheKey);
+  if (cached) return onlyReleased(cached);
+  const items = await buildRegionalSuggestions(details, type, details.genreIds ?? [], details.recommendations);
+  if (items.length) writePersisted(cacheKey, items, 6 * 60 * 60 * 1000);
+  return onlyReleased(items);
 }
 
 // 5. Media Details (Movie & TV)
 const REGIONAL_LANGS = new Set(['te', 'ta', 'hi', 'ml', 'kn', 'bn', 'pa', 'mr', 'gu']);
+
+/** Titles whose suggestions come from getRecommendations: TMDB's own list for them is mostly Hollywood. */
+export const hasRegionalSuggestions = (item: Pick<MediaItem, 'language'>): boolean => REGIONAL_LANGS.has(item.language ?? '');
 
 function dedupeMedia(items: MediaItem[]): MediaItem[] {
   const seen = new Set<number>();
@@ -632,17 +649,15 @@ export async function getMediaDetails(id: number, type: MediaType): Promise<Medi
       type: v.type
     }));
 
-  // Recommendations. TMDB's list for Indian regional titles is mostly Hollywood,
-  // so those get same-language suggestions first (see buildRegionalSuggestions).
+  // Recommendations. Indian regional titles get same-language ones first, but those take two more requests
+  // that the page must not wait for: getRecommendations adds them.
   const tmdbRecs: MediaItem[] = [
     ...(data.recommendations?.results || []),
     ...(data.similar?.results || [])
   ]
     .filter((r) => r.poster_path || r.backdrop_path)
     .map((r) => mapRawToMedia(r, type));
-  const recs = REGIONAL_LANGS.has(base.language ?? '')
-    ? await buildRegionalSuggestions(base, type, (data.genres || []).map((g) => g.id), tmdbRecs)
-    : dedupeMedia(tmdbRecs).filter(r => r.id !== base.id).slice(0, 18);
+  const recs = dedupeMedia(tmdbRecs).filter(r => r.id !== base.id).slice(0, hasRegionalSuggestions(base) ? 40 : 18);
 
   // Seasons (for TV)
   let seasons: SeasonItem[] | undefined;
@@ -749,6 +764,59 @@ export async function searchMedia(query: string, page = 1): Promise<MediaItem[]>
     .filter(i => (i.media_type === 'movie' || i.media_type === 'tv') && (i.poster_path || i.backdrop_path))
     .map(i => mapRawToMedia(i, i.media_type === 'tv' ? 'tv' : 'movie'));
   return rankSearchResults(onlyReleased(results), clean);
+}
+
+export interface Person { id: number; name: string; photo: string; knownFor: string }
+export interface SearchPage { titles: MediaItem[]; people: Person[]; more: boolean }
+interface TmdbPerson { id: number; name?: string; media_type?: string; profile_path?: string | null; known_for_department?: string }
+
+/**
+ * The Search screen's page: titles and people, with films still in cinemas (the screen labels them),
+ * unlike searchMedia, which only returns what can be watched now.
+ */
+export async function searchCatalog(query: string, page = 1): Promise<SearchPage> {
+  const clean = query.trim();
+  if (!clean) return { titles: [], people: [], more: false };
+  const data = await tmdbFetch<{ results: (TmdbRawMedia & TmdbPerson)[]; total_pages?: number }>('/search/multi', { query: clean, page, include_adult: false });
+  const titles = data.results
+    .filter(i => (i.media_type === 'movie' || i.media_type === 'tv') && (i.poster_path || i.backdrop_path))
+    .map(i => mapRawToMedia(i, i.media_type === 'tv' ? 'tv' : 'movie'))
+    .filter(m => isReleased(m.releaseDate));
+  const people = data.results
+    .filter(i => i.media_type === 'person' && i.profile_path && i.name)
+    .map(i => ({ id: i.id, name: i.name as string, photo: getProfileUrl(i.profile_path, 'w185'), knownFor: i.known_for_department || '' }));
+  return { titles: rankSearchResults(titles, clean), people, more: page < Math.min(data.total_pages ?? 1, 25) };
+}
+
+/** Everything a person acted in or directed that can be watched now, most voted first. */
+export async function getPersonTitles(personId: number): Promise<MediaItem[]> {
+  const cacheKey = `person1_${personId}`;
+  const cached = await getCached<MediaItem[]>(cacheKey);
+  if (cached) return onlyReleased(cached);
+  type Credit = TmdbRawMedia & { job?: string };
+  const data = await tmdbFetch<{ cast?: Credit[]; crew?: Credit[] }>(`/person/${personId}/combined_credits`);
+  const credits = [...(data.cast || []), ...(data.crew || []).filter(c => c.job === 'Director')]
+    // Talk shows and news list everyone who ever appeared as a guest.
+    .filter(c => (c.media_type === 'movie' || c.media_type === 'tv') && c.poster_path && !c.genre_ids?.some(g => g === 10767 || g === 10763))
+    .map(c => mapRawToMedia(c, c.media_type === 'tv' ? 'tv' : 'movie'));
+  const seen = new Set<string>();
+  const items = credits
+    .filter(m => !seen.has(`${m.mediaType}-${m.id}`) && !!seen.add(`${m.mediaType}-${m.id}`))
+    .sort((a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0));
+  keep(cacheKey, items, 6 * 60 * 60 * 1000, data);
+  return onlyReleased(items);
+}
+
+/** The films of a series ("part 1, 2, 3"), in the order they came out. */
+export async function getCollectionParts(collectionId: number): Promise<MediaItem[]> {
+  const cacheKey = `collection1_${collectionId}`;
+  const cached = await getCached<MediaItem[]>(cacheKey);
+  if (cached) return cached.filter(m => isReleased(m.releaseDate));
+  const data = await tmdbFetch<{ parts?: TmdbRawMedia[] }>(`/collection/${collectionId}`);
+  const items = (data.parts || []).filter(p => p.poster_path).map(p => mapRawToMedia(p, 'movie'))
+    .sort((a, b) => (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999'));
+  keep(cacheKey, items, 24 * 60 * 60 * 1000, data);
+  return items.filter(m => isReleased(m.releaseDate));
 }
 
 /**

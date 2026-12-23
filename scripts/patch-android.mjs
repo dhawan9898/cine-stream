@@ -11,7 +11,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync
 import { join } from 'node:path';
 import { syncNative } from '../streamkit/android/sync-native.mjs';
 
-const MEDIA3 = '1.5.1';
+const MEDIA3 = '1.11.2';
 const PACKAGE_DIR = 'com/cinehype/stream';
 
 export function parseArgs(argv) {
@@ -24,11 +24,14 @@ const NETWORK_STATE_PERMISSION = '<uses-permission android:name="android.permiss
 
 const INSTALL_PACKAGES_PERMISSION = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />';
 
+// Downloads run in a foreground service with a progress notification (MediaDownloadService.java).
+const DOWNLOAD_PERMISSIONS = ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'POST_NOTIFICATIONS'];
+
 export function patchManifest(xml) {
   if (xml.includes('android:name=".ExoPlayerActivity"')) return xml; // already patched
   const activity =
     '        <activity android:name=".ExoPlayerActivity"' +
-    ' android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"' +
+    ' android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density"' +
     ' android:supportsPictureInPicture="true"' +
     ' android:resizeableActivity="true"' +
     ' android:launchMode="singleTask"' +
@@ -43,7 +46,10 @@ export function patchManifest(xml) {
     '            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>\n' +
     '            <meta-data android:name="android.appwidget.provider" android:resource="@xml/continue_watching_widget" />\n' +
     '        </receiver>\n';
-  let out = xml.replace('</application>', activity + widget + '    </application>');
+  const downloadService =
+    '        <service android:name=".MediaDownloadService" android:exported="false"' +
+    ' android:foregroundServiceType="dataSync" />\n';
+  let out = xml.replace('</application>', activity + widget + downloadService + '    </application>');
   // Lets downloads pause while offline and resume when a network returns.
   if (!out.includes('android.permission.ACCESS_NETWORK_STATE')) {
     out = out.includes('</manifest>')
@@ -54,6 +60,11 @@ export function patchManifest(xml) {
   if (!out.includes('android.permission.REQUEST_INSTALL_PACKAGES')) {
     out = out.replace('</manifest>', `    ${INSTALL_PACKAGES_PERMISSION}\n</manifest>`);
   }
+  for (const name of DOWNLOAD_PERMISSIONS) {
+    if (!out.includes(`android.permission.${name}"`)) {
+      out = out.replace('</manifest>', `    <uses-permission android:name="android.permission.${name}" />\n</manifest>`);
+    }
+  }
   // No Android backup: it would copy the cloud sign-in session and saved server logins off the phone.
   out = out.replace('android:allowBackup="true"', 'android:allowBackup="false"');
   // Restrict cleartext HTTP to localhost / self-hosted servers
@@ -62,6 +73,23 @@ export function patchManifest(xml) {
     out = out.replace('<application', '<application android:networkSecurityConfig="@xml/network_security_config"');
   }
   return out;
+}
+
+/**
+ * Android TV: list the app on the TV home screen with its banner (res/drawable-xhdpi/tv_banner.png),
+ * and ask for neither a touchscreen nor a TV interface, so one APK installs on phones and TVs.
+ */
+export function patchTv(xml) {
+  if (xml.includes('android.intent.category.LEANBACK_LAUNCHER')) return xml;
+  const launcher = /^([ \t]*)<category android:name="android\.intent\.category\.LAUNCHER"\s*\/>/m;
+  if (!launcher.test(xml) || !xml.includes('<application') || !xml.includes('</manifest>')) {
+    throw new Error('AndroidManifest.xml has no launcher entry to add the TV one to');
+  }
+  return xml
+    .replace(launcher, (line, indent) => `${line}\n${indent}<category android:name="android.intent.category.LEANBACK_LAUNCHER" />`)
+    .replace('<application', '<application android:banner="@drawable/tv_banner"')
+    .replace('</manifest>', '    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />\n' +
+      '    <uses-feature android:name="android.software.leanback" android:required="false" />\n</manifest>');
 }
 
 /**
@@ -143,7 +171,7 @@ function main() {
   syncNative({ packageName: PACKAGE_DIR.replaceAll('/', '.'), javaDir, resDir: join(root, 'app/src/main/res') });
 
   const manifestPath = join(root, 'app/src/main/AndroidManifest.xml');
-  writeFileSync(manifestPath, patchManifest(readFileSync(manifestPath, 'utf8')));
+  writeFileSync(manifestPath, patchTv(patchManifest(readFileSync(manifestPath, 'utf8'))));
 
   const stylesPath = join(root, 'app/src/main/res/values/styles.xml');
   writeFileSync(stylesPath, patchStyles(readFileSync(stylesPath, 'utf8')));

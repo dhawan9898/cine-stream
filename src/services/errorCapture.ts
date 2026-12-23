@@ -50,8 +50,7 @@ export function startErrorCapture(): void {
     url: env.VITE_SUPABASE_URL,
     anonKey: env.VITE_SUPABASE_ANON_KEY,
     version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '?',
-    device: deviceLabel(),
-    accessToken: () => cloud.accessToken()
+    device: deviceLabel()
   });
 
   // Uncaught errors and unhandled promise rejections anywhere in the app.
@@ -64,7 +63,7 @@ export function startErrorCapture(): void {
   // Sync problems (each distinct message once).
   let lastSyncError: string | null = null;
   cloud.subscribe(s => {
-    if (s.error && s.error !== lastSyncError) reportError('sync', s.error, { signedIn: Boolean(s.user) });
+    if (s.error && s.error !== lastSyncError) reportError('sync', s.errorDetail ?? s.error, { signedIn: Boolean(s.user) });
     lastSyncError = s.error;
   });
 

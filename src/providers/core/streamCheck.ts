@@ -4,7 +4,7 @@
 // Devara, which runs almost three hours). The length of an HLS or DASH stream is in its playlist, so a
 // stream far shorter or longer than the film's TMDB runtime is a different title and is dropped. The
 // playlist also names its renditions, which gives the stream's real quality.
-import { http } from './http.ts';
+import { http, PLAYLIST_MAX_BYTES } from './http.ts';
 import type { ExtractedStream } from './types.ts';
 import { languageName } from './language.ts';
 
@@ -104,7 +104,7 @@ export function heightOf(quality: string | number | undefined): number | undefin
 async function getText(url: string, headers: Record<string, string> | undefined, signal?: AbortSignal): Promise<string | null> {
   try {
     // Memoised with the provider's own probe of the same playlist (one fetch for both).
-    return await http.text(url, { headers: { Accept: '*/*', ...(headers ?? {}) }, signal, timeoutMs: CHECK_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS });
+    return await http.text(url, { headers: { Accept: '*/*', ...(headers ?? {}) }, signal, timeoutMs: CHECK_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS, maxBytes: PLAYLIST_MAX_BYTES });
   } catch {
     return null;
   }

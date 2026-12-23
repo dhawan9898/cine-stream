@@ -1,7 +1,7 @@
 // base.ts - What every site source shares: the HTTP helpers, the playability probe and the generic
 // page walker (resolveFromPage) for sites whose player pages carry the stream address in their markup.
 import type { StreamExtractor, ExtractedStream, ExtractParams, ExtractorSubtitle, SourceManifest, StreamFormat } from '../core/types.ts';
-import { BROWSER_UA, http, type RequestOptions } from '../core/http.ts';
+import { BROWSER_UA, http, PLAYLIST_MAX_BYTES, type RequestOptions } from '../core/http.ts';
 import { PLAYLIST_MEMO_MS } from '../core/streamCheck.ts';
 import { discover, pickBest, type FoundStream } from '../core/streamDiscovery.ts';
 import { isPreviewClip } from './common.ts';
@@ -100,7 +100,7 @@ export abstract class BaseExtractor implements StreamExtractor {
         return true;
       }
       // Memoised: the registry reads this same playlist next (length, quality, languages).
-      const body = await this.httpGet(stream.url, { ...stream.headers, Accept: '*/*' }, { signal, timeoutMs: PROBE_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS });
+      const body = await this.httpGet(stream.url, { ...stream.headers, Accept: '*/*' }, { signal, timeoutMs: PROBE_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS, maxBytes: PLAYLIST_MAX_BYTES });
       if (stream.format === 'dash') return body.includes('<MPD');
       if (!body.trimStart().startsWith('#EXTM3U')) return false;
       if (!deep) return true;
@@ -114,7 +114,7 @@ export abstract class BaseExtractor implements StreamExtractor {
         const variant = lines.slice(at + 1).find(l => l && !l.startsWith('#'));
         if (!variant) return false;
         mediaUrl = new URL(variant, stream.url).toString();
-        media = await this.httpGet(mediaUrl, { ...stream.headers, Accept: '*/*' }, { signal, timeoutMs: PROBE_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS });
+        media = await this.httpGet(mediaUrl, { ...stream.headers, Accept: '*/*' }, { signal, timeoutMs: PROBE_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS, maxBytes: PLAYLIST_MAX_BYTES });
         if (!media.trimStart().startsWith('#EXTM3U')) return false;
       }
       const mediaLines = media.split('\n').map(l => l.trim());
