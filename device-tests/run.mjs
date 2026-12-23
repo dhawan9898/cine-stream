@@ -198,8 +198,11 @@ async function expandPip() {
   const x = (+f[1] + +f[3]) / 2;
   const y = (+f[2] + +f[4]) / 2;
   // The window's menu hides after a few seconds and Expand sits in its middle, so the second tap goes in the same command.
-  sh(`input tap ${x} ${y}; sleep 1; input tap ${x} ${y}`);
-  await sleep(2500);
+  // A slow virtual device can miss the pair, so it gets three goes.
+  for (let go = 0; go < 3 && !playerUp(); go++) {
+    sh(`input tap ${x} ${y}; sleep 1; input tap ${x} ${y}`);
+    await sleep(3000);
+  }
   return playerUp();
 }
 
@@ -568,7 +571,7 @@ async function player() {
     if (!playerUp() && inPip()) {
       const ok = await expandPip();
       shot('small-window-after-expand');
-      expanded = ok ? '; the small window expands again' : '; the small window did NOT expand when tapped twice';
+      expanded = ok ? '; the small window expands again' : '; the small window did NOT expand in three tries';
     }
     return report + expanded;
   });
