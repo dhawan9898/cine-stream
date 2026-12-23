@@ -116,7 +116,7 @@ jobs:
           retention-days: 3
 
   device:
-    name: ${{ matrix.app }} ${{ matrix.build }} on a virtual ${{ matrix.form }}
+    name: ${{ matrix.app }} ${{ matrix.build }} on a virtual ${{ matrix.form }} ${{ matrix.try }}
     needs: next
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
@@ -127,6 +127,8 @@ jobs:
         app: [cine]
         form: [phone]
         build: [stable]
+        # Three tries: an unfinished download was lost in one in-app update and kept in the next.
+        try: [1, 2, 3]
         # The published CineStream beta, the in-app update only: did it lose an unfinished download.
         include:
           - form: phone
@@ -226,7 +228,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: device-test-${{ matrix.app }}-${{ matrix.build }}-${{ matrix.form }}
+          name: device-test-${{ matrix.app }}-${{ matrix.build }}-${{ matrix.form }}-${{ matrix.try }}
           path: results/
           retention-days: 14
           if-no-files-found: ignore
