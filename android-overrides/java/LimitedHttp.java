@@ -28,7 +28,8 @@ final class LimitedHttp {
 
     private LimitedHttp() { }
 
-    static Answer get(String url, Map<String, String> headers, int timeoutMs, int maxBytes) throws IOException {
+    /** With `text`, an answer that turns out to be a video or picture is dropped after its first piece. */
+    static Answer get(String url, Map<String, String> headers, int timeoutMs, int maxBytes, boolean text) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         try {
             connection.setConnectTimeout(timeoutMs);
@@ -39,7 +40,7 @@ final class LimitedHttp {
                 if (header.getKey() != null) answer.headers.put(header.getKey(), String.join(", ", header.getValue()));
             }
             // An error's page is of no use to anyone: its status says it all.
-            if (answer.status >= 200 && answer.status < 300) answer.body = read(connection.getInputStream(), maxBytes);
+            if (answer.status >= 200 && answer.status < 300) answer.body = read(connection.getInputStream(), maxBytes, text);
             return answer;
         } finally {
             // Not InputStream.close(): that first reads on, to keep the connection for later.
@@ -47,14 +48,21 @@ final class LimitedHttp {
         }
     }
 
-    private static byte[] read(InputStream in, int maxBytes) throws IOException {
+    private static byte[] read(InputStream in, int maxBytes, boolean text) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 16 * 1024));
         byte[] chunk = new byte[16 * 1024];
         while (out.size() < maxBytes) {
             int n = in.read(chunk, 0, Math.min(chunk.length, maxBytes - out.size()));
             if (n < 0) break;
             out.write(chunk, 0, n);
+            if (text && hasZero(chunk, n)) break;
         }
         return out.toByteArray();
+    }
+
+    /** Playlists and pages never hold a zero byte; a video file has one in its first four. */
+    private static boolean hasZero(byte[] chunk, int length) {
+        for (int i = 0; i < length; i++) if (chunk[i] == 0) return true;
+        return false;
     }
 }

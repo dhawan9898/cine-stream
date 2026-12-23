@@ -35,7 +35,7 @@ public class LimitedHttpPlugin extends Plugin {
         }
         executor.execute(() -> {
             try {
-                LimitedHttp.Answer answer = LimitedHttp.get(url, headers, timeoutMs, maxBytes);
+                LimitedHttp.Answer answer = LimitedHttp.get(url, headers, timeoutMs, maxBytes, !bytes);
                 JSObject result = new JSObject();
                 JSObject answered = new JSObject();
                 for (Map.Entry<String, String> header : answer.headers.entrySet()) answered.put(header.getKey(), header.getValue());
