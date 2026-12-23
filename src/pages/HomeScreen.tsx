@@ -1,7 +1,7 @@
 // HomeScreen.tsx - Netflix-style home. Rows are built from one unified
 // category pool (movies + TV, every language and genre) and ordered by what
 // the viewer watches; rows below the fold load when scrolled near.
-import React, { lazy, Suspense, useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, RefreshCw } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
 import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverMedia, type MediaItem, imageSrcSet } from '../services/tmdb.ts';
@@ -39,7 +39,6 @@ import { NOT_INTERESTED_KEY, PICKED_GENRES_KEY } from '../services/suggestionPre
 import { daypart, newEpisodeFor, type Daypart } from '../services/following.ts';
 import { Clock as ClockIcon } from 'lucide-react';
 
-const YouTubeRail = lazy(() => import('../components/YouTubeRail.tsx').then(m => ({ default: m.YouTubeRail })));
 
 interface HomeScreenProps {
   // `rect`: where the tapped artwork is, so the title page can open from it.
@@ -485,7 +484,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
         </RailSection>
       )}
 
-      <Suspense fallback={null}><YouTubeRail paused={paused} /></Suspense>
 
       <NewEpisodes key={`new-${refreshKey}`} history={history} onSelectMedia={onSelectMedia} />
 

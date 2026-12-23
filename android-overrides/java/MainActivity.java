@@ -1,5 +1,7 @@
 package com.cinehype.stream;
 
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.JsResult;
@@ -12,7 +14,16 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
 
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+
 public class MainActivity extends BridgeActivity {
+    // Sites the app's own screens link to: Where to watch, and the YouTube key's help and terms in Settings.
+    // YouTube also requires the links inside its player to work.
+    private static final Set<String> LINKED_SITES = new HashSet<>(Arrays.asList(
+            "www.themoviedb.org", "console.cloud.google.com", "policies.google.com", "www.youtube.com"));
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         CrashLog.install(getApplicationContext(), "CineStream");
@@ -20,6 +31,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DownloadsPlugin.class);
         registerPlugin(WidgetPlugin.class);
         registerPlugin(SiteSessionPlugin.class);
+        registerPlugin(FullScreenPlugin.class);
         super.onCreate(savedInstanceState);
         RendererRecovery.install(this);
         // Opened from a Continue watching widget row: show that title (not again when recreated).
@@ -41,7 +53,8 @@ public class MainActivity extends BridgeActivity {
 
         // Capacitor's default client hands every non-app URL to an external browser
         // intent, which is what turns ad scripts inside the stream iframe into popups.
-        // Never launch external intents; keep top-level navigation on the app itself.
+        // Keep top-level navigation on the app itself, and leave the app only for a link that was
+        // tapped and goes to a site the app links to.
         getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -51,6 +64,13 @@ public class MainActivity extends BridgeActivity {
                 Uri url = request.getUrl();
                 String host = url.getHost();
                 boolean isApp = host != null && host.equals(getBridge().getHost());
+                if (!isApp && request.hasGesture() && "https".equals(url.getScheme()) && LINKED_SITES.contains(host)) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, url));
+                    } catch (ActivityNotFoundException e) {
+                        // No browser on this device (some TVs).
+                    }
+                }
                 return !isApp; // block top-level hijacks to ad/external sites
             }
         });

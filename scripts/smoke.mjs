@@ -87,15 +87,12 @@ await page.route(/www\.googleapis\.com\/youtube\/v3\//, r => {
   if (r.request().headers()['x-goog-api-key'] !== 'good-key') return json(400, { error: { message: 'API key not valid. Please pass a valid API key.' } });
   const channelId = 'UCyoXW-Dse7fURq30EWl_CUA';
   if (url.pathname.endsWith('/search')) { ytTitle = url.searchParams.get('q').replace(/ full movie$/, ''); return json(200, { items: [{ id: { videoId: 'aaaaaaaaaaa' }, snippet: { channelId } }] }); }
-  if (url.pathname.endsWith('/playlistItems')) return json(200, { items: [{ contentDetails: { videoId: 'bbbbbbbbbbb' } }] });
-  if (url.searchParams.get('id').startsWith('bbb')) return json(200, { items: [{ id: 'bbbbbbbbbbb', snippet: { channelId, title: 'Izzat Ki Roti (4K) Full Hindi Movie | Sunny Deol', publishedAt: '2026-12-01', thumbnails: { medium: { url: 'https://i.ytimg.com/vi/bbbbbbbbbbb/mqdefault.jpg' } } }, contentDetails: { duration: 'PT2H20M' }, status: { embeddable: true, privacyStatus: 'public' } }] });
   return json(200, { items: ytTitle ? [{ id: 'aaaaaaaaaaa', snippet: { channelId, title: `${ytTitle} | Hindi Dubbed Full Movie | ${list.slice(0, 4).map(c => `Actor ${c.id}`).join(', ')}` }, contentDetails: { duration: 'PT1H58M' }, status: { embeddable: true, privacyStatus: 'public' } }] : [] });
 });
 await page.route(/www\.youtube\.com\/embed\//, r => r.fulfill({ status: 200, contentType: 'text/html', body: '<body style="background:#222">YouTube player</body>' }));
 await page.route(/www\.youtube\.com\/iframe_api/, r => r.fulfill({ status: 200, contentType: 'text/javascript', body: `
   window.YT = { Player: function (el, o) { window.__yt = o.events; this.getCurrentTime = () => 600; this.getDuration = () => 7000; this.pauseVideo = () => { window.__ytPaused = true; }; setTimeout(() => o.events.onReady({}), 0); } };
   window.onYouTubeIframeAPIReady();` }));
-await page.route(/i\.ytimg\.com/, r => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
 await page.route(/image\.tmdb\.org/, r => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
 await page.route(/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/tags\//, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ body: RELEASE_NOTES }) }));
 await page.route(/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/latest/, r => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
@@ -186,17 +183,6 @@ await step('Settings: Default Quality offers 360p up to 4K and saves the pick', 
   await pane.getByRole('button', { name: 'Auto', exact: true }).first().click();
 });
 
-await step('Home shows new films from official YouTube channels, and one plays', async () => {
-  await goTab('Home');
-  const card = page.getByRole('button', { name: /^Play Izzat Ki Roti/ });
-  await card.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: 'smoke-shots/youtube-home.png' });
-  await card.click();
-  await page.locator('.yt-player iframe[src*="/embed/bbbbbbbbbbb"]').waitFor();
-  await page.getByRole('button', { name: 'Close player' }).click();
-});
-
 await step('search finds titles', async () => {
   await goTab('Search');
   await activePane().locator('input').first().fill('movie');
@@ -222,16 +208,30 @@ await step('title page shows Where to watch with the official service', async ()
 });
 
 await step('a film on an official YouTube channel plays in YouTube\'s player and resumes', async () => {
-  const button = page.locator('.overlay:not(.leaving)').last().getByRole('region', { name: 'Free on YouTube' }).getByRole('button', { name: /Hindi/ });
-  await button.click();
+  const film = page.locator('.overlay:not(.leaving)').last().getByRole('region', { name: 'Free on YouTube' }).getByRole('button', { name: /Hindi/ });
+  await film.click();
   const frame = page.locator('.yt-player iframe');
   await frame.waitFor();
   await page.waitForFunction(() => window.__yt);
   await page.waitForTimeout(200);
+  await page.waitForTimeout(700);
   await page.screenshot({ path: 'smoke-shots/youtube-player.png' });
-  await page.getByRole('button', { name: 'Close player' }).click();
+  if (await page.locator('.yt-player a').count()) throw new Error('a link out of the app on the player');
+  // On its side the video fills the height, and nothing lies over it.
+  const upright = page.viewportSize();
+  await page.setViewportSize({ width: 915, height: 412 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: 'smoke-shots/youtube-player-landscape.png' });
+  const video = await frame.boundingBox();
+  const button = await page.getByRole('button', { name: 'Close player' }).boundingBox();
+  await page.setViewportSize(upright);
+  if (video.height !== 412 || video.width < 412 * 16 / 9 || button.x + button.width > video.x) throw new Error(`landscape layout ${JSON.stringify({ video, button })}`);
+  // Back closes the player onto the film's page, with the film paused.
+  await page.evaluate(() => window.__cinestreamBack());
   await frame.waitFor({ state: 'detached' });
-  await button.click();
+  if (!(await page.evaluate(() => window.__ytPaused))) throw new Error('not paused on close');
+  await film.waitFor();
+  await film.click();
   if (!(await frame.getAttribute('src')).includes('start=600')) throw new Error('did not resume');
   await page.evaluate(() => window.__yt.onError({ data: 100 }));
   await page.getByText('taken down from YouTube').waitFor();

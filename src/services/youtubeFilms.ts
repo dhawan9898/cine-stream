@@ -6,12 +6,12 @@
 // YouTube's own player plays the film (streamkit/ui/YouTubePlayer.tsx): its streams are never extracted, so
 // this is not a stream provider.
 import { readPersistedAsync, writePersisted } from './persistentCache.ts';
-import { getYouTubeKey, YOUTUBE_KEY_EVENT } from './youtubeKey.ts';
+import { getYouTubeKey } from './youtubeKey.ts';
 import { looksLikeFullFilm, matchScore, uploadLanguage, type Film, type Upload } from './youtubeMatch.ts';
 
 /**
  * Channels run by a company that owns or licenses its films. Only add such a channel. `language`: when the
- * title does not say. Home's row comes from these, and they are listed first on a title page. A title page
+ * title does not say. They are listed first on a title page, which
  * also takes an upload from any other channel when YouTube says that the channel's owner is the content
  * partner who claimed it (`licensedContent`), which a copy uploaded by someone else is not.
  */
@@ -57,11 +57,6 @@ export interface YouTubeFilm {
   minutes: number;
   channel: string;
 }
-
-/** Their newest films make up Home's row. */
-const HOME_CHANNELS = ['Goldmines', 'Shemaroo Movies', 'Ultra Movie Parlour', 'Goldmines Bollywood', 'Pen Movies', 'NH Studioz', 'B4U Movies', 'Aditya Movies', 'Telugu Filmnagar', 'Sony LIV Telugu', 'Aditya Cinemalu', 'SriBalajiMovies', 'AP International', 'FilmRise Movies'];
-const HOME_KEEP_MS = 12 * 60 * 60 * 1000;
-const HOME_FILMS = 24;
 
 const API = 'https://www.googleapis.com/youtube/v3';
 const TIMEOUT_MS = 10_000;
@@ -116,9 +111,8 @@ export async function testYouTubeKey(key = getYouTubeKey()): Promise<{ ok: boole
   if (!key.trim()) return { ok: false, message: 'Enter a key first.' };
   try {
     await api('videos', { part: 'id', id: 'aaaaaaaaaaa' }, key.trim());
-    // It may have been refused a moment ago (the API not turned on yet): Home's row and title pages ask again.
+    // It may have been refused a moment ago (the API not turned on yet): title pages ask again.
     pausedUntil = 0;
-    if (typeof window !== 'undefined') window.dispatchEvent(new Event(YOUTUBE_KEY_EVENT));
     return { ok: true, message: 'The key works.' };
   } catch (e) { return { ok: false, message: (e as Error).message }; }
 }
@@ -126,7 +120,7 @@ export async function testYouTubeKey(key = getYouTubeKey()): Promise<{ ok: boole
 interface SearchItem { id?: { videoId?: string } }
 interface VideoItem {
   id: string;
-  snippet: { title: string; description?: string; channelId: string; channelTitle?: string; publishedAt?: string; liveBroadcastContent?: string; thumbnails?: { medium?: { url?: string } } };
+  snippet: { title: string; description?: string; channelId: string; channelTitle?: string; liveBroadcastContent?: string };
   contentDetails?: { duration?: string; licensedContent?: boolean; regionRestriction?: { allowed?: string[]; blocked?: string[] } };
   status?: { embeddable?: boolean; privacyStatus?: string };
 }
@@ -192,46 +186,4 @@ export async function findYouTubeFilms(film: Film, region: string, originalLangu
     writePersisted(cacheKey, films, films.length ? KEEP_MS : KEEP_MISS_MS);
     return { films };
   } catch (e) { return { films: [], problem: pause(e) }; }
-}
-
-// ---- Home's row ---------------------------------------------------------------------------------------
-
-/** A film as its channel lists it: YouTube's own title and picture. */
-export interface NewYouTubeFilm extends YouTubeFilm { title: string; image: string }
-
-/**
- * The newest full films of the main official channels that play in `region`, newest first, no channel
- * crowding out the others. Costs about 25 of the key's 10,000 daily units and none of its searches.
- */
-export async function newYouTubeFilms(region: string): Promise<NewYouTubeFilm[]> {
-  const key = getYouTubeKey();
-  if (!key) return [];
-  const cacheKey = `youtube_home_v1:${region}`;
-  const saved = await readPersistedAsync<NewYouTubeFilm[]>(cacheKey).catch(() => null);
-  if (Array.isArray(saved)) return saved;
-  if (isPaused(key)) return [];
-  try {
-    const channels = Object.entries(OFFICIAL_CHANNELS).filter(([, c]) => c && HOME_CHANNELS.includes(c.name)).map(([id]) => id);
-    // A channel's uploads are the playlist with the channel's id, UU for UC. One channel failing leaves the others.
-    const lists = await Promise.allSettled(channels.map(id => api<{ items?: { contentDetails: { videoId: string } }[] }>(
-      'playlistItems', { part: 'contentDetails', playlistId: `UU${id.slice(2)}`, maxResults: '50' }, key)));
-    const ids = lists.flatMap(l => (l.status === 'fulfilled' ? (l.value.items ?? []).map(i => i.contentDetails.videoId) : []));
-    const refused = lists.find((l): l is PromiseRejectedResult => l.status === 'rejected');
-    if (!ids.length) { if (refused) throw refused.reason; return []; }
-    const pages = await Promise.all(Array.from({ length: Math.ceil(ids.length / 50) }, (_, i) =>
-      api<{ items?: VideoItem[] }>('videos', { part: 'snippet,contentDetails,status', id: ids.slice(i * 50, i * 50 + 50).join(',') }, key)));
-    const perChannel = new Map<string, number>();
-    const films = pages.flatMap(p => p.items ?? [])
-      .sort((a, b) => (b.snippet.publishedAt ?? '').localeCompare(a.snippet.publishedAt ?? ''))
-      .flatMap((v): NewYouTubeFilm[] => {
-        const found = officialFilm(v, region);
-        const image = v.snippet.thumbnails?.medium?.url;
-        const count = perChannel.get(v.snippet.channelId) ?? 0;
-        if (!found || !image || count >= 4) return [];
-        perChannel.set(v.snippet.channelId, count + 1);
-        return [{ ...found.film, title: v.snippet.title, image }];
-      }).slice(0, HOME_FILMS);
-    if (films.length && !refused) writePersisted(cacheKey, films, HOME_KEEP_MS);
-    return films;
-  } catch (e) { pause(e); return []; }
 }
