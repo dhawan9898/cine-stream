@@ -10,13 +10,16 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const KB = 1024;
+const FILM_LISTS = /^(publicDomainFilms|youtubeFilmList)-.*\.js$/;
 const BUDGETS = [
   // 155 -> 157: slow-network fallback for the catalog, stalled-answer timeouts and safer account sync.
   // 157 -> 162: history in the phone's database and merging between devices, both needed at launch.
   { name: 'Main chunk (first screen)', match: /^index-.*\.js$/, maxGzip: 162 * KB },
   { name: 'Web player chunk (hls.js)', match: /^WebPlayer-.*\.js$/, maxGzip: 205 * KB },
   { name: 'Main stylesheet', match: /^index-.*\.css$/, maxGzip: 12 * KB }, // 9 before the redesign: light, rows and transitions are plain CSS (stage.css)
-  { name: 'All JavaScript', match: /\.js$/, maxGzip: 420 * KB, total: true }
+  // The film lists are data, loaded when a film's page or lookup needs them, so they have their own budget.
+  { name: 'Free film lists', match: FILM_LISTS, maxGzip: 50 * KB, total: true },
+  { name: 'All other JavaScript', match: /\.js$/, except: FILM_LISTS, maxGzip: 420 * KB, total: true }
 ];
 
 const dir = join(process.cwd(), 'dist', 'assets');
@@ -30,7 +33,7 @@ const fmt = n => `${(n / KB).toFixed(1)} kB`;
 
 let failed = 0;
 for (const b of BUDGETS) {
-  const matched = files.filter(f => b.match.test(f));
+  const matched = files.filter(f => b.match.test(f) && !b.except?.test(f));
   if (!matched.length) { console.log(`?     ${b.name}: no file matches ${b.match}`); failed++; continue; }
   const sizes = matched.map(gz);
   const size = b.total ? sizes.reduce((a, c) => a + c, 0) : Math.max(...sizes);

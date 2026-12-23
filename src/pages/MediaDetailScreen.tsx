@@ -21,6 +21,7 @@ import { PosterCard } from '../components/PosterCard.tsx';
 import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
 import { TrailerModal } from '../components/TrailerModal.tsx';
 import type { YouTubeFilm, YouTubeResult } from '../services/youtubeFilms.ts';
+import type { YouTubeSeries } from '../services/youtubeSeries.ts';
 import { getYouTubeKey, saveYouTubePosition, youTubePosition } from '../services/youtubeKey.ts';
 import { DownloadButton } from '../components/DownloadButton.tsx';
 import { pressable } from '../components/pressable.ts';
@@ -31,7 +32,7 @@ import { nextEpisodeAfter, tmdbEpisodes, type NextEpisode } from '../services/ne
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '../services/hapticsService.ts';
 import { Priority, languageName, prefetchStream, resolveStream } from '../providers/index.ts';
 import { CalendarClock } from 'lucide-react';
-import { deviceRegion, isReleased, inTheatricalWindow, getCollectionParts, type WatchProvider } from '../services/tmdb.ts';
+import { deviceRegion, getRecommendations, hasRegionalSuggestions, isReleased, inTheatricalWindow, getCollectionParts, type WatchProvider } from '../services/tmdb.ts';
 
 const YouTubePlayer = lazy(() => import('streamkit/ui/YouTubePlayer.tsx').then(m => ({ default: m.YouTubePlayer })));
 
@@ -71,7 +72,9 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const [expanded, setExpanded] = useState(false);
   const [trailerOpen, setTrailerOpen] = useState(false);
   const [youTube, setYouTube] = useState<YouTubeResult | null>(null);
-  const [youTubeFilm, setYouTubeFilm] = useState<YouTubeFilm | null>(null);
+  const [youTubeFilm, setYouTubeFilm] = useState<(YouTubeFilm & { episode?: string }) | null>(null);
+  const [youTubeSeries, setYouTubeSeries] = useState<YouTubeSeries | null>(null);
+  const [uploadOf, setUploadOf] = useState<typeof import('../services/youtubeSeries.ts').uploadOf | null>(null);
   const closeYouTube = useCallback(() => setYouTubeFilm(null), []);
   const downloads = useDownloads();
   const canDownload = downloadsSupported();
@@ -167,8 +170,18 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
     return () => { cancelled = true; };
   }, [media.id, isSeries, season, attempt]);
 
-  // Full films on official YouTube channels (services/youtubeFilms.ts), when the viewer added
-  // a YouTube key. The wait keeps a page that is only passed through from using up a daily search.
+  // Full films on official YouTube channels (services/youtubeFilms.ts). The app's own list answers before
+  // the page's details have loaded.
+  useEffect(() => {
+    if (isSeries) return;
+    let cancelled = false;
+    void import('../services/youtubeFilms.ts').then(m => m.listedYouTubeFilms(media.id, media.language))
+      .then(films => { if (!cancelled && films.length) setYouTube(now => now ?? { films }); }, () => undefined);
+    return () => { cancelled = true; };
+  }, [isSeries, media.id, media.language]);
+
+  // With the viewer's YouTube key, a search finds more. The wait keeps a page that is only passed through
+  // from using up a daily search.
   useEffect(() => {
     if (isSeries || !details || !getYouTubeKey()) return;
     let cancelled = false;
@@ -180,10 +193,39 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
       people: details.cast.map(c => c.name)
     };
     const timer = window.setTimeout(() => {
-      void import('../services/youtubeFilms.ts').then(m => m.findYouTubeFilms(film, deviceRegion(), details.language)).then(found => { if (!cancelled) setYouTube(found); });
+      void import('../services/youtubeFilms.ts').then(async m => {
+        const [found, listed] = await Promise.all([m.findYouTubeFilms(film, deviceRegion(), details.language), m.listedYouTubeFilms(film.id, details.language)]);
+        if (!cancelled) setYouTube(m.withListed(found, listed));
+      }).catch(() => undefined);
     }, 800);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [details, isSeries]);
+
+  // Episodes on the rights holder's channel (services/youtubeSeries.ts), found the same way.
+  useEffect(() => {
+    if (!isSeries || !details || !getYouTubeKey()) return;
+    let cancelled = false;
+    const show = { id: details.id, titles: [details.title, details.originalTitle].filter((t): t is string => !!t), runtime: details.runtime || undefined, language: details.language };
+    const timer = window.setTimeout(() => {
+      void import('../services/youtubeSeries.ts').then(async m => {
+        const found = await m.findYouTubeSeries(show, deviceRegion());
+        if (cancelled) return;
+        setUploadOf(() => m.uploadOf);
+        setYouTubeSeries(found);
+      }).catch(() => undefined);
+    }, 800);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [details, isSeries]);
+
+  // Suggestions for Indian-language titles take more requests, so they come after the page.
+  const [suggestions, setSuggestions] = useState<MediaItem[] | null>(null);
+  useEffect(() => {
+    if (!details || !hasRegionalSuggestions(details)) return;
+    let cancelled = false;
+    getRecommendations(details.id, details.mediaType).catch(() => details.recommendations)
+      .then(found => { if (!cancelled) setSuggestions(found); });
+    return () => { cancelled = true; };
+  }, [details]);
 
   // The other films of the series, when this one belongs to one.
   const collectionId = details?.collection?.id;
@@ -200,7 +242,8 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const genres = details?.genres ?? [];
   const trailer = details?.trailers?.[0] ?? null;
   const cast = details?.cast ?? [];
-  const similar = details?.recommendations ?? [];
+  // null: not known yet.
+  const similar = details && hasRegionalSuggestions(details) ? suggestions : details?.recommendations ?? null;
   const seasons = details?.seasons?.filter(s => s.seasonNumber > 0) ?? [];
   const seasonLabel = (n: number) => seasons.find(x => x.seasonNumber === n)?.name || `Season ${n}`;
   const seasonSections: CategorySection[] = [{ items: seasons.map(x => ({ key: String(x.seasonNumber), name: x.name || `Season ${x.seasonNumber}` })) }];
@@ -366,6 +409,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                   <span>{languageName(f.language) ?? 'Watch'} <small>{f.channel} • {f.minutes} min</small></span>
                 </button>
               ))}
+              <p>Plays in YouTube&apos;s own player. <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>YouTube Terms</a></p>
             </div>
           </section>
         )}
@@ -446,6 +490,13 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
               </>
             )}
 
+            {youTubeSeries && (youTubeSeries.episodes.length > 0 || youTubeSeries.problem) && (
+              <p className="youtube-note">
+                {youTubeSeries.episodes.length > 0
+                  ? <>Free on YouTube from {youTubeSeries.episodes[0].channel}: tap YouTube next to an episode. <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms</a></>
+                  : youTubeSeries.problem}
+              </p>
+            )}
             {episodesError && !loadingEpisodes ? (
               <ErrorState compact message={catalogErrorText("Couldn't load the episode list.")} onRetry={hasTmdbKey() ? () => setAttempt(n => n + 1) : undefined} />
             ) : loadingEpisodes ? (
@@ -474,6 +525,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                   const current = history?.season === ep.seasonNumber && history.episode === ep.episodeNumber;
                   const expanded = expandedEp === ep.id;
                   const play = () => { hapticMedium(); onPlay(media, ep.seasonNumber, ep.episodeNumber, episodes); };
+                  const upload = youTubeSeries && uploadOf?.(youTubeSeries.episodes, details?.seasons ?? [], { season: ep.seasonNumber, episode: ep.episodeNumber, name: ep.name });
                   const p = progress[`${ep.seasonNumber}|${ep.episodeNumber}`];
                   const watchState = episodeWatchState(p);
                   const pct = p ? Math.min(99, Math.round((p.positionMs / p.durationMs) * 100)) : 0;
@@ -500,6 +552,16 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                       </div>
 
                       <div className="media-row-actions">
+                        {upload && (
+                          <button
+                            type="button"
+                            className="interactive row-youtube"
+                            aria-label={`Play episode ${ep.episodeNumber} on YouTube, from ${upload.channel}`}
+                            onClick={e => { e.stopPropagation(); hapticMedium(); setYouTubeFilm({ ...upload, episode: `S${ep.seasonNumber}:E${ep.episodeNumber} ${ep.name}` }); }}
+                          >
+                            <Play size={12} fill="currentColor" aria-hidden="true" /> YouTube
+                          </button>
+                        )}
                         {canDownload && (
                           <DownloadButton
                             record={downloads.find(d => d.id === downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber))}
@@ -537,13 +599,13 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         )}
 
         {activeTab === 'similar' && (
-          details === null && !detailsError ? (
+          similar === null && !detailsError ? (
             <div className="grid-collection">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="skeleton tile-skeleton" />
               ))}
             </div>
-          ) : similar.length === 0 ? (
+          ) : !similar?.length ? (
             <p style={{ textAlign: 'center', padding: '30px 0', color: 'var(--text-secondary)', fontSize: '13px' }}>No suggestions found for this title.</p>
           ) : (
             <div className="grid-collection tab-panel">
@@ -578,7 +640,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
             key={youTubeFilm.videoId}
             source={{ videoId: youTubeFilm.videoId }}
             title={shown.title}
-            subtitle={[languageName(youTubeFilm.language), `${youTubeFilm.channel} on YouTube`].filter(Boolean).join(' • ')}
+            subtitle={[youTubeFilm.episode, languageName(youTubeFilm.language), `${youTubeFilm.channel} on YouTube`].filter(Boolean).join(' • ')}
             start={{ index: 0, seconds: youTubePosition(youTubeFilm.videoId) }}
             onPosition={at => saveYouTubePosition(youTubeFilm.videoId, at.seconds, at.duration)}
             onClose={closeYouTube}

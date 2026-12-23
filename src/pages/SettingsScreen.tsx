@@ -322,14 +322,14 @@ export const SettingsScreen: React.FC = () => {
             first
             icon={<Film size={18} />}
             title="YouTube Films"
-            hint={ytKey ? 'On: full films from official channels' : 'Free full films from official channels. Needs your own free key'}
+            hint={ytKey ? 'On: full films from official channels' : 'Full films from studios and official channels. Your own free key finds more'}
             onClick={() => { hapticLight(); setShowYouTube(v => !v); }}
             trailing={showYouTube ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
           />
           {showYouTube && (
             <div style={{ padding: '0 16px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <p style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                Film pages then show &quot;Free on YouTube&quot; when Goldmines, Shemaroo or another official channel has the full film.
+                Films on the app&apos;s own list show &quot;Free on YouTube&quot; without a key. With one, the app also searches Goldmines, Shemaroo and other official channels.
                 Turn on <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-primary)' }}>YouTube Data API v3</a> in
                 Google Cloud, create an <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-primary)' }}>API key</a> and
                 paste it here. The key stays on this device. It looks up 100 new films a day.
