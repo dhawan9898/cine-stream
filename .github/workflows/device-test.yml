@@ -124,11 +124,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [anistream]
+        app: [cine]
         form: [phone, tv, atv]
         build: [stable]
-        # The published beta: a short pass on a phone and two TVs, and the released version's small window
-        # for comparison.
+        # The published CineStream beta: a short pass on a phone and two TVs. Also the released AniStream's
+        # small window, to compare with its beta's.
         include:
           - form: phone
             api: 35

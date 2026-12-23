@@ -3,8 +3,8 @@
     "repo": "dhawan9898/cine-stream",
     "pkg": "com.cinehype.stream",
     "apk": "CineStream",
-    "version": "4.3.180",
-    "previous": "4.3.179",
+    "version": "4.3.181",
+    "previous": "4.3.180",
     "updateTo": "",
     "next": {
       "version": "4.3.181",
@@ -13,7 +13,8 @@
       "merge": [],
       "baseRef": "v4.3.180",
       "baseCode": 180
-    }
+    },
+    "beta": true
   },
   "anistream": {
     "repo": "dhawan9898/Anistream",

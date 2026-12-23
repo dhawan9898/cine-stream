@@ -560,7 +560,8 @@ async function player() {
     if (after.position < before) throw new Error(`restarted: ${before} -> ${after.position} ms`);
   });
   await step('player.4', 'Home button while playing, then return', async () => {
-    if (!playerUp()) return { skip: 'the player did not open' };
+    // Also run on its own, so it opens the player when the steps before it did not.
+    if (!playerUp()) { await reset(); await playClip('master.m3u8'); await waitForPlayback(); await sleep(3000); }
     const before = mediaSession(PKG)?.position ?? 0;
     key('KEYCODE_HOME');
     await sleep(6000);
@@ -932,6 +933,39 @@ async function updates() {
     const answer = await page.waitFor(`(document.querySelector('${activePane}').innerText.match(/Update failed[^\\n]*|Downloaded\\. Confirm[^\\n]*/) || [null])[0]`, 120_000, 'the download to finish');
     if (!/not newer|not signed/i.test(answer) || (!NEXT && !/not newer/i.test(answer))) throw new Error(answer);
     return answer;
+  });
+
+  // The real thing, with nothing faked: the released app turns beta updates on, finds the published beta on
+  // GitHub, downloads it and hands it to Android's installer. Only CineStream has a beta switch.
+  if (CINE && NEW && !NEXT) await step('update.5', `${target.previous}'s own updater finds the ${target.version} beta and installs it`, async () => {
+    const oomBefore = oomLines();
+    adb(['uninstall', PKG]);
+    adb(['install', 'apks/previous.apk']);
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
+    const had = await seed();
+    sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
+    await goTab('Settings');
+    await waitForSwitches();
+    await page.tap(`${activePane} [role="switch"][aria-label="Get Beta Updates"]`);
+    await checkForUpdates();
+    const found = await settled();
+    if (!/Download & update/.test(found)) throw new Error(`the update check said: ${found}`);
+    shot('beta-offered');
+    oldOom += oomLines() - oomBefore;
+    await page.tap('button', /^Download & update/);
+    const confirm = await tapSystem(/^(update|install)$/i, 120_000);
+    if (!confirm) throw new Error(`Android's installer never asked to confirm (on screen: ${screenText().slice(0, 200)})`);
+    const end = Date.now() + 120_000;
+    while (installedVersion(PKG).name !== target.version && Date.now() < end) await sleep(2000);
+    if (installedVersion(PKG).name !== target.version) throw new Error(`still ${installedVersion(PKG).name} (on screen: ${screenText().slice(0, 200)})`);
+    await sleep(5000);
+    await start({ fresh: true });
+    await dismissFirstRun();
+    await waitForHome();
+    await kept(had, 'first');
+    return `updated itself to ${target.version}; kept: ${Object.entries(had).filter(([k, v]) => v && k !== 'note').map(([k]) => k).join(', ')}${had.note ? ` (${had.note})` : ''}`;
   });
 
   await step('update.3', 'in-app update to a newer release, confirmed in Android\'s installer', async () => {
