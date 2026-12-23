@@ -803,15 +803,22 @@ async function deviceChecks() {
     await sleep(3000);
     const cell = () => {
       sh('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml');
-      const node = (sh('cat /sdcard/ui.xml').match(/<node [^>]*>/g) || []).find(n => /(text|content-desc)="[^"]*Continue watching/i.test(n));
-      const b = node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-      return b ? { x: (+b[1] + +b[3]) / 2, top: +b[2] } : null;
+      const nodes = sh('cat /sdcard/ui.xml').match(/<node [^>]*>/g) || [];
+      const box = n => n?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number);
+      // The whole cell is described as a widget; failing that, the picture sits above the widget's name.
+      const whole = box(nodes.find(n => /content-desc="Continue watching widget/i.test(n)));
+      if (whole) return { x: (whole[0] + whole[2]) / 2, y: (whole[1] + whole[3]) / 2 };
+      const name = box(nodes.find(n => /text="Continue watching"/i.test(n)));
+      return name ? { x: (name[0] + name[2]) / 2, y: name[1] - 160 } : null;
     };
     let at = cell();
-    if (!at || at.top > 2100) { sh('input swipe 540 1800 540 1100 600'); await sleep(2000); at = cell(); }
+    if (!at || at.y > 2000) { sh('input swipe 540 1800 540 1100 600'); await sleep(2000); at = cell(); }
     shot('widget-list');
     if (!at) throw new Error(`no "Continue watching" widget under ${app}: ${screenText().slice(0, 300)}`);
-    sh(`input draganddrop ${at.x} ${Math.max(200, at.top - 120)} 540 700 2000`);
+    // Newer launchers offer "Add" after a tap; the others want the widget dragged to the home screen.
+    sh(`input tap ${at.x} ${at.y}`);
+    await sleep(1500);
+    if (!(await tapSystem(/^Add($| )/i, 5_000))) sh(`input draganddrop ${at.x} ${at.y} 540 700 2000`);
     await sleep(6000);
     shot('widget-placed');
     const placed = (sh('dumpsys appwidget').split(/\nWidgets:/)[1] || '').split(/\nHosts:/)[0].includes(`${PKG}/`);
