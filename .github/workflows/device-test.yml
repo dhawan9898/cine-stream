@@ -1,133 +1,81 @@
 name: Device tests
 
-# Runs both apps on a virtual phone, virtual TVs and an old Android (device-tests/). Which versions are
-# tested is in device-tests/targets.json. Builds made here are signed with a throwaway key; nothing is
-# published.
+# Installs a finished build of either app over its published version on virtual devices and checks it
+# (device-tests/). Start it by hand with the number of the "Build CineStream APK" or "Build AniStream APK"
+# run to test: the long number in the run's address, /actions/runs/<number>. Nothing is published.
+#
+#   gh workflow run device-test.yml -f cine_run=<number> -f anistream_run=<number> -f suite=full
 on:
-  workflow_dispatch:
+  # TEMPORARY: proves the reworked workflow before it goes to main. Removed in the next commit.
   pull_request:
-    paths:
-      - 'device-tests/**'
-      - '.github/workflows/device-test.yml'
+    paths: ['device-tests/**', '.github/workflows/device-test.yml']
+  workflow_dispatch:
+    inputs:
+      cine_run:
+        description: CineStream build run to test (empty = not this app)
+        type: string
+      anistream_run:
+        description: AniStream build run to test (empty = not this app)
+        type: string
+      suite:
+        description: full = every check and device; short = main checks on a phone and TV
+        type: choice
+        options: [full, short]
+        default: full
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: device-tests-${{ github.ref }}-round12
+  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}
   cancel-in-progress: true
 
 jobs:
-  # The coming versions, not released yet. There may be no signed build of them, so the released source and
-  # the coming one are both built here and signed with one throwaway key: one installs over the other as a
-  # real update would. `merge` in targets.json adds branches that are not combined yet. Nothing is published.
-  next:
-    name: Build ${{ matrix.app }} (released and coming) with a test key
-    # Off while the published betas are being tested; nothing unreleased is under test.
-    if: ${{ false }}
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [cine, anistream]
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v7
-
-      - id: t
+      - id: m
         env:
-          APP: ${{ matrix.app }}
+          CINE_RUN: ${{ inputs.cine_run || '51409709765' }}
+          ANISTREAM_RUN: ${{ inputs.anistream_run || '51403898271' }}
+          SUITE: ${{ inputs.suite || 'full' }}
         run: |
-          node -p "const t=require('./device-tests/targets.json')[process.env.APP], n=t.next; Object.entries({repo:t.repo, released:t.version, version:n.version, code:n.versionCode, ref:n.ref, merge:(n.merge||[]).join(' '), baseRef:n.baseRef, baseCode:n.baseCode}).map(([k,v])=>k+'='+(v??'')).join('\n')" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ steps.t.outputs.repo }}
-          ref: ${{ steps.t.outputs.baseRef }}
-          path: released
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ steps.t.outputs.repo }}
-          ref: ${{ steps.t.outputs.ref }}
-          fetch-depth: 0
-          path: coming
-
-      - name: Add the branches that are not combined yet
-        if: steps.t.outputs.merge != ''
-        working-directory: coming
-        env:
-          MERGE: ${{ steps.t.outputs.merge }}
-        run: |
-          for sha in $MERGE; do
-            git -c user.name=device-test -c user.email=device-test@example.invalid merge --no-edit "$sha"
-          done
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Accept Android SDK licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-
-      - name: Build and sign both
-        env:
-          APP: ${{ matrix.app }}
-          VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
-          VITE_PROVIDER_CONFIG_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/provider-config.json
-          RELEASED_VERSION: ${{ steps.t.outputs.released }}
-          BASE_CODE: ${{ steps.t.outputs.baseCode }}
-          NEXT_VERSION: ${{ steps.t.outputs.version }}
-          NEXT_CODE: ${{ steps.t.outputs.code }}
-        run: |
-          set -euo pipefail
-          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass devicetest -keypass devicetest -alias test \
-            -keyalg RSA -keysize 2048 -validity 30 -dname CN=device-test
-          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          mkdir apks
-          build() { # directory version code output
-            ( cd "$1"
-              npm ci
-              if [ "$APP" = cine ]; then
-                APP_VERSION="$2" npm run build
-                npx cap add android
-                npx cap sync android
-                node scripts/patch-android.mjs --version "$2" --version-code "$3"
-              else
-                node scripts/set-version.mjs "$2"
-                env -u VITE_PROVIDER_CONFIG_URL npm run build
-                npx cap sync android
-              fi
-              cd android && chmod +x gradlew && ./gradlew assembleRelease )
-            "$tools/zipalign" -f -p 4 "$(ls "$1"/android/app/build/outputs/apk/release/*.apk | head -1)" aligned.apk
-            "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:devicetest --out "apks/$4" aligned.apk
+          node <<'JS'
+          const { CINE_RUN, ANISTREAM_RUN, SUITE } = process.env;
+          const image = (form, api, target = 'google_apis', arch = 'x86_64', profile = 'pixel_6') => ({ form, api, target, arch, profile, only: '' });
+          const phone = image('phone', '35');
+          const tv = { ...image('tv', '35', 'google_apis', 'x86_64', 'tv_1080p'), only: 'install,launch,tv,memory' };
+          const atv = { ...image('atv', '34', 'android-tv', 'x86', 'tv_1080p'), only: 'atv,memory' };
+          const devices = SUITE === 'short'
+            ? [{ ...phone, only: 'install,launch,home,player,update,memory' }, tv, atv]
+            : [phone,
+              // The newest Android, and Android 12, where an update is still checked against the old signing key.
+              { ...image('phone', '37.0'), only: 'install,launch,home,player,update,memory' },
+              { ...image('phone', '31'), only: 'install,launch,update.1' },
+              // The oldest Android both apps are meant for. Its WebView is too old for the screens.
+              image('old', '26'),
+              tv, atv];
+          const include = [];
+          for (const [app, run] of [['cine', CINE_RUN], ['anistream', ANISTREAM_RUN]]) {
+            if (!run) continue;
+            if (!/^\d+$/.test(run)) throw new Error(`${app}_run must be a run number, not "${run}"`);
+            include.push(...devices.map(d => ({ app, run, ...d })));
           }
-          build released "$RELEASED_VERSION" "$BASE_CODE" previous.apk
-          build coming "$NEXT_VERSION" "$NEXT_CODE" current.apk
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: next-apks-${{ matrix.app }}
-          path: apks/*.apk
-          retention-days: 3
+          if (!include.length) throw new Error('give cine_run, anistream_run or both');
+          require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
+          JS
 
   device:
-    name: ${{ matrix.app }} ${{ matrix.build }} on a virtual ${{ matrix.form }}
-    needs: next
-    if: ${{ !cancelled() }}
+    name: ${{ matrix.app }} on a virtual ${{ matrix.form }} (API ${{ matrix.api }})
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { app: cine, form: phone, build: signed, api: 35, target: google_apis, arch: x86_64, profile: pixel_6, only: 'install,launch,home,sync' }
-          - { app: anistream, form: phone, build: signed, api: 35, target: google_apis, arch: x86_64, profile: pixel_6, only: 'install,launch,home,sync' }
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -135,73 +83,55 @@ jobs:
         with:
           node-version: 22
 
-      - name: Download the released APKs
-        if: matrix.build == 'stable' || matrix.build == 'released'
+      # The finished file from the app's own build, and the newest published release older than it.
+      - name: Get the build and the published version
         env:
           GH_TOKEN: ${{ github.token }}
           APP: ${{ matrix.app }}
+          RUN: ${{ matrix.run }}
         run: |
           set -euo pipefail
-          read -r repo apk version previous < <(node -p "const t=require('./device-tests/targets.json')[process.env.APP]; [t.repo,t.apk,t.version,t.previous].join(' ')")
-          mkdir apks
-          [ "${{ matrix.build }}" != released ] || version="$previous"
-          gh release download "v$version" --repo "$repo" --pattern "$apk-v$version.apk" --output apks/current.apk
-          gh release download "v$previous" --repo "$repo" --pattern "$apk-v$previous.apk" --output apks/previous.apk
-
-      # The finished file from the app's own build, installed over the stable release and over the beta.
-      - name: Get the signed file and the published ones
-        if: startsWith(matrix.build, 'signed')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APP: ${{ matrix.app }}
-        run: |
-          set -euo pipefail
-          read -r repo apk beta stable next run < <(node -p "const t=require('./device-tests/targets.json')[process.env.APP]; [t.repo,t.apk,t.version,t.previous,t.next.version,t.next.signedRun].join(' ')")
-          mkdir apks
-          gh release download "v$beta" --repo "$repo" --pattern "$apk-v$beta.apk" --output apks/beta.apk
-          gh release download "v$stable" --repo "$repo" --pattern "$apk-v$stable.apk" --output apks/previous.apk
+          read -r repo apk pkg < <(node -p "const t=require('./device-tests/targets.json')[process.env.APP]; [t.repo,t.apk,t.pkg].join(' ')")
           # The build may still be running.
           for i in $(seq 1 80); do
-            state="$(gh api "repos/$repo/actions/runs/$run" --jq '.status + " " + (.conclusion // "")')"
+            state="$(gh api "repos/$repo/actions/runs/$RUN" --jq '.status + " " + (.conclusion // "")')"
             case "$state" in completed*) break;; esac
             sleep 15
           done
-          [ "$state" = "completed success" ] || { echo "::error::build run $run is: $state"; exit 1; }
-          gh run download "$run" --repo "$repo" --pattern "$apk-v$next*" --dir signed
-          cp "$(find signed -name "$apk-v$next.apk" | head -1)" apks/current.apk
+          [ "$state" = "completed success" ] || { echo "::error::build run $RUN is: $state"; exit 1; }
+          gh run download "$RUN" --repo "$repo" --pattern "$apk-v*" --dir signed
+          file="$(find signed -name "$apk-v*.apk" | head -1)"
+          [ -n "$file" ] || { echo "::error::run $RUN has no $apk APK"; exit 1; }
+          mkdir apks
+          cp "$file" apks/current.apk
           sha256sum apks/current.apk
-          # Package, version and both signing certificates, as each range of Android reads them.
+
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          for f in previous beta current; do
-            echo "CERT == $f"
-            "$tools/aapt" dump badging "apks/$f.apk" | grep -m1 '^package:' | sed 's/^/CERT /'
+          badge() { "$tools/aapt" dump badging "$1" | grep -m1 '^package:'; }
+          field() { badge "$1" | sed "s/.* $2='\([^']*\)'.*/\1/"; }
+          version="$(field apks/current.apk versionName)"
+          tags="$(gh api "repos/$repo/releases?per_page=60" --jq '.[] | select(.prerelease or .draft | not) | .tag_name | select(test("^v[0-9.]+$")) | ltrimstr("v")')"
+          previous="$({ echo "$tags"; echo "$version"; } | sort -Vu | awk -v v="$version" '$0 == v { exit } { print }' | tail -1)"
+          [ -n "$previous" ] || { echo "::error::no published release older than $version"; exit 1; }
+          gh release download "v$previous" --repo "$repo" --pattern "$apk-v$previous.apk" --output apks/previous.apk
+          echo "{\"version\":\"$version\",\"previous\":\"$previous\"}" > apks/versions.json
+          cat apks/versions.json
+
+          # An update only installs with the same package, a higher version code and the same signing keys,
+          # as each range of Android reads them.
+          certs() {
             for range in "26 32" "33 35"; do
               read -r low high <<< "$range"
-              "$tools/apksigner" verify --print-certs --min-sdk-version "$low" --max-sdk-version "$high" "apks/$f.apk" | grep 'SHA-256' | sed "s/^/CERT API $low-$high /"
+              "$tools/apksigner" verify --print-certs --min-sdk-version "$low" --max-sdk-version "$high" "$1" | grep 'SHA-256' | sed "s/^/API $low-$high /"
             done
-            "$tools/apksigner" lineage --in "apks/$f.apk" --print-certs | grep 'SHA-256' | sed 's/^/CERT chain /'
-          done
-
-      - name: Get the coming build
-        if: matrix.build == 'next'
-        uses: actions/download-artifact@v7
-        with:
-          name: next-apks-${{ matrix.app }}
-          path: apks
-
-      # The real signed file of the coming AniStream version, made by its build workflow without publishing:
-      # does it install over the published app. (CineStream has no signed build before its beta.)
-      - name: Get the signed AniStream files
-        if: matrix.build == 'next' && matrix.app == 'anistream' && matrix.form == 'phone'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          read -r repo apk version next run < <(node -p "const t=require('./device-tests/targets.json').anistream; [t.repo,t.apk,t.version,t.next.version,t.next.signedRun||0].join(' ')")
-          [ "$run" != 0 ] || exit 0
-          gh release download "v$version" --repo "$repo" --pattern "$apk-v$version.apk" --output apks/published.apk
-          gh run download "$run" --repo "$repo" --name "$apk-v$next-APK" --dir signed
-          cp "signed/$apk-v$next.apk" apks/signed.apk
+            "$tools/apksigner" lineage --in "$1" --print-certs | grep 'SHA-256' | sed 's/^/chain /'
+          }
+          certs apks/previous.apk > previous.certs
+          certs apks/current.apk > current.certs
+          for f in previous current; do badge "apks/$f.apk" | sed "s/^/CERT $f /"; sed "s/^/CERT $f /" "$f.certs"; done
+          [ "$(field apks/current.apk name)" = "$pkg" ] || { echo "::error::wrong package name"; exit 1; }
+          [ "$(field apks/current.apk versionCode)" -gt "$(field apks/previous.apk versionCode)" ] || { echo "::error::version code did not go up"; exit 1; }
+          diff previous.certs current.certs || { echo "::error::signed with different keys than $previous"; exit 1; }
 
       - name: Make the test stream (3 minutes, two qualities, with a running clock)
         run: |
@@ -251,7 +181,7 @@ jobs:
           ram-size: 3072M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }} --build ${{ matrix.build }} --only ${{ matrix.only }}
+          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }} --only "${{ matrix.only }}"
 
       - name: Print the results into the log
         if: always()
@@ -261,7 +191,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: device-test-${{ matrix.app }}-${{ matrix.build }}-${{ matrix.form }}
+          name: device-test-${{ matrix.app }}-${{ matrix.form }}-api${{ matrix.api }}
           path: results/
           retention-days: 14
           if-no-files-found: ignore

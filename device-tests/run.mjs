@@ -1,17 +1,15 @@
-// run.mjs - Drives a released APK on a booted emulator and records what passed.
+// run.mjs - Drives a finished APK on a booted emulator and records what passed.
 //
-//   node device-tests/run.mjs --app cine|anistream --form phone|tv|atv [--build next]
+//   node device-tests/run.mjs --app cine|anistream --form phone|tv|atv|old [--only id,group]
 //
-// --build next tests the builds of the coming version, with the released one as the version it updates.
+// --form atv is a real Android TV image, and old is the oldest Android, where only the native player is driven.
 //
-// --form old is an old Android, where only the native player is driven.
-//
-// Expects apks/current.apk and apks/previous.apk, clip/ (a test stream made by the workflow) and writes
-// results/. It never stops at the first failure: every step runs and is recorded.
+// Expects apks/current.apk (under test), apks/previous.apk (the published version it updates), apks/versions.json
+// with their version names, clip/ (a test stream made by the workflow) and writes results/. It never stops at the first failure: every step runs and is recorded.
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
-import { createReadStream, existsSync, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { createReadStream, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, normalize, extname } from 'node:path';
 import { adb, sh, sleep, screencap, key, pid, resumedActivity, installedVersion, launch, mediaSession, tapSystem, screenText } from './lib/device.mjs';
 import { Page, calls } from './lib/webview.mjs';
@@ -19,19 +17,10 @@ import { Page, calls } from './lib/webview.mjs';
 const arg = name => process.argv[process.argv.indexOf(`--${name}`) + 1];
 const APP = arg('app');
 const FORM = arg('form');
-const ONLY = process.argv.includes('--only') ? arg('only').split(',') : null;
-const NEXT = process.argv.includes('--build') && arg('build') === 'next';
-const entry = JSON.parse(readFileSync(new URL('./targets.json', import.meta.url)))[APP];
-// `released` runs the version before the one in targets.json, to see whether a fault is new.
-const RELEASED = process.argv.includes('--build') && arg('build') === 'released';
-// `signed` is a finished, unpublished file of the version that is about to go to everyone: it is installed
-// over the stable release and over the beta.
-const SIGNED = process.argv.includes('--build') && arg('build').startsWith('signed');
-const target = NEXT ? { ...entry, version: entry.next.version, previous: entry.version, updateTo: '' }
-  : SIGNED ? { ...entry, version: entry.next.version, updateTo: '' }
-  : RELEASED ? { ...entry, version: entry.previous, updateTo: '' } : entry;
-// The new player is in the coming build and, once published, in the beta.
-const NEW = NEXT || SIGNED || (!RELEASED && !!entry.beta);
+const ONLY = process.argv.includes('--only') && arg('only') ? arg('only').split(',') : null;
+const read = path => JSON.parse(readFileSync(path));
+// What the app is (targets.json) and which two versions the workflow downloaded.
+const target = { ...read(new URL('./targets.json', import.meta.url))[APP], ...read('apks/versions.json') };
 const PKG = target.pkg;
 const CINE = APP === 'cine';
 
@@ -451,7 +440,7 @@ async function phone() {
     await page.waitFor(`[...document.images].filter(i => i.complete && i.naturalWidth > 1).length >= 4`, 30_000, 'Home after the player');
   });
 
-  if (NEW && CINE) await downloads();
+  if (CINE) await downloads();
 
   if (CINE) await step('memory.1', 'a server that sends a whole 150 MB video for a 1 KB question does not fill the memory', async () => {
     await reset();
@@ -539,17 +528,18 @@ async function phone() {
   });
 
   await updates();
-  if (NEW) await newChecks();
+  await featureChecks();
+  await catalogueChecks();
 }
 
-// ---- what the version about to go out changed --------------------------------------------------------
+// ---- offline accounts, audio languages, catalogue features --------------------------------------------------------
 
 const modal = '[data-modal-root="true"]';
 const TROUBLE = `/[^\\n]*(not available right now|took too long)[^\\n]*/i`;
 const trouble = () => page.waitFor(`(document.querySelector('${modal}')?.innerText.match(${TROUBLE}) || [null])[0]`, 40_000, 'a message about the server');
 const offline = on => sh(`cmd connectivity airplane-mode ${on ? 'enable' : 'disable'}`);
 
-async function newChecks() {
+async function featureChecks() {
   await step('sync.1', 'with no network, signing in and Sync now say so within 15 seconds, and saved data stays', async () => {
     await reset();
     const signIn = 'button[aria-label="Sign In"]';
@@ -658,6 +648,72 @@ async function newChecks() {
   });
 }
 
+// What rests on outside catalogues (TMDB, YouTube, JustWatch), so a failure here can be theirs.
+const openTitle = async (query, pattern) => { await reset(); await searchFor(query); return openResult(pattern); };
+const sheet = '.overlay:not(.leaving)';
+const oneLine = selector => page.eval(`(document.querySelector('${selector}')?.innerText || '').replace(/\\s+/g, ' ')`);
+
+async function catalogueChecks() {
+  if (!CINE) {
+    await step('official.1', 'Naruto: "Watch officially" lists services for this country and names TMDB and JustWatch', async () => {
+      await openTitle('naruto', '/^naruto\\b(?!:)/i');
+      const section = `${sheet} section[aria-label="Watch officially"]`;
+      await page.waitFor(`/JustWatch/.test(document.querySelector('${section}')?.innerText || '')`, 45_000, 'services with the JustWatch credit');
+      await page.find(`${section} a, ${section} button`);
+      const said = await oneLine(section);
+      if (!/TMDB/.test(said)) throw new Error(`TMDB is not named: ${said}`);
+      return said.slice(0, 500);
+    });
+    return;
+  }
+
+  await step('youtube.1', 'with no YouTube key, Battleship Potemkin is free on YouTube and opens in YouTube\'s player', async () => {
+    await openTitle('battleship potemkin', '/potemkin/i');
+    const button = `${sheet} section[aria-label="Free on YouTube"] button`;
+    await page.find(button, undefined, 45_000);
+    const offered = await oneLine(`${sheet} section[aria-label="Free on YouTube"]`);
+    await page.tap(button, /mosfilm/i);
+    const src = await page.waitFor(`document.querySelector('iframe[src*="youtube.com/embed"]')?.src || null`, 45_000, "YouTube's player");
+    await sleep(8000);
+    shot('youtube-player');
+    await back();
+    return `offered: ${offered.slice(0, 200)}; player: ${src.split('?')[0]}`;
+  });
+
+  await step('series.1', 'Amrutham: the seasons and episode counts the title page lists', async () => {
+    await openTitle('amrutham', '/amrutham/i');
+    await page.find(`${sheet} .episode-row`, undefined, 45_000);
+    const count = () => page.eval(`document.querySelectorAll('${sheet} .episode-row').length`);
+    const picker = `${sheet} button.picker-btn`;
+    const buttons = `[role="dialog"][aria-label="Seasons"] button:not([aria-label="Close"])`;
+    if (!(await page.eval(`!!document.querySelector('${picker}')`))) return `one season, ${await count()} episodes`;
+    await page.tap(picker);
+    await page.find(buttons);
+    const names = await page.eval(`[...document.querySelectorAll('${buttons}')].map(b => b.innerText.trim())`);
+    await back();
+    const seasons = [];
+    for (const name of names) {
+      await page.tap(picker);
+      await page.tap(buttons, new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
+      await sleep(5000);
+      seasons.push(`${name}: ${await count()}`);
+    }
+    return `${names.length} seasons (${seasons.join(', ')}); the per-episode YouTube buttons need a key and are not tested`;
+  });
+
+  await step('details.1', 'a Telugu film: the details appear without waiting for "More Like This"', async () => {
+    await reset();
+    await searchFor('vivaha bhojanambu');
+    const from = Date.now();
+    await openResult('/vivaha bhojanambu/i');
+    await page.waitFor(`!!document.querySelector('${sheet} .detail-about')`, 30_000, 'the description');
+    const details = Math.round((Date.now() - from) / 1000);
+    await page.tap(`${sheet} button.seg-pill`, /^More Like This/);
+    await page.waitFor(`!document.querySelector('${sheet} .tile-skeleton')`, 45_000, '"More Like This" to fill in');
+    return `description within ${details} s of the tap, "More Like This" filled by ${Math.round((Date.now() - from) / 1000)} s`;
+  });
+}
+
 async function player() {
   await step('player.1', 'native player: HLS test stream plays', async () => {
     await reset();
@@ -742,7 +798,7 @@ async function player() {
     const seconds = Math.round((Date.now() - from) / 1000);
     shot('player-failed-stream');
     const report = playerUp() ? `after ${seconds} s the player shows: ${text.slice(0, 300)}` : 'the player closed itself';
-    if (NEW && !/try again|retry/i.test(text)) throw new Error(report);
+    if (!/try again|retry/i.test(text)) throw new Error(report);
     await closePlayer();
     return report;
   });
@@ -820,7 +876,7 @@ async function player() {
       return `seeked ${before} -> ${after} ms${extra.spriteVtt ? `; fetched ${asked.join(', ')}` : ''}`;
     });
   }
-  if (NEW) await step('player.8', 'a tap shows the player controls', async () => {
+  await step('player.8', 'a tap shows the player controls', async () => {
     await reset();
     await playClip('master.m3u8');
     await waitForPlayback();
@@ -1067,16 +1123,14 @@ async function updates() {
   };
   await step('update.1', `${target.previous} with a list, history and settings: ${target.version} installs over it and keeps them`,
     () => upgrade('apks/previous.apk', 'apks/current.apk'));
-  if (existsSync('apks/signed.apk')) await step('update.4', `the published ${entry.version} takes the signed ${target.version} and keeps everything`,
-    () => upgrade('apks/published.apk', 'apks/signed.apk'));
 
   // The in-app updater: with no newer release, offer the installed APK again as "newer". It must be
   // downloaded and then refused, because its version code is not higher.
   await step('update.2', 'in-app updater downloads from GitHub and refuses a file that is not newer', async () => {
     await reset();
     const [major, ...rest] = target.version.split('.');
-    // An unreleased build has no download of its own: it is offered the released one.
-    const published = NEXT || SIGNED ? entry.version : target.version;
+    // The build under test has no download of its own: it is offered the published one.
+    const published = target.previous;
     await answerUpdateCheck({
       tag_name: `v${[major, ...rest].join('.')}.1`, name: 'device test', body: '', draft: false, prerelease: false,
       assets: [{ name: apkName(published), browser_download_url: `https://github.com/${target.repo}/releases/download/v${published}/${apkName(published)}` }]
@@ -1084,83 +1138,10 @@ async function updates() {
     await checkForUpdates();
     await page.tap('button', /^Download & update/);
     const answer = await page.waitFor(`(document.querySelector('${activePane}').innerText.match(/Update failed[^\\n]*|Downloaded\\. Confirm[^\\n]*/) || [null])[0]`, 120_000, 'the download to finish');
-    if (!/not newer|not signed/i.test(answer) || (!NEXT && !/not newer/i.test(answer))) throw new Error(answer);
+    if (!/not newer/i.test(answer)) throw new Error(answer);
     return answer;
   });
 
-  if (existsSync('apks/beta.apk')) await step('update.6', `${entry.version} with a list, history and settings: ${target.version} installs over it and keeps them`,
-    () => upgrade('apks/beta.apk', 'apks/current.apk'));
-
-  // The real thing, with nothing faked: the released app turns beta updates on, finds the published beta on
-  // GitHub, downloads it and hands it to Android's installer. Only CineStream has a beta switch.
-  if (CINE && NEW && !NEXT && !SIGNED) await step('update.5', `${target.previous}'s own updater finds the ${target.version} beta and installs it`, async () => {
-    const oomBefore = oomLines();
-    adb(['uninstall', PKG]);
-    adb(['install', 'apks/previous.apk']);
-    await start();
-    await dismissFirstRun();
-    await waitForHome();
-    const had = await seed();
-    // Seeding leaves a title page open over the tabs.
-    await start({ fresh: true });
-    await dismissFirstRun();
-    await waitForHome();
-    oldOom += oomLines() - oomBefore;
-    // The download is still unfinished here, so note what the old version itself still holds after a restart.
-    const downloads = () => page.eval(`(async () => {
-      const native = (await window.Capacitor.Plugins.DownloadsPlugin.list()).downloads.map(d => d.state + ' ' + Math.round(d.percent) + '%');
-      return 'native: ' + (native.join(', ') || 'none');
-    })()`).catch(e => `native list failed: ${e.message.slice(0, 80)}`);
-    await goTab('Library');
-    await page.tap('[role="tab"], button.seg-pill', /^Downloads/);
-    await sleep(1500);
-    const listed = FILM.test(await page.text());
-    const before = `${await downloads()}; ${listed ? 'listed' : 'not listed'} under Downloads`;
-    if (had.download && !listed) { had.download = false; had.note = `${had.note || ''} ${target.previous} had already dropped the unfinished download before updating`; }
-    sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
-    await goTab('Settings');
-    await waitForSwitches();
-    await page.tap(`${activePane} [role="switch"][aria-label="Get Beta Updates"]`);
-    await checkForUpdates();
-    const found = await settled();
-    if (!/Download & update/.test(found)) throw new Error(`the update check said: ${found}`);
-    shot('beta-offered');
-    await page.tap('button', /^Download & update/);
-    const confirm = await tapSystem(/^(update|install)$/i, 120_000);
-    if (!confirm) throw new Error(`Android's installer never asked to confirm (on screen: ${screenText().slice(0, 200)})`);
-    const end = Date.now() + 120_000;
-    while (installedVersion(PKG).name !== target.version && Date.now() < end) await sleep(2000);
-    if (installedVersion(PKG).name !== target.version) throw new Error(`still ${installedVersion(PKG).name} (on screen: ${screenText().slice(0, 200)})`);
-    await sleep(5000);
-    await start({ fresh: true });
-    await dismissFirstRun();
-    await waitForHome();
-    try { await kept(had, 'first'); } catch (e) { throw new Error(`updated itself to ${target.version}, but ${e.message}. Downloads before: ${before}; after: ${await downloads()}`); }
-    return `updated itself to ${target.version}; downloads before: ${before}; kept: ${Object.entries(had).filter(([k, v]) => v && k !== 'note').map(([k]) => k).join(', ')}${had.note ? ` (${had.note})` : ''}`;
-  });
-
-  await step('update.3', 'in-app update to a newer release, confirmed in Android\'s installer', async () => {
-    if (!target.updateTo) return { skip: 'no newer release to update to yet' };
-    const release = await (await fetch(`https://api.github.com/repos/${target.repo}/releases/tags/v${target.updateTo}`,
-      { headers: process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {} })).json();
-    if (!release.assets) throw new Error(`no release v${target.updateTo}: ${release.message}`);
-    await reset();
-    await page.eval(`(localStorage.setItem('devicetest_marker', 'kept'), true)`);
-    sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
-    await answerUpdateCheck(release);
-    await checkForUpdates();
-    await page.tap('button', /^Download & update/);
-    const confirm = await tapSystem(/^(update|install)$/i, 120_000);
-    if (!confirm) throw new Error(`Android's installer never asked to confirm (on screen: ${screenText().slice(0, 200)})`);
-    const end = Date.now() + 90_000;
-    while (installedVersion(PKG).name !== target.updateTo && Date.now() < end) await sleep(2000);
-    if (installedVersion(PKG).name !== target.updateTo) throw new Error(`still ${installedVersion(PKG).name} (on screen: ${screenText().slice(0, 200)})`);
-    await sleep(3000);
-    await start({ fresh: true });
-    await sleep(5000);
-    if ((await page.eval(`localStorage.getItem('devicetest_marker')`)) !== 'kept') throw new Error('saved data was lost by the update');
-    return `updated to ${target.updateTo}, data kept`;
-  });
 }
 
 // ---- TV --------------------------------------------------------------------------------------------
@@ -1320,7 +1301,7 @@ async function tv() {
     if ((await textLength()) < 20) throw new Error('blank after the player');
   });
 
-  if (NEW) await step('tv.player-3', 'the arrows reach the buttons; Back hides the controls before it leaves', async () => {
+  await step('tv.player-3', 'the arrows reach the buttons; Back hides the controls before it leaves', async () => {
     await reset();
     await playClip('master.m3u8');
     await waitForPlayback();
