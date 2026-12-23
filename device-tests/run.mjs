@@ -574,7 +574,10 @@ async function newChecks() {
     try {
       offline(true);
       await sleep(4000);
-      await page.tap(signIn);
+      // Clicked inside the page: offline, the "You're offline" bar lies over the button.
+      await page.eval(`(document.querySelector('${activePane} ${signIn}').click(), true)`);
+      await sleep(1500);
+      shot('account-panel-offline');
       if (!(await page.eval(`!!document.querySelector('${modal} input[type="email"]')`))) await page.tap(`${modal} button`, /^Sign In$/i);
       await page.tap(`${modal} input[type="email"]`);
       await page.type('device-test@example.invalid');
@@ -588,7 +591,7 @@ async function newChecks() {
         user: { id: '00000000-0000-0000-0000-000000000000', email: 'device-test@example.invalid' } })), location.reload(), true)`);
       await sleep(8000);
       await dismissFirstRun().catch(() => undefined);
-      await page.tap('button[aria-label^="Account ("]');
+      await page.eval(`(document.querySelector('${activePane} button[aria-label^="Account ("]').click(), true)`);
       await sleep(2000);
       const b = await timed(() => page.tap(`${modal} button`, /^Sync(ing\.\.\.| now)$/i));
       shot('sync-now-offline');
