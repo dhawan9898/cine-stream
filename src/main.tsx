@@ -9,6 +9,7 @@ import './index.css';
 import 'streamkit/styles/stage.css';
 import { applyGlassStyle, getGlassStyle } from './services/glassService.ts';
 import { startCloudSync } from './services/cloudAccount.ts';
+import { openLibrary } from './services/historyService.ts';
 import { startErrorCapture } from './services/errorCapture.ts';
 import { refreshSavedStream, startStreamRevalidator, initSpeculation, loadProviderConfig } from './providers/index.ts';
 import { applyMotion } from 'streamkit/core/motion.ts';
@@ -32,6 +33,8 @@ startStreamRevalidator(refreshSavedStream);
 initSpeculation();
 // Provider kill switch / host overrides: the saved copy applies at once, a fresh one downloads in the background.
 void loadProviderConfig();
+// History older than the newest titles comes from the phone's database.
+void openLibrary();
 // Signed in: bring history, My List and settings in line with the other devices.
 startCloudSync();
 

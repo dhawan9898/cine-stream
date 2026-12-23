@@ -28,6 +28,7 @@ import { GENRES } from './services/categories.ts';
 import { OfflineBanner } from 'streamkit/ui/OfflineBanner.tsx';
 import { UndoToast } from 'streamkit/ui/UndoToast.tsx';
 import { commitRemoval } from 'streamkit/core/undo.ts';
+import { StorageAlert } from 'streamkit/ui/StorageAlert.tsx';
 import { Widget } from './plugins/widgetPlugin.ts';
 import { Capacitor } from '@capacitor/core';
 
@@ -92,6 +93,8 @@ export const App: React.FC = () => {
   // Launch update check & What's new modal
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
   const [showUpdateBanner, setShowUpdateBanner] = useState(true);
+  // Counts requests to open Library on its Downloads section.
+  const [showDownloads, setShowDownloads] = useState(0);
   // A Continue watching widget row: open that title's page.
   const openDetailsRef = useRef<(m: MediaItem) => void>(() => undefined);
   useEffect(() => {
@@ -367,6 +370,8 @@ export const App: React.FC = () => {
       <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-main)', overflow: 'hidden', position: 'relative' }}>
         {/* No connection: say so, and point at what still works. */}
         {!playerOpen && <OfflineBanner onOpenDownloads={() => switchTab('library')} />}
+        {/* The phone is full: downloads are what takes the room. */}
+        {!playerOpen && <StorageAlert onFreeSpace={() => { setShowDownloads(n => n + 1); switchTab('library'); }} />}
 
         <GenreOnboarding
           open={askGenres}
@@ -409,7 +414,7 @@ export const App: React.FC = () => {
               onOpenPerson={openPerson}
             />
           ))}
-          {pane('library', <LibraryScreen onPlayMedia={handleResumeMedia} onSelectMedia={openDetails} onPlayDownload={handlePlayDownload} onBrowse={() => switchTab('home')} />)}
+          {pane('library', <LibraryScreen showDownloads={showDownloads} onPlayMedia={handleResumeMedia} onSelectMedia={openDetails} onPlayDownload={handlePlayDownload} onBrowse={() => switchTab('home')} />)}
           {pane('settings', <SettingsScreen />)}
 
           <Suspense fallback={null}>

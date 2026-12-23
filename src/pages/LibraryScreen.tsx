@@ -30,7 +30,12 @@ interface LibraryScreenProps {
   onPlayDownload: (record: DownloadRecord) => void;
   // Empty lists offer a way to fill them: Home.
   onBrowse?: () => void;
+  // Goes up each time Downloads should be shown.
+  showDownloads?: number;
 }
+
+// Titles shown at first, and added by each "Show more".
+const PAGE = 60;
 
 const historyToMedia = (item: WatchHistoryItem): MediaItem => ({
   id: item.id,
@@ -44,8 +49,14 @@ const historyToMedia = (item: WatchHistoryItem): MediaItem => ({
 });
 
 
-export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSelectMedia, onPlayDownload, onBrowse }) => {
+export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSelectMedia, onPlayDownload, onBrowse, showDownloads = 0 }) => {
   const [tab, setTab] = useState<'history' | 'list' | 'downloads'>('history');
+  const [shownFor, setShownFor] = useState(0);
+  if (showDownloads !== shownFor) {
+    setShownFor(showDownloads);
+    setTab('downloads');
+  }
+  const [visible, setVisible] = useState(PAGE);
   const downloadedCount = useDownloads().filter(d => d.state === 'completed').length;
   const [history, setHistory] = useState<WatchHistoryItem[]>(() => getWatchHistory());
   const [list, setList] = useState<MediaItem[]>(() => getBookmarks());
@@ -114,7 +125,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
             <EmptyState icon={<Clock size={40} color="var(--accent-primary)" />} title="No watch history" text="Movies and episodes you stream will appear here so you can easily resume." action={onBrowse ? { label: 'Find something to watch', onClick: onBrowse } : undefined} />
           ) : (
             <div className="tab-panel" style={{ display: 'flex', flexDirection: 'column' }}>
-              {shownHistory.map(item => (
+              {shownHistory.slice(0, visible).map(item => (
                 <div
                   key={`${item.type}-${item.id}`}
                   role="button"
@@ -145,6 +156,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
                   </button>
                 </div>
               ))}
+              {shownHistory.length > visible && (
+                <button onClick={() => { hapticLight(); setVisible(n => n + PAGE); }} className="interactive glass-pill" style={{ alignSelf: 'center', minHeight: '44px', margin: '12px 0', padding: '0 20px', borderRadius: 'var(--radius-full)', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Show more
+                </button>
+              )}
             </div>
           )
         ) : list.length === 0 ? (

@@ -301,7 +301,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
   }, [tasteKey]);
 
   const removing = usePendingRemovalKey();
-  const resumable = useContinueWatching(history, paused).filter(r => removing !== `${r.item.type}-${r.item.id}`);
+  // Only the latest 30: every finished show in the row costs a lookup, and history holds up to 1,000 titles.
+  const recent = useMemo(() => history.slice(0, 30), [history]);
+  const resumable = useContinueWatching(recent, paused).filter(r => removing !== `${r.item.type}-${r.item.id}`);
   // Get what you were watching ready first, so Continue Watching plays at once.
   const warmKey = resumable.slice(0, 3).map(r => `${r.item.type}-${r.item.id}-${r.season}-${r.episode}`).join(',');
   useEffect(() => {

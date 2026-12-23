@@ -20,6 +20,8 @@ const mk = (id: number, mediaType: 'movie' | 'tv' = 'movie') =>
 
 beforeEach(() => {
   mem.clear();
+  H.clearWatchHistory();
+  H.clearBookmarks();
   H.importBackup(JSON.stringify({ app: 'CineStream', history: [], bookmarks: [], episodeLog: {} }));
   H.saveUserPreferences({ dataSaver: false, autoplayNext: true, audioLanguage: '', downloadQuality: '720', defaultQuality: 'Auto' });
   tick();
@@ -58,11 +60,11 @@ test('a movie and a show with the same id are separate entries', () => {
   assert.deepEqual(H.getWatchHistory().map(h => h.type), ['tv']);
 });
 
-test('history keeps only the 30 most recent titles', () => {
-  for (let i = 1; i <= 35; i++) { H.saveWatchProgress({ media: mk(i), progressPercent: 5 }); tick(); }
+test('history keeps the 1000 most recent titles', () => {
+  for (let i = 1; i <= 1005; i++) { H.saveWatchProgress({ media: mk(i), progressPercent: 5 }); tick(); }
   const ids = H.getWatchHistory().map(h => h.id);
-  assert.equal(ids.length, 30);
-  assert.equal(ids[0], 35);
+  assert.equal(ids.length, 1000);
+  assert.equal(ids[0], 1005);
   assert.equal(ids.includes(1), false);
 });
 
