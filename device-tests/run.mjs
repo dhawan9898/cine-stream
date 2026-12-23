@@ -102,6 +102,9 @@ async function dismissFirstRun() {
   const what = await page.waitFor(`__t.find('button', ['^Skip$', '']) ? 'picker'
     : [...document.images].filter(i => i.complete && i.naturalWidth > 1).length >= 4 ? 'home' : null`, 30_000, 'the first screen').catch(() => null);
   if (what === 'picker') { await page.tap('button', /^Skip$/); await sleep(800); }
+  // After an update the app opens with "What's new".
+  await sleep(1500);
+  if (await page.eval(`!!__t.find('button', ['^Got It$', 'i'])`)) { await page.tap('button', /^Got It$/i); await sleep(800); }
 }
 
 async function waitForHome() {
@@ -123,11 +126,12 @@ async function searchFor(query) {
   await sleep(1500);
 }
 
-const resultSelector = `${activePane} img[alt]`;
+const resultSelector = `${activePane} [role="button"][aria-label], ${activePane} img[alt]:not([alt=""])`;
+const named = `(el => el.getAttribute('aria-label') || el.alt || '')`;
 async function openResult(pattern) {
   const at = await page.waitFor(`(() => {
-    const img = [...document.querySelectorAll('${resultSelector}')].find(i => ${pattern}.test(i.alt) && __t.shown(i));
-    if (!img) return null; const r = img.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, alt: img.alt };
+    const el = [...document.querySelectorAll('${resultSelector}')].find(e => ${pattern}.test(${named}(e)) && __t.shown(e));
+    if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, alt: ${named}(el) };
   })()`, 30_000, `a search result matching ${pattern}`);
   await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
   await sleep(60);
@@ -269,18 +273,30 @@ async function phone() {
     return `${await images()} images loaded`;
   });
 
-  await step('home.2', 'Home scrolls by swiping', async () => {
-    for (let i = 0; i < 4; i++) { sh('input swipe 500 1700 500 500 250'); await sleep(900); }
-    if ((await textLength()) < 20) throw new Error('blank after scrolling');
-    for (let i = 0; i < 4; i++) { sh('input swipe 500 700 500 1900 200'); await sleep(500); }
+  await step('home.2', 'Home scrolls by swiping, and a swipe never opens anything', async () => {
+    const swipes = [...Array(4).fill('540 1700 540 600'), ...Array(5).fill('540 800 540 1900')];
+    for (let round = 1; round <= 3; round++) {
+      for (const [i, sw] of swipes.entries()) {
+        sh(`input swipe ${sw} 350`);
+        await sleep(1100);
+        if (await overlayShown()) {
+          shot('swipe-opened-a-page');
+          const what = await page.eval(`document.querySelector('.overlay:not(.leaving)').innerText.replace(/\\s+/g, ' ').slice(0, 60)`);
+          await back();
+          throw new Error(`swipe ${i + 1} of round ${round} (${sw}) opened "${what}"`);
+        }
+        if (!resumedActivity().startsWith(PKG)) throw new Error(`swipe ${i + 1} of round ${round} left the app for ${resumedActivity()}`);
+      }
+    }
+    return `${swipes.length * 3} swipes`;
   });
 
   await step('tabs.1', 'Search, Library, Settings and Home tabs', async () => {
     for (const name of ['Search', 'Library', 'Settings', 'Home']) await goTab(name);
   });
 
-  const query = CINE ? 'night of the living dead' : 'frieren';
-  const pattern = CINE ? '/night of the living dead/i' : '/frieren/i';
+  const query = CINE ? 'his girl friday' : 'frieren';
+  const pattern = CINE ? '/his girl friday/i' : '/frieren/i';
   await step('search.1', `search "${query}" and open the title page`, async () => {
     await searchFor(query);
     const title = await openResult(pattern);
@@ -302,7 +318,7 @@ async function phone() {
   await step('library.1', 'the saved title is in Library', async () => {
     await goTab('Library');
     await page.tap('[role="tab"], button.seg-pill', /^My List/);
-    await page.waitFor(`[...document.querySelectorAll('${resultSelector}')].some(i => ${pattern}.test(i.alt))`, 10_000, 'the saved title');
+    await page.waitFor(`[...document.querySelectorAll('${resultSelector}')].some(e => ${pattern}.test(${named}(e)))`, 10_000, 'the saved title');
   });
 
   await step('settings.1', 'Check for updates against the real GitHub releases', async () => {
@@ -363,8 +379,8 @@ async function phone() {
   if (CINE) {
     await step('film.1', 'public domain film: search, title page, Play, video runs', async () => {
       await reset();
-      await searchFor('night of the living dead');
-      await openResult('/night of the living dead/i');
+      await searchFor('his girl friday');
+      await openResult('/his girl friday/i');
       const t = Date.now();
       await page.tap('.overlay:not(.leaving) button', /^(Play|Resume|Rewatch)/);
       await waitForPlayback(90_000);
@@ -459,9 +475,11 @@ async function player() {
   await step('player.5', 'Back leaves the player and releases it', async () => {
     if (!playerUp()) return { skip: 'the player is not in front' };
     await closePlayer();
-    await sleep(1500);
-    const left = mediaSession(PKG);
-    if (left && playing(left)) throw new Error('still playing after leaving the player');
+    const t = Date.now();
+    let carried = 0;
+    while (playing(mediaSession(PKG)) && Date.now() - t < 20_000) { await sleep(500); carried = Math.round((Date.now() - t) / 1000); }
+    const alive = sh('dumpsys activity activities | grep -c "Hist.*ExoPlayerActivity"');
+    if (carried > 2) throw new Error(`still playing ${carried >= 19 ? '20 s or more' : `${carried} s`} after leaving the player (player screens still alive: ${alive})`);
     await attach();
     if ((await textLength()) < 20) throw new Error('app is blank after the player');
   });
@@ -540,8 +558,19 @@ async function updates() {
 
 // ---- TV --------------------------------------------------------------------------------------------
 
-const DIRS = { left: 'KEYCODE_DPAD_LEFT', right: 'KEYCODE_DPAD_RIGHT', up: 'KEYCODE_DPAD_UP', down: 'KEYCODE_DPAD_DOWN' };
-async function press(dir, wait = 450) { key(DIRS[dir] || dir); await sleep(wait); }
+// Arrows go through the emulator's input device, so they carry a scan code like a real remote's keys
+// (`input keyevent` sends none, and a web page then sees an empty KeyboardEvent.code).
+const DIRS = { left: 'KEY_LEFT', right: 'KEY_RIGHT', up: 'KEY_UP', down: 'KEY_DOWN' };
+async function press(dir, wait = 450) {
+  if (DIRS[dir]) adb(['emu', 'event', 'send', `EV_KEY:${DIRS[dir]}:1`, 'EV_SYN:0:0', `EV_KEY:${DIRS[dir]}:0`, 'EV_SYN:0:0']);
+  else key(dir);
+  await sleep(wait);
+}
+const nativeFocus = () => {
+  sh('uiautomator dump /sdcard/ui.xml');
+  const node = (sh('cat /sdcard/ui.xml').match(/<node [^>]*focused="true"[^>]*>/g) || []).pop() || '';
+  return (node.match(/ content-desc="([^"]+)"/) || node.match(/ text="([^"]+)"/) || node.match(/resource-id="[^"]*\/([^"]+)"/) || [])[1] || 'nothing';
+};
 const focused = () => page.eval('__t.focused()');
 
 /** Moves the remote's focus to the element, the way a person would: towards it. */
@@ -574,6 +603,14 @@ async function dpadTo(selector, pattern, limit = 40) {
 async function tv() {
   await common();
 
+  await step('tv.keys', 'what a remote key looks like to the app', async () => {
+    await page.eval(`(window.addEventListener('keydown', e => { window.__lastKey = e.key + ' / code "' + e.code + '"'; }, true), true)`);
+    await press('down', 800);
+    const seen = await page.eval('window.__lastKey || null');
+    if (!seen) throw new Error('the key never reached the page');
+    return seen;
+  });
+
   await step('tv.1', 'first-run picker can be passed with the remote', async () => {
     if (!(await page.eval(`!!__t.find('button', ['^Skip$', ''])`))) return 'no picker shown';
     await press('down');
@@ -588,8 +625,9 @@ async function tv() {
       await waitForTabs();
       const how = await dpadTo('nav[aria-label="Main"] button', new RegExp(`^${name}\\b`, 'i'));
       const f = await focused();
-      await press('KEYCODE_DPAD_CENTER', 1500);
-      if ((await textLength()) < 10) throw new Error(`${name} is blank`);
+      await press('KEYCODE_DPAD_CENTER', 4000);
+      const inPane = await page.eval(`(document.querySelector('${activePane}')?.innerText || '').trim().length`);
+      if (inPane < 10) throw new Error(`${name} is blank`);
       return `${how}; focus ring ${f.ring ? 'visible' : 'NOT visible'}`;
     });
   }
@@ -599,13 +637,15 @@ async function tv() {
     await press('KEYCODE_DPAD_CENTER', 1200);
     const lost = [];
     const seen = new Set();
+    let inPage = 0;
     for (const dir of ['right', 'down', 'down', 'right', 'right', 'right', 'right', 'down', 'down', 'right', 'right', 'down', 'left', 'left', 'up', 'up']) {
       await press(dir, 600);
       const f = await focused();
       if (!f) lost.push(`${dir}: focus lost`);
-      else { seen.add(f.text); if (!f.onScreen) lost.push(`${dir}: "${f.text}" is off screen`); else if (!f.ring) lost.push(`${dir}: "${f.text}" has no focus ring`); }
+      else { seen.add(f.text); if (!(await page.eval(`!!document.activeElement.closest('nav[aria-label="Main"]')`))) inPage++; if (!f.onScreen) lost.push(`${dir}: "${f.text}" is off screen`); else if (!f.ring) lost.push(`${dir}: "${f.text}" has no focus ring`); }
     }
     shot('tv-home-focus');
+    if (!inPage) throw new Error(`focus never left the side bar (${[...seen].join(', ')}): the rows cannot be reached with the remote`);
     if (lost.length) throw new Error(lost.slice(0, 4).join('; '));
     return `${seen.size} different items focused`;
   });
@@ -648,20 +688,23 @@ async function tv() {
     await reset();
     await playClip('master.m3u8');
     await waitForPlayback();
-    await sleep(6000);
+    await sleep(6000); // the controls hide themselves
+    const trail = [];
+    const now = label => {
+      const m = mediaSession(PKG);
+      trail.push(`${label}: ${playerUp() ? `${m?.state ?? '?'} at ${Math.round((m?.position ?? 0) / 1000)} s, focus on ${nativeFocus()}` : 'PLAYER CLOSED'}`);
+      shot(`tv-player-${trail.length}`);
+      return playerUp() ? m : null;
+    };
+    now('start');
     await press('KEYCODE_DPAD_CENTER', 1500);
-    let s = mediaSession(PKG);
-    const first = s?.state;
+    const first = now('OK')?.state;
     await press('KEYCODE_DPAD_CENTER', 1500);
-    const second = mediaSession(PKG)?.state;
-    shot('tv-player-controls');
-    if (first === second) await press('KEYCODE_MEDIA_PLAY_PAUSE', 1500);
-    if (!playing(mediaSession(PKG))) await press('KEYCODE_MEDIA_PLAY', 1500);
-    const before = mediaSession(PKG).position;
-    await sleep(6000);
-    await press('KEYCODE_MEDIA_FAST_FORWARD', 2000);
-    const after = mediaSession(PKG).position;
-    return `OK twice: ${first} then ${second}; fast forward moved ${Math.round((after - before) / 1000) - 6} s beyond playback`;
+    const second = now('OK again')?.state;
+    if (playerUp()) { await press('right', 2000); now('right'); await press('left', 2000); now('left'); }
+    if (!playerUp()) throw new Error(`the player closed by itself. ${trail.join(' | ')}`);
+    if (!(paused({ state: first }) && playing({ state: second }))) throw new Error(`OK does not pause and resume. ${trail.join(' | ')}`);
+    return trail.join(' | ');
   });
 
   await step('tv.player-2', 'Back leaves the player', async () => {
@@ -711,6 +754,9 @@ adb(['wait-for-device']);
 await sleep(3000);
 sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard');
 sh('settings put secure immersive_mode_confirmations confirmed');
+// A slow virtual device raises "isn't responding" boxes for the launcher; they would block the test.
+// (The app's own ANRs are still read from the log.)
+sh('settings put global hide_error_dialogs 1');
 sh('logcat -c; logcat -G 16M');
 
 const device = `Android ${sh('getprop ro.build.version.release')} (API ${sh('getprop ro.build.version.sdk')}), ${sh('wm size').replace('Physical size: ', '')}, WebView ${(sh('dumpsys webviewupdate').match(/Current WebView package \(name, version\): \(([^)]*)\)/) || [])[1] || '?'}`;
