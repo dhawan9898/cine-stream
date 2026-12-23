@@ -38,7 +38,8 @@ function shot(name) {
   return file;
 }
 
-const crashLines = () => sh('logcat -d -b crash').split('\n').filter(l => l.includes('FATAL EXCEPTION') || l.includes(`Process: ${PKG}`));
+// Only the app's own crashes: the test's uiautomator process crashes on these images now and then.
+const crashLines = () => sh('logcat -d -b crash').split('\n').filter(l => l.includes(`Process: ${PKG}`) || l.includes(`>>> ${PKG} <<<`));
 const anrLines = () => sh('logcat -d -s ActivityManager:E').split('\n').filter(l => l.includes(`ANR in ${PKG}`));
 let seenCrashes = 0;
 let seenAnrs = 0;
@@ -1010,7 +1011,7 @@ async function tv() {
       else { seen.add(f.text); if (!(await page.eval(`!!document.activeElement.closest('nav[aria-label="Main"]')`))) inPage++; if (!f.onScreen) lost.push(`${dir}: "${f.text}" is off screen`); else if (!f.ring) lost.push(`${dir}: "${f.text}" has no focus ring`); }
     }
     shot('tv-home-focus');
-    if (!inPage) throw new Error(`focus never left the side bar (${[...seen].join(', ')}): the rows cannot be reached with the remote`);
+    if (!inPage) throw new Error(`focus never left the side bar (${[...seen].join(', ')}): the rows cannot be reached with the remote; parts of the page that cannot take focus: ${await page.eval(`[...document.querySelectorAll('[inert]')].map(e => e.className || e.tagName).join(', ') || 'none'`)}`);
     if (lost.length) throw new Error(lost.slice(0, 4).join('; '));
     return `${seen.size} different items focused`;
   });
@@ -1138,6 +1139,26 @@ async function atv() {
     if (!pid(PKG) || !resumedActivity().startsWith(PKG)) throw new Error(`not in front after 25 s; pid ${pid(PKG) || 'none'}; in front: ${resumedActivity() || 'unknown'}; launcher said: ${said.slice(-200)}`);
     return screenText().slice(0, 200);
   });
+  await step('atv.6', 'the remote moves from the side bar into the page', async () => {
+    const at = () => {
+      sh('uiautomator dump /sdcard/ui.xml');
+      const node = (sh('cat /sdcard/ui.xml').match(/<node [^>]*focused="true"[^>]*>/g) || []).pop() || '';
+      return (node.match(/ (?:content-desc|text)="([^"]+)"/) || [])[1] || '';
+    };
+    for (let i = 0; i < 6 && !/^Skip/.test(at()); i++) await press('down', 1200);
+    if (/^Skip/.test(at())) await press('KEYCODE_DPAD_CENTER', 5000);
+    const trail = [];
+    let inside = 0;
+    for (const k of ['right', 'down', 'right', 'down', 'down', 'right', 'right', 'down', 'right', 'up', 'right', 'right']) {
+      await press(k, 1200);
+      const f = at();
+      trail.push(`${k}: ${f.slice(0, 30) || '-'}`);
+      if (f && !/^(Home|Search|Library|Settings|Skip)$/.test(f)) inside++;
+      if (trail.length % 3 === 0) shot(`atv-walk-${trail.length}`);
+    }
+    if (!inside) throw new Error(`focus never reached the page: ${trail.join('; ')}`);
+    return trail.join('; ');
+  });
   await step('atv.4', 'remote keys on Android TV (see the screenshots)', async () => {
     const trail = [];
     for (const k of ['down', 'down', 'right', 'right', 'down']) {
@@ -1154,7 +1175,7 @@ async function atv() {
 // ---- an old Android: the web page there depends on a WebView nobody has, so only the native player ------
 
 async function old() {
-  await step('old.1', `install ${target.version} on Android 7`, async () => {
+  await step('old.1', `install ${target.version} on an old Android`, async () => {
     adb(['install', 'apks/current.apk']);
     return installedVersion(PKG).name;
   });

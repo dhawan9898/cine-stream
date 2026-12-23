@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: device-tests-${{ github.ref }}-round2
+  group: device-tests-${{ github.ref }}-round3
   cancel-in-progress: true
 
 jobs:
@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [cine, anistream]
+        app: [anistream]
     steps:
       - uses: actions/checkout@v7
 
@@ -122,34 +122,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [cine, anistream]
-        form: [phone, tv, old]
-        build: [next]
-        # The second round: the memory fix on CineStream, and a short pass over both on a phone.
-        exclude:
-          - { app: anistream, form: old }
+        app: [anistream]
+        form: [tv, atv]
+        build: [stable, next]
+        # The third round: can a TV remote move from AniStream's side bar into the page, released and coming.
         include:
-          - form: phone
-            api: 35
-            target: google_apis
-            arch: x86_64
-            profile: pixel_6
           # A TV-sized screen on an image whose WebView can be inspected: how the app behaves with a remote.
           - form: tv
             api: 35
             target: google_apis
             arch: x86_64
             profile: tv_1080p
-          # The oldest Android the apps allow (7.0): does the release build's player run.
-          - form: old
-            api: 24
-            target: google_apis
-            arch: x86_64
-            profile: pixel_2
-          # CineStream needs Android 8 (API 26); AniStream still allows 7.
-          - app: cine
-            form: old
-            api: 26
+          # A real Android TV image: does it install, show on the home screen and start.
+          - form: atv
+            api: 34
+            target: android-tv
+            arch: x86
+            profile: tv_1080p
     steps:
       - uses: actions/checkout@v7
 
