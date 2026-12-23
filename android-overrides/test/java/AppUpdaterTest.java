@@ -1,6 +1,8 @@
 package com.cinehype.stream;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -54,5 +56,26 @@ public class AppUpdaterTest {
         assertFalse(AppUpdater.isGitHubUrl("http://release-assets.githubusercontent.com/file"));
         assertFalse(AppUpdater.isGitHubUrl("https://githubusercontent.com.evil.example/file"));
         assertFalse(AppUpdater.isGitHubUrl("https://evilgithubusercontent.com/file"));
+    }
+
+    @Test
+    public void continuesOnlyADownloadThatFits() {
+        assertEquals(40, AppUpdater.resumeFrom(40, 100));
+        assertEquals(0, AppUpdater.resumeFrom(0, 100));
+        assertEquals(0, AppUpdater.resumeFrom(100, 100));
+        assertEquals(0, AppUpdater.resumeFrom(120, 100));
+        // Without a known size there is nothing to check the rest against.
+        assertEquals(0, AppUpdater.resumeFrom(40, -1));
+        assertTrue(AppUpdater.continuesAt("bytes 40-99/100", 40, 100));
+        assertFalse(AppUpdater.continuesAt("bytes 0-99/100", 40, 100));
+        assertFalse(AppUpdater.continuesAt("bytes 40-199/200", 40, 100));
+        assertFalse(AppUpdater.continuesAt(null, 40, 100));
+    }
+
+    @Test
+    public void namesAFileAfterTheReleaseAndItsSize() {
+        assertEquals(AppUpdater.fileName("https://a/1.apk", 10), AppUpdater.fileName("https://a/1.apk", 10));
+        assertNotEquals(AppUpdater.fileName("https://a/1.apk", 10), AppUpdater.fileName("https://a/1.apk", 11));
+        assertNotEquals(AppUpdater.fileName("https://a/1.apk", 10), AppUpdater.fileName("https://a/2.apk", 10));
     }
 }

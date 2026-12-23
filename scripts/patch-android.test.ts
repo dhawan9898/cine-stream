@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error plain .mjs build script without type declarations
-import { patchManifest, patchGradle, patchGradleProperties, patchStyles } from './patch-android.mjs';
+import { patchManifest, patchGradle, patchGradleProperties, patchStyles, patchTv } from './patch-android.mjs';
 
 const manifest = '<manifest>\n    <application>\n        <activity android:name=".MainActivity" />\n    </application>\n</manifest>';
 const gradle = 'android {\n  defaultConfig {\n    versionCode 1\n    versionName "1.0"\n  }\n}\n';
@@ -28,6 +28,24 @@ test('manifest gets the install permission once (in-app updates)', () => {
   const out = patchManifest(manifest);
   assert.equal(out.match(/REQUEST_INSTALL_PACKAGES/g)?.length, 1);
   assert.equal(patchManifest(out).match(/REQUEST_INSTALL_PACKAGES/g)?.length, 1);
+});
+
+test('manifest gets the download service and its permissions once', () => {
+  const out = patchManifest(patchManifest(manifest));
+  assert.equal(out.match(/MediaDownloadService/g)?.length, 1);
+  assert.match(out, /android:foregroundServiceType="dataSync"/);
+  for (const name of ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'POST_NOTIFICATIONS']) {
+    assert.equal(out.match(new RegExp(`android\\.permission\\.${name}"`, 'g'))?.length, 1, name);
+  }
+});
+
+test('the app is listed on Android TV, once, and still installs on phones', () => {
+  const launcher = '<manifest>\n    <application>\n        <activity android:name=".MainActivity">\n            <intent-filter>\n                <category android:name="android.intent.category.LAUNCHER" />\n            </intent-filter>\n        </activity>\n    </application>\n</manifest>';
+  const out = patchTv(patchTv(launcher));
+  assert.equal(out.match(/LEANBACK_LAUNCHER/g)?.length, 1);
+  assert.equal(out.match(/android:banner="@drawable\/tv_banner"/g)?.length, 1);
+  assert.equal(out.match(/android:required="false"/g)?.length, 2);
+  assert.throws(() => patchTv(manifest), /launcher/);
 });
 
 test('manifest restricts cleartext traffic to network_security_config', () => {

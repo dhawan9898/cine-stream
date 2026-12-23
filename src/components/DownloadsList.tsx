@@ -1,11 +1,12 @@
 // DownloadsList.tsx - Library "Downloads" tab: saved movies and episodes, grouped by title.
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Play, Trash2, RotateCw, WifiOff } from 'lucide-react';
+import { Download, WifiOff } from 'lucide-react';
 import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
+import { DownloadRow, DownloadsToolbar } from 'streamkit/ui/DownloadControls.tsx';
 import {
-  downloadsSupported, formatBytes, getOfflinePoster, removeAllDownloads, removeDownload, startDownload,
-  type DownloadRecord
+  downloadNext, downloadsSupported, formatBytes, getDownloadSettings, getOfflinePoster, pauseAllDownloads,
+  pauseDownload, removeAllDownloads, removeDownload, resumeDownload, startDownload, type DownloadRecord
 } from '../services/downloadService.ts';
 import { useDownloads } from '../services/useDownloads.ts';
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '../services/hapticsService.ts';
@@ -81,16 +82,13 @@ export const DownloadsList: React.FC<DownloadsListProps> = ({ onPlay }) => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '12px' }}>
-        <span>{formatBytes(total)} used</span>
-        <button
-          onClick={() => { hapticWarning(); setConfirmingClear(true); }}
-          className="interactive"
-          style={{ background: 'none', border: 'none', color: 'var(--accent-danger)', fontSize: '13px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}
-        >
-          <Trash2 size={15} /><span>Delete all</span>
-        </button>
-      </div>
+      <DownloadsToolbar
+        used={formatBytes(total)}
+        unfinished={downloads.filter(r => r.state !== 'completed' && r.state !== 'failed').length}
+        paused={getDownloadSettings().pausedAll}
+        onPauseAll={paused => { hapticLight(); void pauseAllDownloads(paused); }}
+        onDeleteAll={() => { hapticWarning(); setConfirmingClear(true); }}
+      />
 
       <ConfirmModal
         open={confirmingClear}
@@ -117,60 +115,23 @@ export const DownloadsList: React.FC<DownloadsListProps> = ({ onPlay }) => {
             </div>
           </div>
 
-          {g.items.map(rec => <Row key={rec.id} rec={rec} onPlay={onPlay} />)}
+          {g.items.map(rec => (
+            <DownloadRow
+              key={rec.id}
+              record={rec}
+              label={rec.media.mediaType === 'movie' ? rec.media.title : `S${rec.season ?? 1}:E${rec.episode ?? 1}${rec.episodeName ? ` · ${rec.episodeName}` : ''}`}
+              formatBytes={formatBytes}
+              onTap={hapticLight}
+              onPlay={() => { hapticMedium(); onPlay(rec); }}
+              onRetry={() => { startDownload(rec.media, rec.season, rec.episode, rec.episodeName).catch(() => undefined); }}
+              onPause={() => { void pauseDownload(rec.id); }}
+              onResume={() => { void resumeDownload(rec.id); }}
+              onDownloadNext={() => { void downloadNext(rec.id); }}
+              onDelete={() => { void removeDownload(rec.id); }}
+            />
+          ))}
         </div>
       ))}
-    </div>
-  );
-};
-
-const Row: React.FC<{ rec: DownloadRecord; onPlay: (r: DownloadRecord) => void }> = ({ rec, onPlay }) => {
-  const done = rec.state === 'completed';
-  const failed = rec.state === 'failed';
-  const pct = Math.round(rec.percent);
-  const status = done ? formatBytes(rec.bytes)
-    : failed ? (rec.error ? `Failed - ${rec.error}` : 'Failed - tap retry')
-    : rec.state === 'queued' ? 'Waiting…'
-    : rec.state === 'stopped' ? `Paused at ${pct}% - waiting for a connection`
-    : `${pct}%`;
-  const label = rec.media.mediaType === 'movie'
-    ? rec.media.title
-    : `S${rec.season ?? 1}:E${rec.episode ?? 1}${rec.episodeName ? ` · ${rec.episodeName}` : ''}`;
-
-  return (
-    <div
-      onClick={() => { if (done) { hapticMedium(); onPlay(rec); } }}
-      className={done ? 'interactive' : undefined}
-      style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 4px', borderTop: '1px solid var(--border-subtle)', cursor: done ? 'pointer' : 'default' }}
-    >
-      <div style={{ width: '30px', height: '30px', borderRadius: '50%', background: done ? 'var(--accent-primary)' : 'var(--track-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-        {done ? <Play size={13} fill="#fff" color="#fff" style={{ marginLeft: '1px' }} /> : <Download size={14} color="var(--text-secondary)" />}
-      </div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <p style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</p>
-        <p style={{ fontSize: '12px', color: failed ? 'var(--accent-danger)' : 'var(--text-secondary)', marginTop: '1px', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{status}</p>
-      </div>
-      {failed && (
-        <button
-          onClick={e => { e.stopPropagation(); hapticLight(); startDownload(rec.media, rec.season, rec.episode, rec.episodeName).catch(() => undefined); }}
-          aria-label={`Retry ${label}`}
-          className="interactive glass-pill"
-          style={{ width: 32, height: 32, borderRadius: '50%', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}
-        >
-          <RotateCw size={15} />
-        </button>
-      )}
-      <button
-        onClick={e => { e.stopPropagation(); hapticLight(); void removeDownload(rec.id); }}
-        aria-label={done ? `Delete ${label}` : `Cancel ${label}`}
-        className="interactive glass-pill"
-        style={{ width: 32, height: 32, borderRadius: '50%', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}
-      >
-        <Trash2 size={15} />
-      </button>
-      {!done && !failed && (
-        <span style={{ position: 'absolute', left: 0, bottom: 0, height: 2, width: `${pct}%`, background: 'var(--accent-primary)', transition: 'width 0.4s linear' }} />
-      )}
     </div>
   );
 };

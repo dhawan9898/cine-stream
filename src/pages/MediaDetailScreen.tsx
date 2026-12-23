@@ -24,7 +24,8 @@ import type { YouTubeFilm, YouTubeResult } from '../services/youtubeFilms.ts';
 import { getYouTubeKey, saveYouTubePosition, youTubePosition } from '../services/youtubeKey.ts';
 import { DownloadButton } from '../components/DownloadButton.tsx';
 import { pressable } from '../components/pressable.ts';
-import { downloadsSupported, downloadId, startDownload, removeDownload, downloadEpisodes, episodesToDownload } from '../services/downloadService.ts';
+import { downloadsSupported, downloadId, startDownload, removeDownload, downloadEpisodes, episodesToDownload, pauseDownload, resumeDownload } from '../services/downloadService.ts';
+import { DeleteDownloadConfirm } from 'streamkit/ui/DownloadControls.tsx';
 import { useDownloads } from '../services/useDownloads.ts';
 import { nextEpisodeAfter, tmdbEpisodes, type NextEpisode } from '../services/nextEpisode.ts';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '../services/hapticsService.ts';
@@ -75,7 +76,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const downloads = useDownloads();
   const canDownload = downloadsSupported();
   // A season download in progress: how many episodes were handed to the downloader so far.
-  const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
+  const [askDelete, setAskDelete] = useState(false);
   const [seasonPickerOpen, setSeasonPickerOpen] = useState(false);
   // The one episode tile whose full description is open (accordion).
   const [expandedEp, setExpandedEp] = useState<number | null>(null);
@@ -314,13 +315,19 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
           const done = rec?.state === 'completed';
           const failed = rec?.state === 'failed';
           const active = !!rec && !done && !failed;
-          const label = !rec ? 'Download' : done ? 'Downloaded - tap to delete' : failed ? 'Download failed - tap to retry' : rec.state === 'stopped' ? `Paused at ${Math.round(rec.percent)}%` : `Downloading ${Math.round(rec.percent)}% - tap to cancel`;
+          const paused = rec?.state === 'paused';
+          const label = !rec ? 'Download' : done ? 'Downloaded - tap to delete' : failed ? 'Download failed - tap to retry'
+            : paused ? `Paused at ${Math.round(rec.percent)}% - tap to resume`
+            : rec.state === 'stopped' ? `Waiting at ${Math.round(rec.percent)}% - tap to pause`
+            : `Downloading ${Math.round(rec.percent)}% - tap to pause`;
           return (
             <button
               onClick={() => {
                 hapticSelection();
                 if (!rec || failed) startDownload(media).catch(err => console.warn('[downloads] start failed:', err));
-                else void removeDownload(rec.id);
+                else if (done) setAskDelete(true);
+                else if (paused) void resumeDownload(rec.id);
+                else void pauseDownload(rec.id);
               }}
               className="interactive btn-ghost detail-download"
             >
@@ -332,6 +339,14 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
             </button>
           );
         })()}
+
+        <DeleteDownloadConfirm
+          name={media.title}
+          open={askDelete}
+          finished
+          onDelete={() => { void removeDownload(downloadId('movie', media.id)); }}
+          onClose={() => setAskDelete(false)}
+        />
 
         {history && history.progressPercent > 0 && history.progressPercent < 98 && (
           <div className="detail-progress">
@@ -440,21 +455,18 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                 {/* Download the whole season, one episode after another. */}
                 {canDownload && episodes.length > 1 && (() => {
                   const left = episodesToDownload(media.id, episodes);
-                  if (left === 0 && !bulk) return null;
+                  if (left === 0) return null;
                   return (
                     <button
                       onClick={() => {
-                        if (bulk) return;
                         hapticSelection();
-                        setBulk({ done: 0, total: left });
-                        void downloadEpisodes(media, episodes, (done, total) => setBulk({ done, total })).finally(() => setBulk(null));
+                        void downloadEpisodes(media, episodes);
                       }}
-                      disabled={!!bulk}
                       className="interactive glass-pill"
                       style={{ alignSelf: 'flex-start', marginBottom: '8px', padding: '8px 14px', borderRadius: 'var(--radius-pill)', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                     >
                       <DownloadIcon size={15} aria-hidden="true" />
-                      {bulk ? `Starting downloads ${bulk.done}/${bulk.total}…` : `Download season (${left} episode${left === 1 ? '' : 's'})`}
+                      {`Download season (${left} episode${left === 1 ? '' : 's'})`}
                     </button>
                   );
                 })()}
@@ -492,6 +504,8 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                           <DownloadButton
                             record={downloads.find(d => d.id === downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber))}
                             onStart={() => { hapticSelection(); startDownload(media, ep.seasonNumber, ep.episodeNumber, ep.name).catch(err => console.warn('[downloads] start failed:', err)); }}
+                            onPause={() => { hapticLight(); void pauseDownload(downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber)); }}
+                            onResume={() => { hapticLight(); void resumeDownload(downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber)); }}
                             onRemove={() => { hapticLight(); void removeDownload(downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber)); }}
                           />
                         )}
