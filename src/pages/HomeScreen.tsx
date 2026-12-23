@@ -6,6 +6,8 @@ import { ChevronDown, RefreshCw } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
 import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverMedia, type MediaItem, imageSrcSet } from '../services/tmdb.ts';
 import { getWatchHistory, getBookmarks, removeWatchHistory, subscribeLibraryChanges, type WatchHistoryItem } from '../services/historyService.ts';
+import { removeWithUndo } from 'streamkit/core/undo.ts';
+import { usePendingRemovalKey } from 'streamkit/ui/UndoToast.tsx';
 import { useContinueWatching } from '../services/useContinueWatching.ts';
 import {
   ON_THE_AIR,
@@ -298,7 +300,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
     return () => { cancelled = true; };
   }, [tasteKey]);
 
-  const resumable = useContinueWatching(history, paused);
+  const removing = usePendingRemovalKey();
+  const resumable = useContinueWatching(history, paused).filter(r => removing !== `${r.item.type}-${r.item.id}`);
   // Get what you were watching ready first, so Continue Watching plays at once.
   const warmKey = resumable.slice(0, 3).map(r => `${r.item.type}-${r.item.id}-${r.season}-${r.episode}`).join(',');
   useEffect(() => {
@@ -470,7 +473,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
                   language: item.language
                 }, rect);
               }}
-              onRemove={() => { hapticLight(); removeWatchHistory(item.id, item.type); }}
+              onRemove={() => { hapticLight(); removeWithUndo({ key: `${item.type}-${item.id}`, label: item.title, commit: () => removeWatchHistory(item.id, item.type) }); }}
               onImageLoad={() => {
                 prefetchStream({
                   id: item.id,

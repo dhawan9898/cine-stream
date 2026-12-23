@@ -16,6 +16,8 @@ import { DownloadsList } from '../components/DownloadsList.tsx';
 import { useDownloads } from '../services/useDownloads.ts';
 import type { DownloadRecord } from '../services/downloadService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
+import { removeWithUndo } from 'streamkit/core/undo.ts';
+import { usePendingRemovalKey } from 'streamkit/ui/UndoToast.tsx';
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '../services/hapticsService.ts';
 import { EmptyState } from 'streamkit/ui/EmptyState.tsx';
 import { imageSrcSet } from '../services/tmdb.ts';
@@ -47,6 +49,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
   const [history, setHistory] = useState<WatchHistoryItem[]>(() => getWatchHistory());
   const [list, setList] = useState<MediaItem[]>(() => getBookmarks());
   const [confirming, setConfirming] = useState(false);
+  const removing = usePendingRemovalKey();
+  const shownHistory = history.filter(h => removing !== `${h.type}-${h.id}`);
 
   useEffect(() => subscribeLibraryChanges(() => {
     setHistory(getWatchHistory());
@@ -105,11 +109,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
         {tab === 'downloads' ? (
           <DownloadsList onPlay={onPlayDownload} />
         ) : tab === 'history' ? (
-          history.length === 0 ? (
+          shownHistory.length === 0 ? (
             <EmptyState icon={<Clock size={40} color="var(--accent-primary)" />} title="No watch history" text="Movies and episodes you stream will appear here so you can easily resume." action={onBrowse ? { label: 'Find something to watch', onClick: onBrowse } : undefined} />
           ) : (
             <div className="tab-panel" style={{ display: 'flex', flexDirection: 'column' }}>
-              {history.map(item => (
+              {shownHistory.map(item => (
                 <div
                   key={`${item.type}-${item.id}`}
                   role="button"
@@ -131,7 +135,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
                     </p>
                   </div>
                   <button
-                    onClick={(e) => { e.stopPropagation(); hapticLight(); removeWatchHistory(item.id, item.type); }}
+                    onClick={(e) => { e.stopPropagation(); hapticLight(); removeWithUndo({ key: `${item.type}-${item.id}`, label: item.title, commit: () => removeWatchHistory(item.id, item.type) }); }}
                     className="interactive glass-pill"
                     aria-label={`Remove ${item.title} from history`}
                     style={{ width: '32px', height: '32px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', color: 'var(--text-muted)', flexShrink: 0 }}

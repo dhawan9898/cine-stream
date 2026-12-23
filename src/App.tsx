@@ -24,6 +24,8 @@ import { markOnboardingDone, onboardingDone, setPickedGenres } from 'streamkit/c
 import { PICKED_GENRES_KEY } from './services/suggestionPrefs.ts';
 import { GENRES } from './services/categories.ts';
 import { OfflineBanner } from 'streamkit/ui/OfflineBanner.tsx';
+import { UndoToast } from 'streamkit/ui/UndoToast.tsx';
+import { commitRemoval } from 'streamkit/core/undo.ts';
 import { Widget } from './plugins/widgetPlugin.ts';
 import { Capacitor } from '@capacitor/core';
 
@@ -238,6 +240,7 @@ export const App: React.FC = () => {
     episode?: number,
     episodeList: EpisodeItem[] = []
   ) => {
+    commitRemoval();
     let resolvedSeason = season ?? 1;
     let resolvedEpisode = episode ?? 1;
     if (media.mediaType === 'tv' && season === undefined && episode === undefined) {
@@ -424,6 +427,8 @@ export const App: React.FC = () => {
           </Suspense>
           </ScreenBoundary>
         )}
+
+        {!playerOpen && <UndoToast />}
 
         {/* What's new: once after an update. */}
         {showWhatsNew && <Suspense fallback={null}><WhatsNewDialog open={showWhatsNew} version={currentVersion} notes={whatsNewNotes} onClose={dismissWhatsNew} /></Suspense>}
