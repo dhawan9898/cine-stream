@@ -10,7 +10,7 @@ import { Dock, type DockTab } from 'streamkit/ui/Dock.tsx';
 import type { MediaItem, EpisodeItem } from './services/tmdb.ts';
 import type { BrowseSource } from './services/browseSources.ts';
 import { getMediaWatchHistory, getWatchHistory, isEpisodeFinished, setPlaybackActive } from './services/historyService.ts';
-import { episodeAfter } from './services/nextEpisode.ts';
+import { nextEpisodeAfter, tmdbEpisodes } from './services/nextEpisode.ts';
 import { getSavedTheme, applyTheme } from './services/themeService.ts';
 import { handleLayerBack } from 'streamkit/core/backStack.ts';
 import { useTvNavigation } from './services/tvNavigationService.ts';
@@ -183,8 +183,9 @@ export const App: React.FC = () => {
         dropLayers(depth);
         return;
       }
+      // Back from the first page on top of a tab returns to that tab (Search keeps its results).
+      // Going from a tab to Home is Android back's job (backStepRef), which needs no history entry.
       dropLayers(0);
-      if (tabRef.current !== 'home') setTab('home');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -229,7 +230,10 @@ export const App: React.FC = () => {
 
   const switchTab = useCallback((next: Tab) => {
     resumeRef.current++;
+    const open = layersRef.current.length;
     dropLayers(0);
+    // The pages that just closed leave no history behind: a leftover entry swallowed the next Back.
+    if (open > 0 && window.history.state?.screen === 'layer') window.history.go(-window.history.state.depth);
     // The new screen comes in from the side its tab is on.
     setTabDir(Math.sign(TABS.findIndex(t => t.id === next) - TABS.findIndex(t => t.id === tabRef.current)));
     setMounted(prev => (prev[next] ? prev : { ...prev, [next]: true }));
@@ -265,11 +269,11 @@ export const App: React.FC = () => {
     const e = episode ?? saved?.episode ?? 1;
     if (saved && (saved.season ?? 1) === s && (saved.episode ?? 1) === e && isEpisodeFinished(saved)) {
       const next = await Promise.race([
-        episodeAfter(media.id, s, e).catch(() => undefined),
-        new Promise<undefined>(resolve => { window.setTimeout(resolve, NEXT_EPISODE_WAIT_MS); })
+        nextEpisodeAfter(tmdbEpisodes(media.id), s, e).catch(() => null),
+        new Promise<null>(resolve => { window.setTimeout(() => resolve(null), NEXT_EPISODE_WAIT_MS); })
       ]);
       if (request !== resumeRef.current) return; // something else was opened meanwhile
-      if (next) { handlePlayMedia(media, next.seasonNumber, next.episodeNumber); return; }
+      if (next) { handlePlayMedia(media, next.season, next.episode, next.episodes); return; }
     }
     handlePlayMedia(media, season, episode);
   }, [handlePlayMedia]);

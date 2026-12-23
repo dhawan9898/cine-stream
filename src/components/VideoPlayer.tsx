@@ -12,7 +12,7 @@ import { rememberAudioChoice, rememberSubtitleChoice } from '../services/playerC
 import { openNativeExoPlayer } from '../services/nativePlayer.ts';
 import { ExoPlayerPlugin, type PlayEpisodeOption } from '../plugins/exoPlayerPlugin.ts';
 import { findCompletedDownload } from '../services/downloadService.ts';
-import { nextInSeason, nextSeasonEpisodes } from '../services/nextEpisode.ts';
+import { nextInSeason, nextSeasonEpisodes, tmdbEpisodes } from '../services/nextEpisode.ts';
 import type { StreamSource, EpisodeItem as PlayerEpisode } from './WebPlayer.tsx';
 // The web player (and hls.js, ~600 kB) loads only when a stream plays in the WebView: on the phone the
 // native player plays it, and parsing hls.js there cost memory and time on every first open.
@@ -193,7 +193,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   useEffect(() => {
     if (!nearSeasonEnd || nextSeasonKnown) return;
     let cancelled = false;
-    nextSeasonEpisodes(media.id, season)
+    nextSeasonEpisodes(tmdbEpisodes(media.id), season)
       .then(list => { if (!cancelled) setNextSeason({ key: seasonKey, episodes: list }); })
       .catch(() => {});
     return () => { cancelled = true; };

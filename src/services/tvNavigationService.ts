@@ -51,8 +51,14 @@ export function useTvNavigation(enabled = true) {
     if (!enabled) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore text inputs
-      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
+      // Text boxes keep the arrows that move the cursor; Up and Down leave a one-line box (the
+      // remote has no other way out of the search field).
+      const target = e.target as HTMLElement;
+      if (target?.tagName === 'TEXTAREA') return;
+      if (target?.tagName === 'INPUT') {
+        const oneLineText = ['text', 'search', 'email', 'password', 'url'].includes((target as HTMLInputElement).type);
+        if (!oneLineText || (e.code !== 'ArrowUp' && e.code !== 'ArrowDown')) return;
+      }
 
       const keys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
       if (!keys.includes(e.code)) return;

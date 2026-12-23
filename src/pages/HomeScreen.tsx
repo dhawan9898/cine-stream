@@ -6,6 +6,7 @@ import { ChevronDown, RefreshCw } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
 import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverMedia, type MediaItem, imageSrcSet } from '../services/tmdb.ts';
 import { getWatchHistory, getBookmarks, removeWatchHistory, subscribeLibraryChanges, type WatchHistoryItem } from '../services/historyService.ts';
+import { useContinueWatching } from '../services/useContinueWatching.ts';
 import {
   ON_THE_AIR,
   POPULAR_MOVIES,
@@ -297,19 +298,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
     return () => { cancelled = true; };
   }, [tasteKey]);
 
+  const resumable = useContinueWatching(history, paused);
   // Get what you were watching ready first, so Continue Watching plays at once.
+  const warmKey = resumable.slice(0, 3).map(r => `${r.item.type}-${r.item.id}-${r.season}-${r.episode}`).join(',');
   useEffect(() => {
-    warmStreams(history.slice(0, 3).map(h => ({
+    warmStreams(resumable.slice(0, 3).map(({ item: h, season, episode }) => ({
       id: h.id,
       mediaType: h.type,
       title: h.title,
       language: h.language,
-      // A finished episode means the next one is what you'll press.
-      season: h.season,
-      episode: h.type === 'tv' && h.episode ? (h.progressPercent >= 92 ? h.episode + 1 : h.episode) : undefined
+      season,
+      episode
     })), 3, Priority.FOCUS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tasteKey]);
+  }, [warmKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -442,14 +444,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
         <HeroCarousel items={trending} onPlay={item => onPlayMedia(item)} onOpenDetails={onSelectMedia} paused={paused} rankLabel="Trending" />
       )}
 
-      {history.length > 0 && (
+      {resumable.length > 0 && (
         <RailSection title="Continue Watching">
-          {history.map(item => (
+          {resumable.map(({ item, season, episode, upNext }) => (
             <ResumeCard
               key={`${item.type}-${item.id}`}
               title={item.title}
-              meta={`${item.type === 'tv' && item.season ? `S${item.season} E${item.episode} · ` : ''}${Math.round(item.progressPercent)}% watched`}
-              percent={item.progressPercent}
+              meta={`${item.type === 'tv' && season ? `S${season} E${episode} · ` : ''}${upNext ? 'Up next' : `${Math.round(item.progressPercent)}% watched`}`}
+              percent={upNext ? 0 : item.progressPercent}
               image={imageSrcSet(item.backdrop || item.poster, '290px')}
               label={`Open ${item.title}`}
               // The title's page (with its Resume button and episode list), not straight into the player.
@@ -475,8 +477,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
                   type: item.type,
                   title: item.title,
                   language: item.language,
-                  season: item.season,
-                  episode: item.type === 'tv' && item.episode ? (item.progressPercent >= 92 ? item.episode + 1 : item.episode) : undefined
+                  season,
+                  episode
                 }, { priority: Priority.FOCUS });
               }}
             />
