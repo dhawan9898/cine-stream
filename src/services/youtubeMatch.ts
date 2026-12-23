@@ -1,4 +1,4 @@
-// youtubeMatch.ts - Which film is this YouTube upload? Pure rules, used by scripts/youtube-index.ts.
+// youtubeMatch.ts - Which film is this YouTube upload? Pure rules, used by youtubeFilms.ts.
 //
 // Upload titles are free text ("Sarrainodu Full Hindi Dubbed Movie | Allu Arjun, Rakul Preet") and film
 // titles repeat, so the name alone never decides: the length must fit, and either someone from the film
@@ -54,12 +54,16 @@ export function titleCandidates(uploadTitle: string): string[] {
   };
   const cut = (s: string, re: RegExp) => { const m = re.exec(s); return m ? s.slice(0, m.index) : s; };
   const parts = uploadTitle.replace(/\([^)]*\)|\[[^\]]*\]|#\S+/g, ' ').split(/[|｜•~]+|\s[-–—]+\s/);
+  const whole: string[] = [];
   for (const part of parts) {
     const hard = cut(part, HARD_NOISE);
     const soft = cut(hard, SOFT_NOISE);
     if (soft.trim()) add(soft);
     if (hard.trim()) add(hard);
+    else whole.push(part);
   }
+  // A film whose own name starts with such a word ("Movie 43", "Latest").
+  whole.forEach(add);
   return out.slice(0, 3);
 }
 
@@ -87,11 +91,4 @@ export function matchScore(u: Upload, film: Film): number {
   const yearFits = film.year !== undefined && years.some(y => Math.abs(y - film.year!) <= 1);
   if (people === 0 && !(yearFits && film.runtime)) return 0;
   return people * 2 + (yearFits ? 3 : 0) + (film.runtime ? 1 : 0);
-}
-
-/** The one film this upload is, or null when none is shown to be, or two are equally likely. */
-export function pickFilm(u: Upload, films: Film[]): Film | null {
-  const scored = films.map(film => ({ film, score: matchScore(u, film) })).filter(s => s.score > 0).sort((a, b) => b.score - a.score);
-  if (!scored.length || (scored.length > 1 && scored[0].score === scored[1].score)) return null;
-  return scored[0].film;
 }

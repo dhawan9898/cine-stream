@@ -42,8 +42,6 @@ jobs:
         run: npx vite build
         env:
           VITE_TMDB_API_KEY: smoke-test
-          # Stubbed by the smoke test.
-          VITE_YOUTUBE_INDEX_URL: https://smoke.test/youtube-index.json
 
       - name: Bundle size budget
         run: npm run size

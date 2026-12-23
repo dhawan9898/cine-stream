@@ -133,7 +133,7 @@ for the site's own release title (it is how a theatrical print is told).
 
 Official channels' full films are offered on the title page beside Play, not in the race: YouTube's terms
 allow its films only in its own player, so there is no stream to hand to ours (no downloads, server switching
-or audio menu either). `services/youtubeIndex.ts` reads a daily list, `scripts/youtube-index.ts` builds it,
+or audio menu either). `services/youtubeFilms.ts` looks a film up with the viewer's own API key (one of the key's 100 daily searches),
 `services/youtubeMatch.ts` decides which film an upload is, `streamkit/src/ui/YouTubePlayer.tsx` plays it.
 
 ## Testing
