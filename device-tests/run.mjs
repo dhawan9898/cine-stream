@@ -65,6 +65,7 @@ async function step(id, name, fn) {
     detail = e.message.split('\n')[0];
     const seen = page && await page.eval(`(document.querySelector('.overlay:not(.leaving)') ? '[overlay open] ' : '') + document.body.innerText.replace(/\\s+/g, ' ').slice(0, 160)`, 5000).catch(() => '');
     if (seen) detail += ` {on screen: ${seen}}`;
+    if (/connection closed/i.test(e.message)) detail += ` {log: ${sh('logcat -d -v time').split('\n').filter(l => /Renderer process|sandboxed_process.*died|FATAL|ANR in |OutOfMemoryError|Force removing|Killing \d+:com\.(cinehype|anicli)/.test(l)).slice(-6).map(l => l.slice(6, 180)).join(' ; ')}}`;
   }
   const crashes = crashLines().length;
   const anrs = anrLines().length;
@@ -192,7 +193,8 @@ async function expandPip() {
   const y = (+f[2] + +f[4]) / 2;
   sh(`input tap ${x} ${y}`);
   await sleep(700);
-  sh(`input tap ${x} ${y}`);
+  // The window's own menu has an Expand button; the player's buttons may sit where a second tap would land.
+  if (!(await tapSystem(/^(expand|maximi[sz]e|full ?screen)/i, 5_000))) sh(`input tap ${x} ${y}`);
   await sleep(2500);
   return playerUp();
 }
@@ -317,6 +319,13 @@ async function phone() {
     }
     return `${swipes.length * 3} swipes`;
   });
+  // On a slow virtual device a swipe can arrive as a press held still, which opens the quick preview.
+  if (await page.eval(`!!document.querySelector('[data-modal-root="true"]')`).catch(() => false)) {
+    shot('quick-preview-left-open');
+    notes.push('after the swipes a quick preview was open (a swipe arriving as a long press)');
+    await back();
+  }
+  await reset().catch(() => undefined);
 
   await step('tabs.1', 'Search, Library, Settings and Home tabs', async () => {
     for (const name of ['Search', 'Library', 'Settings', 'Home']) await goTab(name);
@@ -578,7 +587,7 @@ async function player() {
   await step('player.7', 'a stream that fails says so and offers to try again', async () => {
     await reset();
     await playClip('missing.m3u8');
-    await sleep(25_000);
+    await sleep(45_000); // the player first looks for another server, and gives that 30 s
     const text = playerUp() ? screenText() : '';
     shot('player-failed-stream');
     const report = playerUp() ? `the player shows: ${text.slice(0, 300)}` : 'the player closed itself';
@@ -784,6 +793,7 @@ async function killRenderer() {
 // ---- downloads (the coming version) -----------------------------------------------------------------
 
 const downloadsText = async () => {
+  for (let i = 0; i < 3 && await overlayShown(); i++) await back();
   await goTab('Library');
   await page.tap('[role="tab"], button.seg-pill', /^Downloads/);
   await sleep(1500);
@@ -1226,7 +1236,7 @@ try {
     oom = [...lines.slice(0, oomAt).filter(same).slice(-25), lines[oomAt], ...lines.slice(oomAt + 1).filter(same).filter(l => !/Starting a blocking GC|Alloc concurrent|Clamp target/.test(l)).slice(0, 40)].map(l => l.slice(0, 300));
   }
   const oomCount = lines.filter(l => /Throwing OutOfMemoryError/.test(l)).length;
-  const interesting = log.split('\n').filter(l => /FATAL EXCEPTION|AndroidRuntime|ANR in |Renderer process .*(crash|kill)|has died|Uncaught|OutOfMemory/.test(l) && /anicli|cinehype|AndroidRuntime|chromium|Capacitor/i.test(l)).slice(0, 60);
+  const interesting = log.split('\n').filter(l => /FATAL EXCEPTION|AndroidRuntime|ANR in |Renderer process .*(crash|kill)|has died|Uncaught|OutOfMemory/.test(l) && /anicli|cinehype|AndroidRuntime|chromium|Capacitor/i.test(l) && !/uiautomator|RuntimeInit|Using default boot|lock profiling|Shutting down VM/.test(l)).slice(-60);
   // Native calls that never ended, carried a lot, or were running when memory ran out.
   const byId = new Map();
   for (const line of calls) {

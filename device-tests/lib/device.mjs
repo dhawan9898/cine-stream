@@ -39,8 +39,14 @@ export function mediaSession(pkg) {
   const out = sh('dumpsys media_session');
   const at = out.indexOf(`package=${pkg}`);
   if (at < 0) return null;
-  const m = out.slice(at, at + 2000).match(/state=PlaybackState \{state=(\w+)(?:\(\d+\))?, position=(\d+)/);
-  return m ? { state: m[1], position: Number(m[2]) } : null;
+  const m = out.slice(at, at + 2000).match(/state=PlaybackState \{state=(\w+)(?:\(\d+\))?, position=(\d+)([^\n]*)/);
+  if (!m) return null;
+  // A player only reports its position when something changes; while it plays, the clock runs on from there.
+  let position = Number(m[2]);
+  const speed = Number((m[3].match(/speed=([\d.]+)/) || [])[1] || 0);
+  const updated = Number((m[3].match(/updated=(\d+)/) || [])[1] || 0);
+  if ((m[1] === 'PLAYING' || m[1] === '3') && updated) position += Math.max(0, Math.round((parseFloat(sh('cat /proc/uptime')) * 1000 - updated) * speed));
+  return { state: m[1], position };
 }
 
 /** Taps the first node of the system UI (installer, permission dialogs) whose text matches. */
@@ -50,9 +56,10 @@ export async function tapSystem(pattern, timeout = 20_000) {
     sh('uiautomator dump /sdcard/ui.xml');
     const xml = sh('cat /sdcard/ui.xml');
     for (const node of xml.match(/<node [^>]*>/g) || []) {
-      const text = (node.match(/ text="([^"]+)"/) || node.match(/ content-desc="([^"]*)"/) || [])[1] || '';
+      // A button can have both: "Auto" as its text and "Quality, Auto" as its description.
+      const text = [/ text="([^"]+)"/, / content-desc="([^"]+)"/].map(re => (node.match(re) || [])[1]).find(t => t && pattern.test(t));
       const b = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-      if (b && pattern.test(text)) {
+      if (b && text) {
         sh(`input tap ${(+b[1] + +b[3]) / 2} ${(+b[2] + +b[4]) / 2}`);
         return text;
       }
