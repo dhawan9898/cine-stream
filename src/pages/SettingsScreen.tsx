@@ -1,7 +1,7 @@
 // SettingsScreen.tsx - Laid out like AniStream's and Mangapill's: Appearance, Playback, Sources,
 // Downloads, Haptic Feedback, Data, About (with updates and stream diagnostics).
 import React, { useState, useEffect, useRef } from 'react';
-import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical, ShieldCheck, Stethoscope } from 'lucide-react';
+import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical, ShieldCheck, Stethoscope, Wifi } from 'lucide-react';
 import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows } from 'streamkit/ui/Settings.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, saveUserPreferences, getWatchHistory, getEpisodeLogCount, exportBackup, importBackup, subscribeLibraryChanges } from '../services/historyService.ts';
@@ -13,6 +13,8 @@ import { clearAllCaches } from '../services/cacheService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
 import { getGlassStyle, setGlassStyle } from '../services/glassService.ts';
 import { getHapticSettings, saveHapticSettings, hapticLight, hapticMedium, hapticSelection, hapticToggle, type HapticIntensity } from '../services/hapticsService.ts';
+import { getDownloadSettings, setDownloadSettings } from '../services/downloadService.ts';
+import { STORAGE_LIMITS } from 'streamkit/core/downloadQueue.ts';
 import { checkForUpdate, getUpdateChannel, installUpdate, openUpdate, setUpdateChannel } from '../services/updateService.ts';
 import { testJellyfinConnection, streamStoreSize, clearTimings, formatTimingReport, summarize, getNetMirrorSession, sessionExpiresAt, verifyNetMirror, forgetNetMirrorSession } from '../providers/index.ts';
 import { getReduceMotion, setReduceMotion } from 'streamkit/core/motion.ts';
@@ -234,6 +236,11 @@ export const SettingsScreen: React.FC = () => {
   const toggle = (on: boolean, change: () => void) => () => { hapticToggle(!on); change(); };
   const [reduceMotion, setReduceMotionState] = useState(getReduceMotion);
   const [betaUpdates, setBetaUpdates] = useState(() => getUpdateChannel() === 'beta');
+  const [downloadSettings, setDownloadState] = useState(getDownloadSettings);
+  const changeDownloads = (patch: { wifiOnly?: boolean; limitGb?: number }) => {
+    void setDownloadSettings(patch);
+    setDownloadState(getDownloadSettings());
+  };
   const [notInterested, setNotInterested] = useState(() => getDismissed(NOT_INTERESTED_KEY).size);
   const [showSources, setShowSources] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
@@ -424,6 +431,20 @@ export const SettingsScreen: React.FC = () => {
             options={DOWNLOAD_QUALITIES}
             value={prefs.downloadQuality || '720'}
             onSelect={(q: string) => { hapticSelection(); update({ downloadQuality: q as '1080' | '720' | '480' }); }}
+          />
+          <SettingsRow
+            icon={<Wifi size={18} />}
+            title="Download on Wi-Fi Only"
+            hint="Downloads wait for Wi-Fi instead of using mobile data"
+            onClick={toggle(downloadSettings.wifiOnly, () => changeDownloads({ wifiOnly: !downloadSettings.wifiOnly }))}
+            trailing={<Switch on={downloadSettings.wifiOnly} label="Download on Wi-Fi Only" />}
+          />
+          <ChoiceRow
+            title="Storage Limit"
+            hint="Downloads pause when they take up this much space"
+            options={STORAGE_LIMITS}
+            value={String(downloadSettings.limitGb)}
+            onSelect={v => { hapticSelection(); changeDownloads({ limitGb: Number(v) }); }}
           />
         </SettingsSection>
 

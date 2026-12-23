@@ -1,6 +1,7 @@
 // TrailerModal.tsx - Modal player for official YouTube trailers
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
+import { holdUpdateInstall } from 'streamkit/core/appUpdate.ts';
 import { useBackHandler } from 'streamkit/core/backStack.ts';
 import { useDialogFocus } from 'streamkit/ui/useDialogFocus.ts';
 import type { VideoTrailer } from '../services/tmdb.ts';
@@ -25,6 +26,8 @@ export const TrailerModal: React.FC<TrailerModalProps> = ({
   }, [onClose]);
 
   useBackHandler(trailer !== null, onClose);
+  // A downloaded app update waits for the trailer to close.
+  useEffect(() => (trailer ? holdUpdateInstall() : undefined), [trailer]);
   // Focus moves into the dialog, Tab stays in it, and it returns to the opener on close.
   const dialogRef = useDialogFocus<HTMLDivElement>(trailer !== null);
 

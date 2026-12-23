@@ -24,6 +24,9 @@ const NETWORK_STATE_PERMISSION = '<uses-permission android:name="android.permiss
 
 const INSTALL_PACKAGES_PERMISSION = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />';
 
+// Downloads run in a foreground service with a progress notification (MediaDownloadService.java).
+const DOWNLOAD_PERMISSIONS = ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'POST_NOTIFICATIONS'];
+
 export function patchManifest(xml) {
   if (xml.includes('android:name=".ExoPlayerActivity"')) return xml; // already patched
   const activity =
@@ -43,7 +46,10 @@ export function patchManifest(xml) {
     '            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>\n' +
     '            <meta-data android:name="android.appwidget.provider" android:resource="@xml/continue_watching_widget" />\n' +
     '        </receiver>\n';
-  let out = xml.replace('</application>', activity + widget + '    </application>');
+  const downloadService =
+    '        <service android:name=".MediaDownloadService" android:exported="false"' +
+    ' android:foregroundServiceType="dataSync" />\n';
+  let out = xml.replace('</application>', activity + widget + downloadService + '    </application>');
   // Lets downloads pause while offline and resume when a network returns.
   if (!out.includes('android.permission.ACCESS_NETWORK_STATE')) {
     out = out.includes('</manifest>')
@@ -53,6 +59,11 @@ export function patchManifest(xml) {
   // In-app updates: lets the app open Android's installer (AppUpdater.java checks the file first).
   if (!out.includes('android.permission.REQUEST_INSTALL_PACKAGES')) {
     out = out.replace('</manifest>', `    ${INSTALL_PACKAGES_PERMISSION}\n</manifest>`);
+  }
+  for (const name of DOWNLOAD_PERMISSIONS) {
+    if (!out.includes(`android.permission.${name}"`)) {
+      out = out.replace('</manifest>', `    <uses-permission android:name="android.permission.${name}" />\n</manifest>`);
+    }
   }
   // No Android backup: it would copy the cloud sign-in session and saved server logins off the phone.
   out = out.replace('android:allowBackup="true"', 'android:allowBackup="false"');

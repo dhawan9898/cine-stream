@@ -30,6 +30,15 @@ test('manifest gets the install permission once (in-app updates)', () => {
   assert.equal(patchManifest(out).match(/REQUEST_INSTALL_PACKAGES/g)?.length, 1);
 });
 
+test('manifest gets the download service and its permissions once', () => {
+  const out = patchManifest(patchManifest(manifest));
+  assert.equal(out.match(/MediaDownloadService/g)?.length, 1);
+  assert.match(out, /android:foregroundServiceType="dataSync"/);
+  for (const name of ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'POST_NOTIFICATIONS']) {
+    assert.equal(out.match(new RegExp(`android\\.permission\\.${name}"`, 'g'))?.length, 1, name);
+  }
+});
+
 test('manifest restricts cleartext traffic to network_security_config', () => {
   const out = patchManifest('<manifest>\n    <application android:usesCleartextTraffic="true">\n        <activity android:name=".MainActivity" />\n    </application>\n</manifest>');
   assert.match(out, /android:networkSecurityConfig="@xml\/network_security_config"/);

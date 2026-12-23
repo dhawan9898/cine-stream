@@ -2,9 +2,10 @@
 // position are kept), title/browse pages that slide over them, a floating
 // glass dock, and the player.
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, lazy, Suspense } from 'react';
-import { Home, Search, Library, Settings, DownloadCloud, X } from 'lucide-react';
+import { Home, Search, Library, Settings } from 'lucide-react';
 import { HomeScreen } from './pages/HomeScreen.tsx';
-import { checkForUpdate, fetchReleaseNotes, type UpdateInfo } from './services/updateService.ts';
+import { holdUpdateInstall } from 'streamkit/core/appUpdate.ts';
+import { checkForUpdate, fetchReleaseNotes, installUpdate, type UpdateInfo } from './services/updateService.ts';
 import { ErrorBoundary, ScreenBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
 import { Dock, type DockTab } from 'streamkit/ui/Dock.tsx';
 import type { MediaItem, EpisodeItem } from './services/tmdb.ts';
@@ -17,7 +18,7 @@ import { PosterFlight } from 'streamkit/ui/PosterFlight.tsx';
 import { forgetSharedOrigins, returnSharedTransition, startSharedTransition } from 'streamkit/core/sharedTransition.ts';
 import { rememberFocus, restoreFocus } from 'streamkit/core/pageFocus.ts';
 import { closePreview, getPreview, subscribePreview } from './services/previewService.ts';
-import { initDownloads, type DownloadRecord } from './services/downloadService.ts';
+import type { DownloadRecord } from './services/downloadService.ts';
 import { setStreamPlaying } from './providers/index.ts';
 import { GenreOnboarding } from 'streamkit/ui/GenreOnboarding.tsx';
 import { markOnboardingDone, onboardingDone, setPickedGenres } from 'streamkit/core/onboarding.ts';
@@ -38,6 +39,7 @@ const SettingsScreen = lazy(() => import('./pages/SettingsScreen.tsx').then(m =>
 const MediaDetailScreen = lazy(() => import('./pages/MediaDetailScreen.tsx').then(m => ({ default: m.MediaDetailScreen })));
 const BrowseScreen = lazy(() => import('./pages/BrowseScreen.tsx').then(m => ({ default: m.BrowseScreen })));
 const QuickPreview = lazy(() => import('./components/QuickPreview.tsx').then(m => ({ default: m.QuickPreview })));
+const UpdateBanner = lazy(() => import('streamkit/ui/UpdateBanner.tsx').then(m => ({ default: m.UpdateBanner })));
 const WhatsNewDialog = lazy(() => import('./components/WhatsNewDialog.tsx').then(m => ({ default: m.WhatsNewDialog })));
 const VideoPlayer = lazy(() => import('./components/VideoPlayer.tsx').then(m => ({ default: m.VideoPlayer })));
 
@@ -79,6 +81,8 @@ export const App: React.FC = () => {
   // While the player is open, progress saves don't re-render the screens beneath it.
   const playerOpen = activePlayer !== null;
   useEffect(() => { setPlaybackActive(playerOpen); setStreamPlaying(playerOpen); }, [playerOpen]);
+  // A downloaded app update waits for the video to close.
+  useEffect(() => (playerOpen ? holdUpdateInstall() : undefined), [playerOpen]);
 
   // Launch update check & What's new modal
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
@@ -131,7 +135,8 @@ export const App: React.FC = () => {
   };
 
   // Load saved downloads so a downloaded episode is found the moment it is played.
-  useEffect(() => { void initDownloads(); }, []);
+  // Loaded as its own chunk, so the first screen does not wait for it. Also carries on a queue left from last time.
+  useEffect(() => { void import('./services/downloadService.ts').then(m => m.initDownloads()).catch(() => undefined); }, []);
 
   // Enable Android TV & Keyboard Remote D-Pad spatial navigation
   useTvNavigation(true);
@@ -339,30 +344,14 @@ export const App: React.FC = () => {
         {/* Update available: a slim card above the dock on Home only, as in AniStream. It used to float
             over the top of every screen, covering the Home bar and the back button of title pages. */}
         {availableUpdate && showUpdateBanner && tab === 'home' && !covered && (
-          <div className="update-banner animate-fade-in" role="status">
-            <DownloadCloud size={20} color="var(--accent-primary)" style={{ flexShrink: 0 }} aria-hidden="true" />
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Update available: v{availableUpdate.version}{availableUpdate.prerelease ? ' (beta)' : ''}
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                See what's new and install it from Settings
-              </div>
-            </div>
-            <button
-              onClick={() => { setShowUpdateBanner(false); switchTab('settings'); }}
-              className="interactive update-banner-cta"
-            >
-              Update
-            </button>
-            <button
-              onClick={() => setShowUpdateBanner(false)}
-              className="interactive update-banner-close"
-              aria-label="Dismiss update notice"
-            >
-              <X size={18} />
-            </button>
-          </div>
+          <Suspense fallback={null}>
+            <UpdateBanner
+              update={availableUpdate}
+              install={installUpdate}
+              onDetails={() => switchTab('settings')}
+              onDismiss={() => setShowUpdateBanner(false)}
+            />
+          </Suspense>
         )}
 
         <main data-covered={layers.length > 0} style={{ flex: 1, position: 'relative', minHeight: 0, '--tab-dir': tabDir } as React.CSSProperties}>
