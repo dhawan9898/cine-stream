@@ -193,6 +193,8 @@ async function waitForPlayback(timeout = 45_000) {
     : `the player never opened (on screen: ${screenText().slice(0, 200)})`);
 }
 
+// Android 13 and later ask before the first download; the question would hold up the test.
+const allowNotices = () => sh(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS 2>/dev/null || true`);
 const oomLines = () => sh('logcat -d').split('\n').filter(l => /Throwing OutOfMemoryError/.test(l)).length;
 /** Memory errors raised by the old released version while it was being given data, not by the build under test. */
 let oldOom = 0;
@@ -552,6 +554,13 @@ async function newChecks() {
     await reset();
     const signIn = 'button[aria-label="Sign In"]';
     if (!(await page.eval(`!!document.querySelector('${signIn}')`))) throw new Error('no Sign In button on Home: this build may have no accounts set up');
+    // Start clean: the upgrades before this left their own data behind.
+    adb(['uninstall', PKG]);
+    adb(['install', 'apks/current.apk']);
+    allowNotices();
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
     const had = await seed();
     await start({ fresh: true });
     await dismissFirstRun();
@@ -606,17 +615,29 @@ async function newChecks() {
     await sleep(2000);
     key('KEYCODE_MEDIA_PAUSE');
     await sleep(2000);
-    if (!(await tapSystem(/^audio/i, 8_000))) {
-      sh('input tap 300 300');
-      await sleep(1500);
-      if (!(await tapSystem(/^audio/i, 8_000))) throw new Error(`no audio button: ${screenText().slice(0, 300)}`);
-    }
-    await sleep(2000);
-    shot('audio-panel');
-    const text = screenText();
-    if (!/source says Telugu/i.test(text) || !/file says Hindi/i.test(text)) throw new Error(`the panel reads: ${text.slice(0, 400)}`);
+    // The line is in the Quality panel ("Stream details") in both apps; CineStream also has it under Audio.
+    const read = async (button, name) => {
+      if (!(await tapSystem(button, 8_000))) {
+        sh('input tap 300 300');
+        await sleep(1500);
+        if (!(await tapSystem(button, 8_000))) throw new Error(`no ${name} button: ${screenText().slice(0, 300)}`);
+      }
+      await sleep(2000);
+      shot(`${name}-panel`);
+      const text = screenText();
+      await back();
+      await sleep(1000);
+      return text;
+    };
+    const audio = await read(/^audio/i, 'audio');
+    const quality = await read(/^quality/i, 'quality');
+    const said = CINE ? 'Telugu' : 'Japanese';
+    const both = new RegExp(`source says ${said}.*file says Hindi`, 'i');
+    const report = `Audio panel: ${audio.slice(0, 250)} || Quality panel: ${quality.slice(0, 250)}`;
+    if (!both.test(quality) || (CINE && !both.test(audio))) throw new Error(report);
+    const text = report;
     await closePlayer();
-    return text.slice(0, 300);
+    return text;
   });
 
   if (CINE) await step('page.1', 'a page with no video: one other server is tried, then a message offers to try again', async () => {
@@ -706,10 +727,18 @@ async function player() {
   await step('player.7', 'a stream that fails says so and offers to try again', async () => {
     await reset();
     await playClip('missing.m3u8');
-    await sleep(45_000); // the player first looks for another server, and gives that 30 s
-    const text = playerUp() ? screenText() : '';
+    // The player first looks for another server, and gives that 30 s.
+    const from = Date.now();
+    let text = '';
+    while (Date.now() - from < 90_000) {
+      await sleep(5000);
+      if (!playerUp()) break;
+      text = screenText();
+      if (/try again|retry/i.test(text)) break;
+    }
+    const seconds = Math.round((Date.now() - from) / 1000);
     shot('player-failed-stream');
-    const report = playerUp() ? `the player shows: ${text.slice(0, 300)}` : 'the player closed itself';
+    const report = playerUp() ? `after ${seconds} s the player shows: ${text.slice(0, 300)}` : 'the player closed itself';
     if (NEW && !/try again|retry/i.test(text)) throw new Error(report);
     await closePlayer();
     return report;
@@ -984,10 +1013,37 @@ async function downloads() {
 
 async function updates() {
   const apkName = v => `${target.apk}-v${v}.apk`;
+  // The Android 12 image's 2021 WebView draws some tabs black, in the released versions too, so the screens
+  // cannot be driven there. What that run is for, whether the old signing key is accepted and data survives,
+  // is checked without them.
+  const upgradeUnseen = async (from, to) => {
+    adb(['uninstall', PKG]);
+    adb(['install', from]);
+    await start();
+    await sleep(8000);
+    await page.eval(`(localStorage.setItem('devicetest_marker', 'kept'), true)`);
+    await sleep(8000); // the page saves to disk a few seconds later
+    sh(`am force-stop ${PKG}`);
+    adb(['install', '-r', to]);
+    for (const run of ['first', 'second']) {
+      await start({ fresh: true });
+      await sleep(8000);
+      if ((await page.eval(`localStorage.getItem('devicetest_marker')`)) !== 'kept') throw new Error(`saved data was lost (${run} start)`);
+    }
+    await dismissFirstRun().catch(() => undefined);
+    for (const tab of ['Home', 'Search', 'Settings']) {
+      await page.tap(...nav(tab));
+      await sleep(3000);
+      shot(`android12-${installedVersion(PKG).name}-${tab}`);
+    }
+    return `installed over it (the old key is accepted), now ${installedVersion(PKG).name}; saved data kept across two starts`;
+  };
   const upgrade = async (from, to) => {
+    if (Page.clickInPage) return upgradeUnseen(from, to);
     const oomBefore = oomLines();
     adb(['uninstall', PKG]);
     adb(['install', from]);
+    allowNotices();
     await start();
     await dismissFirstRun();
     await waitForHome();

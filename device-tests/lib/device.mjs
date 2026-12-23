@@ -71,6 +71,7 @@ export async function tapSystem(pattern, timeout = 20_000) {
 
 /** Text of everything on screen that the system can read. */
 export function screenText() {
-  sh('uiautomator dump /sdcard/ui.xml');
+  // A dump fails while the screen keeps moving; without this the one before it would be read again.
+  sh('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml');
   return [...sh('cat /sdcard/ui.xml').matchAll(/ (?:text|content-desc)="([^"]+)"/g)].map(m => m[1]).join(' | ');
 }
