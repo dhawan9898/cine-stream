@@ -6,6 +6,7 @@ import {
   getTopRatedMovies,
   getTopRatedTV,
   getTrending,
+  getPersonTitles,
   getOnTheAirTV,
   type MediaItem
 } from './tmdb.ts';
@@ -24,6 +25,8 @@ export interface BrowseSource {
   // Present for category pages only: lets the Categories switcher highlight
   // it and enables the sort chips.
   category?: { key: string; filter: 'all' | 'movie' | 'tv' };
+  // A set list (a person's titles): the genre chips, which look up the catalogue, are left out.
+  fixed?: boolean;
   load: (page: number, sortBy: SortBy) => Promise<MediaItem[]>;
 }
 
@@ -34,3 +37,20 @@ export const ON_THE_AIR: BrowseSource = { key: 'on-the-air', title: 'New Episode
 export const TOP_RATED_TV: BrowseSource = { key: 'top-rated-tv', title: 'Top Rated TV Shows', load: getTopRatedTV };
 // Trending has a single page; later pages are empty so Browse stops paging.
 export const TRENDING_ALL: BrowseSource = { key: 'trending-all', title: 'Trending Now', load: page => (page > 1 ? Promise.resolve([]) : getTrending('all', 'week')) };
+
+/** Films and shows of one person, from Search or a title page's cast. */
+export function personSource(person: { id: number; name: string }): BrowseSource {
+  return {
+    key: `person-${person.id}`,
+    title: person.name,
+    fixed: true,
+    load: async (page, sortBy) => {
+      if (page > 1) return [];
+      const items = [...await getPersonTitles(person.id)];
+      // Already in order of popularity; a few votes cannot top the rated list.
+      if (sortBy === 'vote_average.desc') items.sort((a, b) => ((b.voteCount ?? 0) >= 50 ? b.voteAverage : 0) - ((a.voteCount ?? 0) >= 50 ? a.voteAverage : 0));
+      if (sortBy === 'primary_release_date.desc') items.sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
+      return items;
+    }
+  };
+}

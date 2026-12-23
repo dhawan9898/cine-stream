@@ -8,7 +8,7 @@ import { checkForUpdate, fetchReleaseNotes, type UpdateInfo } from './services/u
 import { ErrorBoundary, ScreenBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
 import { Dock, type DockTab } from 'streamkit/ui/Dock.tsx';
 import type { MediaItem, EpisodeItem } from './services/tmdb.ts';
-import type { BrowseSource } from './services/browseSources.ts';
+import { personSource, type BrowseSource } from './services/browseSources.ts';
 import { getMediaWatchHistory, getWatchHistory, setPlaybackActive } from './services/historyService.ts';
 import { getSavedTheme, applyTheme } from './services/themeService.ts';
 import { handleLayerBack } from 'streamkit/core/backStack.ts';
@@ -218,6 +218,9 @@ export const App: React.FC = () => {
     pushLayer({ kind: 'browse', source });
   }, [pushLayer]);
 
+  // A person's titles. From a title page it stacks on top, so Back returns to the title.
+  const openPerson = useCallback((person: { id: number; name: string }) => openSource(personSource(person)), [openSource]);
+
   const closeTopLayer = useCallback(() => {
     if (window.history.state?.screen === 'layer') window.history.back();
     else dropLayers(layersRef.current.length - 1);
@@ -305,6 +308,7 @@ export const App: React.FC = () => {
           onBack={leaving ? () => undefined : closeTopLayer}
           onPlay={leaving ? () => undefined : handlePlayMedia}
           onSelectMedia={leaving ? () => undefined : openDetails}
+          onOpenPerson={leaving ? () => undefined : openPerson}
         />
       ) : (
         <BrowseScreen
@@ -386,6 +390,7 @@ export const App: React.FC = () => {
               active={tab === 'search' && !covered}
               onBack={() => switchTab('home')}
               onSelectMedia={openDetails}
+              onOpenPerson={openPerson}
             />
           ))}
           {pane('library', <LibraryScreen onPlayMedia={handlePlayMedia} onSelectMedia={openDetails} onPlayDownload={handlePlayDownload} onBrowse={() => switchTab('home')} />)}
