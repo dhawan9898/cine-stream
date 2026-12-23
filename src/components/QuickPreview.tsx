@@ -104,26 +104,25 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ media, onClose, onPl
           </div>
 
           <div style={{ display: 'flex', gap: '10px', marginBottom: '16px' }}>
-            <button onClick={() => { onClose(); onPlay(media); }} className="interactive hero-play">
-              <Play size={18} fill="#000" /><span>Play</span>
+            <button onClick={() => { onClose(); onPlay(media); }} className="interactive btn-light preview-play">
+              <Play size={18} fill="currentColor" /><span>Play</span>
             </button>
             <button
               onClick={() => toggleBookmark(media)}
-              className="interactive glass-pill hero-list"
+              className="interactive btn-ghost round"
               aria-pressed={saved}
               aria-label={saved ? 'Remove from My List' : 'Add to My List'}
               style={{ color: 'var(--text-primary)' }}
             >
               {saved ? <Check size={18} /> : <Plus size={18} />}
-              <span>My List</span>
             </button>
-            <button onClick={() => { onClose(); onOpenDetails(media); }} className="interactive glass-pill hero-list" aria-label="More info" style={{ color: 'var(--text-primary)' }}>
+            <button onClick={() => { onClose(); onOpenDetails(media); }} className="interactive btn-ghost round" aria-label="More info" style={{ color: 'var(--text-primary)' }}>
               <Info size={18} />
             </button>
             {/* Never suggested again in the personal rails (Because You Watched, Top Picks). */}
             <button
               onClick={() => { dismiss(NOT_INTERESTED_KEY, `${media.mediaType}-${media.id}`); onClose(); }}
-              className="interactive glass-pill hero-list"
+              className="interactive btn-ghost round"
               aria-label="Not interested: stop suggesting this"
               title="Not interested"
               style={{ color: 'var(--text-primary)' }}

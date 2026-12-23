@@ -4,6 +4,9 @@ import { useEffect } from 'react';
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [role="button"], a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]';
 
+// How much a step up or down counts against a step sideways.
+const ROW_WEIGHT = 8;
+
 function getActiveScopes(): ParentNode[] {
   // 1. Topmost modal or dialog if open
   const modals = Array.from(document.querySelectorAll<HTMLElement>('[data-modal-root="true"]'));
@@ -78,15 +81,22 @@ export function useTvNavigation(enabled = true) {
 
         let isCandidate = false;
         let dist = 0;
+        // Up and down go to the nearest row first, then to the closest thing in it, and never to
+        // something scrolled out of its row's view (the next featured title's buttons).
+        const vertical = e.code === 'ArrowUp' || e.code === 'ArrowDown';
+        const centre = rect.left + rect.width / 2;
+        if (vertical && (centre < 0 || centre > window.innerWidth)) return;
+        // The bar on the left edge is beside the page: up and down stay on their side of it.
+        if (vertical && !!el.closest('.dock-wrap.rail') !== !!activeEl.closest('.dock-wrap.rail')) return;
 
         switch (e.code) {
           case 'ArrowUp':
             isCandidate = rect.bottom <= activeRect.top + 10;
-            dist = Math.abs(rect.left - activeRect.left) + Math.abs(activeRect.top - rect.bottom);
+            dist = Math.abs(rect.left - activeRect.left) + ROW_WEIGHT * Math.abs(activeRect.top - rect.bottom);
             break;
           case 'ArrowDown':
             isCandidate = rect.top >= activeRect.bottom - 10;
-            dist = Math.abs(rect.left - activeRect.left) + Math.abs(rect.top - activeRect.bottom);
+            dist = Math.abs(rect.left - activeRect.left) + ROW_WEIGHT * Math.abs(rect.top - activeRect.bottom);
             break;
           case 'ArrowLeft':
             isCandidate = rect.right <= activeRect.left + 10;

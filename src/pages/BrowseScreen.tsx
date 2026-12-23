@@ -236,27 +236,16 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
   return (
     <div onScroll={handleScroll} className="screen-scroll" style={{ paddingBottom: '110px' }}>
       {/* Sticky Header with Title and Categories Button */}
-      <div style={{
-        position: 'sticky',
-        top: 0,
-        zIndex: 30,
-        backgroundColor: 'var(--bg-main)',
-        padding: 'calc(var(--safe-top) + 12px) 16px 10px 16px',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '12px',
-        borderBottom: '1px solid var(--border-subtle)'
-      }}>
+      <div className="screen-bar">
         <button
           onClick={() => { hapticLight(); onBack(); }}
-          className="interactive glass-pill"
+          className="interactive btn-ghost round"
           aria-label="Back"
-          style={{ width: '40px', height: '40px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-primary)', flexShrink: 0 }}
         >
           <ArrowLeft size={20} />
         </button>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <h1 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <h1 className="screen-title browse-title">
             {displayTitle}
           </h1>
           {selectedGenreKey !== 'all' && (
@@ -270,8 +259,7 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
         <button
           onClick={() => { hapticLight(); setPickerOpen(true); }}
           aria-label="Sort"
-          className="interactive glass-pill"
-          style={{ padding: '7px 12px', borderRadius: 'var(--radius-full)', display: 'flex', alignItems: 'center', gap: '5px', color: 'var(--text-primary)', fontSize: '12px', fontWeight: 600, flexShrink: 0 }}
+          className="interactive btn-ghost sort-btn"
         >
           <ArrowUpDown size={14} />
           <span>{SORT_OPTIONS.find(o => o.id === sortBy)?.label ?? 'Sort'}</span>

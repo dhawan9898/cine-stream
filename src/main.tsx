@@ -6,6 +6,7 @@ import 'streamkit/styles/fonts.css';
 import 'streamkit/styles/dock.css'
 import 'streamkit/styles/shared.css';
 import './index.css';
+import 'streamkit/styles/stage.css';
 import { applyGlassStyle, getGlassStyle } from './services/glassService.ts';
 import { startCloudSync } from './services/cloudAccount.ts';
 import { startErrorCapture } from './services/errorCapture.ts';
