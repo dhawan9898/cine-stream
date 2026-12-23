@@ -521,6 +521,50 @@ async function phone() {
     await page.waitFor(`[...document.images].filter(i => i.complete && i.naturalWidth > 1).length >= 4`, 45_000, 'posters after reconnecting');
   });
 
+  await step('offline.3', 'offline on an upright phone, the "You\'re offline" bar leaves the tabs and buttons free', async () => {
+    await reset();
+    const banner = `[...document.querySelectorAll('[role="status"]')].find(e => /offline/i.test(e.innerText))`;
+    const covered = [];
+    const free = async (selector, what, pattern) => {
+      const shown = await page.eval(`(() => { const re = ${pattern ? String(pattern) : 'null'};
+        const el = [...document.querySelectorAll('${selector}')].find(e => !re || re.test(__t.label(e)));
+        return !!el && __t.shown(el); })()`);
+      if (!shown) covered.push(what);
+      return shown;
+    };
+    const tabs = `${activePane} [role="tab"], ${activePane} button.seg-pill`;
+    const selected = () => page.eval(`[...document.querySelectorAll('${tabs}')].find(e => e.getAttribute('aria-selected') === 'true' || e.classList.contains('active'))?.innerText.trim() || ''`);
+    try {
+      offline(true);
+      await page.waitFor(`!!${banner}`, 20_000, 'the offline bar');
+      for (const name of ['Home', 'Search', 'Library', 'Settings']) {
+        if (!(await free('nav[aria-label="Main"] button', `the ${name} button in the bottom bar`, new RegExp(`^${name}\\b`, 'i')))) continue;
+        await goTab(name);
+        if (name === 'Home' || name === 'Settings') await free(`${activePane} button[aria-label="Sign In"]`, `the account button on ${name}`);
+        if (name === 'Search') await free(`${activePane} input`, 'the search box');
+        if (name !== 'Library') continue;
+        for (const tab of ['My List', 'Downloads', 'History']) {
+          if (!(await free(tabs, `the ${tab} tab`, new RegExp(`^${tab}`)))) continue;
+          await page.tap(tabs, new RegExp(`^${tab}`));
+          await sleep(800);
+          if (!(await selected()).startsWith(tab)) covered.push(`the ${tab} tab (pressed, not selected)`);
+        }
+        shot('offline-library');
+        const button = '[role="status"] button';
+        if (await free(button, "the bar's Downloads button", /^Downloads$/)) {
+          await page.tap(button, /^Downloads$/);
+          await sleep(1200);
+          if (!(await selected()).startsWith('Downloads')) covered.push("the bar's Downloads button (pressed, Downloads not shown)");
+        }
+      }
+      if (covered.length) throw new Error(`cannot be pressed: ${covered.join(', ')}`);
+      return 'bottom bar, account button, search box, the three Library tabs and the bar\'s Downloads button all press';
+    } finally {
+      offline(false);
+      await sleep(6000);
+    }
+  });
+
   await step('monkey.1', '600 random taps and swipes', async () => {
     await reset();
     const out = sh(`monkey -p ${PKG} --pct-syskeys 0 --pct-appswitch 3 --throttle 120 -s 7 600`);
@@ -965,7 +1009,8 @@ async function player() {
           .sort((a, c) => (c[2] - c[0]) - (a[2] - a[0]))[0];
       };
       let b = bar();
-      if (!b) { sh('input tap 300 300'); await sleep(700); b = bar(); }
+      // The screen reader can miss a busy player, so it gets a few goes (a tap shows the controls).
+      for (let go = 0; go < 4 && !b; go++) { sh('input tap 300 300'); await sleep(1200); b = bar(); }
       if (!b) throw new Error(`no seek bar on screen: ${screenText().slice(0, 200)}`);
       const y = (b[1] + b[3]) / 2;
       const before = mediaSession(PKG)?.position ?? 0;

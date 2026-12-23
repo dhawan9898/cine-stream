@@ -22,13 +22,16 @@ on:
         type: choice
         options: [full, short]
         default: full
+      phone_checks:
+        description: Only these phone checks, plus both TVs (ids from run.mjs, comma separated)
+        type: string
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-anistream-short
+  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-offline-bar
   cancel-in-progress: true
 
 jobs:
@@ -39,12 +42,13 @@ jobs:
     steps:
       - id: m
         env:
-          CINE_RUN: ${{ inputs.cine_run }}
-          ANISTREAM_RUN: ${{ inputs.anistream_run || '51426475890' }}
+          CINE_RUN: ${{ inputs.cine_run || '51430917071' }}
+          ANISTREAM_RUN: ${{ inputs.anistream_run || '51430948654' }}
           SUITE: ${{ inputs.suite || 'short' }}
+          PHONE_CHECKS: ${{ inputs.phone_checks || 'install,launch,offline,update.1,player.1,player.9,player.11,player.12,film,sync' }}
         run: |
           node <<'JS'
-          const { CINE_RUN, ANISTREAM_RUN, SUITE } = process.env;
+          const { CINE_RUN, ANISTREAM_RUN, SUITE, PHONE_CHECKS } = process.env;
           const image = (form, api, target = 'google_apis', arch = 'x86_64', profile = 'pixel_6') => ({ form, api, target, arch, profile, only: '' });
           const phone = image('phone', '35');
           const tv = { ...image('tv', '35', 'google_apis', 'x86_64', 'tv_1080p'), only: 'install,launch,tv,memory' };
@@ -63,7 +67,8 @@ jobs:
           for (const [app, run] of [['cine', CINE_RUN], ['anistream', ANISTREAM_RUN]]) {
             if (!run) continue;
             if (!/^\d+$/.test(run)) throw new Error(`${app}_run must be a run number, not "${run}"`);
-            include.push(...[...devices, ...oldest[app].map(api => image('old', api))].map(d => ({ app, run, ...d })));
+            const run_on = PHONE_CHECKS ? [{ ...phone, only: PHONE_CHECKS.replace(/[^\w.,-]/g, '') }, tv, atv] : [...devices, ...oldest[app].map(api => image('old', api))];
+            include.push(...run_on.map(d => ({ app, run, ...d })));
           }
           if (!include.length) throw new Error('give cine_run, anistream_run or both');
           require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
