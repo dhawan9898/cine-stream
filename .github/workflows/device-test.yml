@@ -40,7 +40,7 @@ jobs:
       - id: m
         env:
           CINE_RUN: ${{ inputs.cine_run || '51425713105' }}
-          ANISTREAM_RUN: ${{ inputs.anistream_run || '51403898271' }}
+          ANISTREAM_RUN: ${{ inputs.anistream_run || '51425902735' }}
           SUITE: ${{ inputs.suite || 'full' }}
         run: |
           node <<'JS'
@@ -53,7 +53,7 @@ jobs:
             ? [{ ...phone, only: 'install,launch,home,player,update,memory' }, tv, atv]
             : [phone,
               // The newest Android, and Android 12, where an update is still checked against the old signing key.
-              { ...image('phone', '37.0'), only: 'install,launch,home,player,update,memory' },
+              image('phone', '37.0'),
               { ...image('phone', '31'), only: 'install,launch,update.1' },
               // The oldest Android both apps are meant for. Its WebView is too old for the screens.
               image('old', '26'),
@@ -178,6 +178,8 @@ jobs:
           arch: ${{ matrix.arch }}
           profile: ${{ matrix.profile }}
           cores: 4
+          # The newest image refuses an install for lack of space with the default disk.
+          disk-size: 8G
           ram-size: 3072M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot

@@ -241,7 +241,10 @@ function serveClips() {
       Readable.from((function* () { for (let i = 0; i < 150; i++) yield block; })()).on('error', () => undefined).pipe(res);
       return;
     }
-    const file = join('clip', normalize(new URL(req.url, 'http://x').pathname).replace(/^(\.\.[/\\])+/, ''));
+    // /slow/... is the same stream with each piece held back, so a download is still running when the app is closed.
+    const slow = req.url.startsWith('/slow/');
+    const asked = slow ? req.url.slice(5) : req.url;
+    const file = join('clip', normalize(new URL(asked, 'http://x').pathname).replace(/^(\.\.[/\\])+/, ''));
     let size;
     try { size = statSync(file).size; } catch { res.writeHead(404).end(); return; }
     const range = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
@@ -253,7 +256,7 @@ function serveClips() {
       'Accept-Ranges': 'bytes',
       ...(range ? { 'Content-Range': `bytes ${from}-${to}/${size}` } : {})
     });
-    createReadStream(file, { start: from, end: to }).pipe(res);
+    setTimeout(() => createReadStream(file, { start: from, end: to }).pipe(res), slow && file.endsWith('.ts') ? 3000 : 0);
   }).listen(8000, '0.0.0.0');
 }
 
@@ -530,6 +533,7 @@ async function phone() {
   await updates();
   await featureChecks();
   await catalogueChecks();
+  await deviceChecks();
 }
 
 // ---- offline accounts, audio languages, catalogue features --------------------------------------------------------
@@ -564,8 +568,11 @@ async function featureChecks() {
     try {
       offline(true);
       await sleep(4000);
-      // Clicked inside the page: offline, the "You're offline" bar lies over the button.
-      await page.eval(`(document.querySelector('${activePane} ${signIn}').click(), true)`);
+      // The "You're offline" bar must leave the button free. If it does not, that fails the check, and the
+      // rest still runs by clicking inside the page.
+      const free = await page.eval(`__t.shown(document.querySelector('${activePane} ${signIn}'))`);
+      if (free) await page.tap(`${activePane} ${signIn}`);
+      else await page.eval(`(document.querySelector('${activePane} ${signIn}').click(), true)`);
       await sleep(1500);
       shot('account-panel-offline');
       if (!(await page.eval(`!!document.querySelector('${modal} input[type="email"]')`))) await page.tap(`${modal} button`, /^Sign In$/i);
@@ -591,7 +598,8 @@ async function featureChecks() {
       await kept(had, 'offline');
       const report = `sign in: "${a.said}" after ${a.seconds} s; Sync now: "${b.said}" after ${b.seconds} s; still signed in: ${signedIn}`;
       if (a.seconds > 17 || b.seconds > 17 || !signedIn) throw new Error(report);
-      return `${report}; list, history and settings still there`;
+      if (!free) throw new Error(`the "You're offline" bar covers the account button; otherwise: ${report}`);
+      return `${report}; the account button stays free under the offline bar; list, history and settings still there`;
     } catch (e) {
       shot('sync-failed'); // before the app is closed below
       throw e;
@@ -649,6 +657,100 @@ async function featureChecks() {
     if (asked.length !== 2 || !/try again/i.test(text) || !/try another server/i.test(text)) throw new Error(report);
     await closePlayer();
     return report;
+  });
+}
+
+// ---- screens, the home-screen widget, and a download with the app closed ---------------------------------
+
+async function deviceChecks() {
+  const query = CINE ? 'his girl friday' : 'frieren';
+  const pattern = CINE ? '/his girl friday/i' : '/frieren/i';
+
+  // For a person to look at: nothing may sit under the status bar or the navigation buttons.
+  await step('bars.1', 'screens with gesture and with three-button navigation (see the screenshots)', async () => {
+    const seen = [];
+    for (const mode of ['gestural', 'threebutton']) {
+      sh(`cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.${mode} 2>&1; true`);
+      await sleep(8000);
+      await reset();
+      for (const name of ['Home', 'Search', 'Library', 'Settings']) { await goTab(name); shot(`bars-${mode}-${name}`); }
+      sh('input swipe 540 1800 540 300 300; input swipe 540 1800 540 300 300');
+      await sleep(2000);
+      shot(`bars-${mode}-Settings-end`);
+      await searchFor(query);
+      await openResult(pattern);
+      shot(`bars-${mode}-title`);
+      seen.push(mode);
+    }
+    sh('cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural 2>&1; true');
+    await sleep(5000);
+    return `screenshots taken with ${seen.join(' and ')} navigation`;
+  });
+
+  await step('download.closed', 'a download goes on with the app swiped away, and finishes', async () => {
+    await reset();
+    allowNotices();
+    const id = 'device-test-closed';
+    const state = () => page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads.find(d => d.id === '${id}') || null)`, 30_000);
+    await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.start({ id: '${id}', url: 'http://10.0.2.2:8000/slow/360/index.m3u8', maxHeight: 720, subtitles: [] }).then(() => true)`, 60_000);
+    await sleep(10_000);
+    const before = await state();
+    key('KEYCODE_APP_SWITCH');
+    await sleep(2500);
+    sh('input swipe 540 1200 540 100 200');
+    await sleep(30_000);
+    shot('swiped-away');
+    const alive = !!pid(PKG);
+    const foreground = services();
+    await start();
+    await dismissFirstRun();
+    let now = await state();
+    const away = now;
+    const end = Date.now() + 240_000;
+    while (now && Math.round(now.percent) < 100 && Date.now() < end) { await sleep(5000); now = await state(); }
+    const report = `before ${JSON.stringify(before)}; after 30 s away ${JSON.stringify(away)} (process ${alive ? 'alive' : 'gone'}, foreground services ${foreground}); at the end ${JSON.stringify(now)}`;
+    await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.remove({ id: '${id}' }).then(() => true)`).catch(() => undefined);
+    if (!before || !away || away.percent <= before.percent || !now || Math.round(now.percent) < 100) throw new Error(report);
+    return report;
+  });
+
+  await step('widget.1', 'the home-screen widget can be placed, lists what was watched and opens it', async () => {
+    if (!sh(`dumpsys package ${PKG}`).includes('ContinueWatchingWidget')) return { skip: 'this app has no widget' };
+    await reset();
+    const entries = [1, 2, 3].map(i => ({ animeId: `devicetest-${i}`, animeTitle: seededTitle(i), poster: '', episodeId: String(i), episodeNumber: String(i), currentTime: 600, duration: 1400, updatedAt: Date.now() - i * 60_000, mode: 'sub' }));
+    await page.eval(`window.Capacitor.Plugins.Preferences.set({ key: 'anistream_watch_history', value: ${JSON.stringify(JSON.stringify(entries))} }).then(() => true)`);
+    key('KEYCODE_HOME');
+    await sleep(3000);
+    sh('input swipe 540 900 540 900 1500');
+    if (!(await tapSystem(/^Widgets$/i, 15_000))) throw new Error(`no Widgets entry after a long press: ${screenText().slice(0, 200)}`);
+    await sleep(3000);
+    let found = false;
+    for (let i = 0; i < 15 && !(found = !!(await tapSystem(/^AniStream$/i, 1000))); i++) { sh('input swipe 540 1900 540 900 400'); await sleep(1000); }
+    if (!found) throw new Error(`AniStream is not in the widget list: ${screenText().slice(0, 300)}`);
+    await sleep(3000);
+    const cell = () => {
+      sh('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml');
+      const node = (sh('cat /sdcard/ui.xml').match(/<node [^>]*>/g) || []).find(n => /(text|content-desc)="[^"]*Continue watching/i.test(n));
+      const b = node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+      return b ? { x: (+b[1] + +b[3]) / 2, top: +b[2] } : null;
+    };
+    let at = cell();
+    if (!at || at.top > 2100) { sh('input swipe 540 1800 540 1100 600'); await sleep(2000); at = cell(); }
+    shot('widget-list');
+    if (!at) throw new Error(`no "Continue watching" widget under AniStream: ${screenText().slice(0, 300)}`);
+    sh(`input draganddrop ${at.x} ${Math.max(200, at.top - 120)} 540 700 2000`);
+    await sleep(6000);
+    shot('widget-placed');
+    const placed = (sh('dumpsys appwidget').split(/\nWidgets:/)[1] || '').split(/\nHosts:/)[0].includes(`${PKG}/`);
+    if (!placed) throw new Error(`the widget was not placed: ${screenText().slice(0, 300)}`);
+    if (!(await tapSystem(new RegExp(seededTitle(1)), 15_000))) throw new Error(`the widget does not list the history: ${screenText().slice(0, 300)}`);
+    await sleep(8000);
+    shot('widget-opened');
+    if (!resumedActivity().startsWith(PKG)) throw new Error('tapping the widget did not open the app');
+    await attach();
+    const opened = await page.eval(`(document.querySelector('.overlay:not(.leaving)')?.innerText || '').replace(/\\s+/g, ' ').slice(0, 120)`);
+    if (!opened.includes(seededTitle(1))) throw new Error(`the app opened but not the show's page: "${opened}"`);
+    return 'placed from the widget list, showed the history, and opened the show';
   });
 }
 
@@ -1401,8 +1503,9 @@ async function atv() {
 // ---- an old Android: the web page there depends on a WebView nobody has, so only the native player ------
 
 async function old() {
-  await step('old.1', `install ${target.version} on an old Android`, async () => {
-    adb(['install', 'apks/current.apk']);
+  await step('old.1', `${target.previous} installs on the oldest Android and ${target.version} installs over it`, async () => {
+    adb(['install', 'apks/previous.apk']);
+    adb(['install', '-r', 'apks/current.apk']);
     return installedVersion(PKG).name;
   });
   await step('old.2', 'the app opens (this image has a 2016 WebView; a real phone has a newer one)', async () => {
