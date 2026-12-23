@@ -467,6 +467,18 @@ async function phone() {
       await closePlayer();
       return `playing about ${wait} s after Resume; ${moved}`;
     });
+    await step('film.4', 'a second public domain film is found and plays', async () => {
+      await reset();
+      await searchFor('night of the living dead');
+      await openResult('/night of the living dead/i');
+      const t = Date.now();
+      await page.tap('.overlay:not(.leaving) button', /^(Play|Resume|Rewatch)/);
+      await waitForPlayback(90_000);
+      const wait = Math.round((Date.now() - t) / 1000);
+      const moved = await positionAdvances(5);
+      await closePlayer();
+      return `playing about ${wait} s after Play; ${moved}`;
+    });
   }
 
   await step('offline.1', 'starting with no network shows a message, not a blank screen', async () => {
@@ -1190,6 +1202,11 @@ console.log(device);
 
 try {
   await ({ phone, tv, atv, old })[FORM]();
+  if (FORM !== 'old') await step('memory.2', 'no memory errors during the whole run', async () => {
+    const n = sh('logcat -d').split('\n').filter(l => /Throwing OutOfMemoryError/.test(l)).length;
+    if (n) throw new Error(`${n} memory errors (see the report)`);
+    return 'none';
+  });
 } catch (e) {
   results.push({ id: 'harness', name: 'the test run itself', status: 'fail', detail: e.stack?.slice(0, 800) ?? String(e), errors: [], seconds: 0 });
   console.log(e);

@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: device-tests-${{ github.ref }}
+  group: device-tests-${{ github.ref }}-round2
   cancel-in-progress: true
 
 jobs:
@@ -123,15 +123,12 @@ jobs:
       fail-fast: false
       matrix:
         app: [cine, anistream]
-        form: [phone, tv, atv, old]
-        build: [stable, next]
-        # The released versions were run in full once; only CineStream on a phone is repeated, to find
-        # what runs it out of memory. Widen this again when the betas are out.
+        form: [phone, tv, old]
+        build: [next]
+        # The second round: the memory fix on CineStream, and a short pass over both on a phone.
         exclude:
-          - { build: stable, form: tv }
-          - { build: stable, form: atv }
-          - { build: stable, form: old }
-          - { build: stable, app: anistream }
+          - { app: anistream, form: tv }
+          - { app: anistream, form: old }
         include:
           - form: phone
             api: 35
@@ -143,12 +140,6 @@ jobs:
             api: 35
             target: google_apis
             arch: x86_64
-            profile: tv_1080p
-          # A real Android TV image: does it install, show on the home screen and start.
-          - form: atv
-            api: 34
-            target: android-tv
-            arch: x86
             profile: tv_1080p
           # The oldest Android the apps allow (7.0): does the release build's player run.
           - form: old
