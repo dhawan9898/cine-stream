@@ -124,7 +124,7 @@ const LazyRail: React.FC<{
     if (!near) return;
     let cancelled = false;
     source.load(1, 'popularity.desc')
-      .then(list => { if (!cancelled) { setItems(list); warmStreams(list, 3); } })
+      .then(list => { if (!cancelled) { setItems(list); } })
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
   }, [near, source]);
@@ -170,7 +170,7 @@ const BecauseYouWatched: React.FC<{ seed: WatchHistoryItem; watched: Set<string>
   useEffect(() => {
     let cancelled = false;
     getRecommendations(seed.id, seed.type)
-      .then(list => { if (!cancelled) { setLoaded({ key: `${seed.type}-${seed.id}`, items: list }); warmStreams(list, 3); } })
+      .then(list => { if (!cancelled) { setLoaded({ key: `${seed.type}-${seed.id}`, items: list }); } })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [seed.id, seed.type]);
@@ -319,7 +319,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
           setTrending(items);
           setTrendingError(false);
           items.slice(0, 3).forEach(m => prefetchStream({ id: m.id, type: m.mediaType, title: m.title }, { priority: Priority.FOCUS }));
-          warmStreams(items, 6);
         }
       })
       .catch(() => { if (!cancelled) setTrendingError(true); });
