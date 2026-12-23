@@ -1,0 +1,4 @@
+{
+  "cine": { "repo": "dhawan9898/cine-stream", "pkg": "com.cinehype.stream", "apk": "CineStream" },
+  "anistream": { "repo": "dhawan9898/Anistream", "pkg": "com.anicli.stream", "apk": "AniStream" }
+}
