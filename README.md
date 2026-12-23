@@ -32,6 +32,7 @@ Inspired by the native architecture and fluid UI of [Anistream](../Anistream), C
   - **Browser Web Player (`WebPlayer.tsx`)**: Built on `hls.js` with Screen Wake Lock, automatic MSE/audio-codec recovery, double-tap seek, right-half vertical volume swipe, playback speed control, screen lock, and Netflix-style post-play countdown.
 - **Interactive Season & Episode Navigator**: Browse all seasons and episodes with thumbnails, runtimes, and plot synopses, or switch episodes directly inside the player.
 - **Free films on YouTube**: Title pages offer the full film when an official channel (`youtube-channels.json`: Goldmines, Shemaroo and others) has it, played in YouTube's own player with its ads. The list is rebuilt daily by the *YouTube film list* workflow, which needs the repository secret `YOUTUBE_API_KEY` (a Google Cloud key limited to YouTube Data API v3).
+- **Public domain films**: Classics that are free to show in India and the US play straight from the Internet Archive (`scripts/public-domain-films.ts` builds the list).
 - **Official YouTube Trailers**: Watch trailers in a popup modal (`TrailerModal.tsx`).
 
 ### 4. 📥 Offline Downloads & Offline Browsing (Android)

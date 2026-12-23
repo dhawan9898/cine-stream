@@ -16,6 +16,7 @@ import { MoviezwapExtractor } from './moviezwap.ts';
 import { MoviesDriveExtractor } from './moviesdrive.ts';
 import { AllmovielandExtractor } from './allmovieland.ts';
 import { MovieBoxExtractor } from './moviebox.ts';
+import { PublicDomainSource } from './publicDomain.ts';
 
 export interface SourceEntry {
   id: string;
@@ -31,6 +32,8 @@ export interface SourceEntry {
   verified: boolean;
   /** Needs a server the viewer sets up (not run by the health check or the benchmark). */
   selfHosted?: boolean;
+  /** Carries only its own fixed list of films, so the live checks' test titles say nothing about it. */
+  fixedList?: boolean;
 }
 
 // Registration order is the last tie-break in the election: proven providers first.
@@ -38,6 +41,8 @@ export interface SourceEntry {
 // GDrivePlayer / StreamWish / DoodStream / FileMoon file hosts (they key files by code, not TMDB id).
 // MoanaTV (4.2.0) was removed too: it answers outside apps with a "watch this on moanatv" video.
 export const SOURCES: readonly SourceEntry[] = [
+  // Public domain films on the Internet Archive: free to show, so it wins a tie.
+  { id: 'publicdomain', create: () => new PublicDomainSource(), focus: 'world', direct: true, verified: true, fixedList: true },
   { id: 'vidlink', create: () => new VidLinkExtractor(), focus: 'world', direct: true, verified: true },
   { id: 'vidrock', create: () => new VidRockExtractor(), focus: 'world', direct: true, verified: true },
   { id: 'rivestream', create: () => new RivestreamExtractor(), focus: 'world', direct: true, verified: true },
@@ -60,7 +65,7 @@ export const SOURCES: readonly SourceEntry[] = [
   { id: 'jellyfin', create: () => new JellyfinSource(), focus: 'both', direct: true, verified: true, selfHosted: true }
 ];
 
-/** The sources that live checks run against (everything but self-hosted servers). */
+/** The sources that live checks run against (not self-hosted servers, not fixed lists). */
 export function publicSources(): SourceEntry[] {
-  return SOURCES.filter(s => !s.selfHosted);
+  return SOURCES.filter(s => !s.selfHosted && !s.fixedList);
 }

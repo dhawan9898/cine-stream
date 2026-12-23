@@ -44,6 +44,7 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
 | | `allmovieland.ts` | Per-language HLS streams from its player (matched by the page's IMDb id; the player answers only in some regions), plus its second player as an embed for the sniffer |
 | | `moviebox.ts` | aoneroom's web API: each dub is its own title, served as MP4 (empty catalog in some regions) |
 | | `flixeo.ts`, `flixhq.ts` | Player-page scraping; FlixHQ's embeds are always sniffed (no decrypt service) |
+| | `publicDomain.ts` | Public domain films on the Internet Archive, from a list checked in advance (`publicDomainFilms.json`, rebuilt by hand with `scripts/public-domain-films.ts`, which holds the rules for what may be on it) |
 | | `catalog.ts` | **The one list of built-in sources**, read by the registry and the benchmark |
 | | `jellyfin.ts`, `apiProvider.ts` | The viewer's own server; JSON APIs described by remote config |
 | | `base.ts` | What every source extends: HTTP helpers (`httpGetJson` names the host when a site answers with a block page instead of JSON), the playability probe, the page walker, `embed()` |
