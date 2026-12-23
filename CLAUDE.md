@@ -4,7 +4,7 @@ Movie and TV app: React 19 + TypeScript + Vite in a Capacitor 9 Android shell, w
 
 ## Watch out
 
-- **Merging to `main` publishes a beta to users**, unless every changed file is `.md`. The app's "What's new" shows commit subjects, so write them for viewers.
+- **Merging to `main` publishes nothing.** It builds a signed APK to test (a run of "Build CineStream APK"; run it by hand to build another branch). The "Release to everyone" workflow then sends that exact file to every user. The app's "What's new" shows commit subjects, so write them for viewers.
 - `streamkit/` is shared. Make the same change in AniStream's copy, in its own pull request. AniStream also needs `npm run sync-native` after changes under `streamkit/android/`.
 - `android/` is generated. Edit `android-overrides/`, `streamkit/android/` or `scripts/patch-android.mjs` instead.
 - Nothing outside `src/providers` imports from inside it except through `index.ts`. Read `docs/provider-architecture.md` before changing stream lookup.

@@ -162,6 +162,8 @@ public class ExoPlayerPlugin extends Plugin {
         intent.putExtra("qualities", qualities != null ? qualities.toString() : null);
         intent.putExtra("audios", audios != null ? audios.toString() : null);
         intent.putExtra("episodes", episodes != null ? episodes.toString() : null);
+        intent.putExtra("streamName", call.getString("streamName"));
+        intent.putExtra("streamLanguages", call.getString("streamLanguages"));
         intent.putExtra("preferredAudio", call.getString("preferredAudio", ""));
         intent.putExtra("dataSaver", Boolean.TRUE.equals(call.getBoolean("dataSaver", false)));
         intent.putExtra("defaultQuality", call.getString("defaultQuality", "Auto"));

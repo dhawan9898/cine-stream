@@ -56,9 +56,9 @@ const timeoutSignal = (): AbortSignal | undefined =>
 
 // ---- update channel ------------------------------------------------------------------------
 //
-// Every push to main is published as a pre-release (beta). A stable release is a beta that was promoted
-// by hand (.github/workflows/promote-release.yml). Stable is the default: GitHub's "latest release"
-// never points at a pre-release, so stable devices only ever see promoted builds.
+// Releases are stable: a tested build is sent to everyone by hand (.github/workflows/promote-release.yml).
+// The beta channel also looks at pre-releases, should one be published again. GitHub's "latest release"
+// never points at a pre-release.
 
 export type UpdateChannel = 'stable' | 'beta';
 const CHANNEL_KEY = 'cinestream_update_channel';

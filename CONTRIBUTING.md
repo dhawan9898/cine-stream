@@ -42,8 +42,8 @@ Native code lives in `android-overrides/java` (CineStream only) and `streamkit/a
 
 ## Releases
 
-- **Every push to `main` publishes a beta.** That's a GitHub pre-release, `v<major>.<minor>.<run number>`; the first build of a new major.minor is exactly `v<major>.<minor>.0` (so bumping to 4.1.x publishes `v4.1.0`). Phones with Settings > **Get Beta Updates** turned on are offered it.
-- **Stable is promoted by hand.** Go to Actions > **Promote release to stable** > Run workflow. Leave the tag empty to promote the newest beta. Every phone is then offered it, with notes covering everything since the previous stable.
+- **A build is not a release.** Every push to `main` builds and signs the next version, `v<major>.<minor>.<run number>` (the first build of a new major.minor is exactly `v<major>.<minor>.0`), and keeps the APK with the run for 30 days. To build another branch, run **Build CineStream APK** on it by hand. Install that file to test it.
+- **Releasing is done by hand.** Go to Actions > **Release to everyone** > Run workflow, with the number of the build run you tested (empty: the newest build of `main`). Every phone is offered that same file, with notes covering everything since the previous release. Its commit must be in `main`.
 - To change the major or minor part of the version, edit `version` in `package.json`.
 - Release notes are made from commit subjects. The app's "What's new" shows only the subjects, so write them for people who use the app.
 
