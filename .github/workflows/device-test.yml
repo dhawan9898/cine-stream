@@ -176,7 +176,11 @@ jobs:
       - name: Make the test stream (3 minutes, two qualities, with a running clock)
         run: |
           set -euo pipefail
-          command -v ffmpeg >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+          # The package mirror sometimes stalls, so each try has a time limit.
+          for try in 1 2 3; do
+            command -v ffmpeg >/dev/null && break
+            sudo timeout 240 sh -c 'apt-get update -q && apt-get install -y -q ffmpeg' || sudo dpkg --configure -a
+          done
           mkdir -p clip/720 clip/360
           for q in 720:1280x720:1500k 360:640x360:500k; do
             IFS=: read -r name size rate <<< "$q"

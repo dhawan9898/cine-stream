@@ -184,7 +184,9 @@ async function waitForPlayback(timeout = 45_000) {
     : `the player never opened (on screen: ${screenText().slice(0, 200)})`);
 }
 
-let pipMenu = '';
+const oomLines = () => sh('logcat -d').split('\n').filter(l => /Throwing OutOfMemoryError/.test(l)).length;
+/** Memory errors raised by the old released version while it was being given data, not by the build under test. */
+let oldOom = 0;
 const inPip = () => /windowingMode=pinned|mode=pinned/.test(sh('dumpsys activity activities'));
 
 /** Taps the picture-in-picture window the way a viewer does: once for its controls, again to expand. */
@@ -195,12 +197,8 @@ async function expandPip() {
   if (!f) return false;
   const x = (+f[1] + +f[3]) / 2;
   const y = (+f[2] + +f[4]) / 2;
-  sh(`input tap ${x} ${y}`);
-  await sleep(700);
-  shot('small-window-menu');
-  pipMenu = `its menu reads: ${screenText().slice(0, 200) || 'nothing readable'}`;
-  // The window's own menu has an Expand button; the player's buttons may sit where a second tap would land.
-  if (!(await tapSystem(/^(expand|maximi[sz]e|full ?screen)/i, 5_000))) sh(`input tap ${x} ${y}`);
+  // The window's menu hides after a few seconds and Expand sits in its middle, so the second tap goes in the same command.
+  sh(`input tap ${x} ${y}; sleep 1; input tap ${x} ${y}`);
   await sleep(2500);
   return playerUp();
 }
@@ -570,7 +568,7 @@ async function player() {
     if (!playerUp() && inPip()) {
       const ok = await expandPip();
       shot('small-window-after-expand');
-      expanded = ok ? '; the small window expands again' : `; the small window did NOT expand when tapped (${pipMenu})`;
+      expanded = ok ? '; the small window expands again' : '; the small window did NOT expand when tapped twice';
     }
     return report + expanded;
   });
@@ -650,7 +648,7 @@ async function player() {
     return `picked "${picked}"; ${before} -> ${after} ms; ${moved}`;
   });
   for (const [n, what, extra] of [[11, 'from the video itself', {}], [12, 'from a preview list', { spriteVtt: 'http://10.0.2.2:8000/thumbs.vtt' }]]) {
-    await step(`player.${n}`, `dragging the seek bar shows a preview ${what} (see the screenshot)`, async () => {
+    await step(`player.${n}`, CINE && n === 11 ? 'dragging the seek bar moves the video' : `dragging the seek bar shows a preview ${what} (see the screenshot)`, async () => {
       await reset();
       served.length = 0;
       await playClip('master.m3u8', extra);
@@ -687,12 +685,16 @@ async function player() {
     await playClip('master.m3u8');
     await waitForPlayback();
     await sleep(7000); // the controls hide themselves
+    // Asked of the views themselves: reading the screen text waits for it to hold still, which a playing video never does.
+    const controls = () => (sh('dumpsys activity top').match(/\{\w+ ([VIG])\S* [^}]*app:id\/controls_root\}/) || [])[1];
+    const before = controls();
     sh('input tap 300 300');
-    const text = screenText();
+    await sleep(700);
+    const after = controls();
     shot('player-controls');
-    if (!/pause|play/i.test(text)) throw new Error(`no controls after a tap: ${text.slice(0, 300)}`);
+    if (after !== 'V') throw new Error(`no controls after a tap (controls before: ${before ?? 'not found'}, after: ${after ?? 'not found'})`);
     await closePlayer();
-    return text.slice(0, 500);
+    return `hidden before: ${before !== 'V'}, shown after the tap`;
   });
 }
 
@@ -875,6 +877,7 @@ async function downloads() {
 async function updates() {
   const apkName = v => `${target.apk}-v${v}.apk`;
   const upgrade = async (from, to) => {
+    const oomBefore = oomLines();
     adb(['uninstall', PKG]);
     adb(['install', from]);
     await start();
@@ -882,6 +885,7 @@ async function updates() {
     await waitForHome();
     const had = await seed();
     sh(`am force-stop ${PKG}`);
+    oldOom += oomLines() - oomBefore;
     adb(['install', '-r', to]);
     for (const run of ['first', 'second']) {
       await start({ fresh: true });
@@ -1259,9 +1263,10 @@ console.log(device);
 try {
   await ({ phone, tv, atv, old })[FORM]();
   if (FORM !== 'old') await step('memory.2', 'no memory errors during the whole run', async () => {
-    const n = sh('logcat -d').split('\n').filter(l => /Throwing OutOfMemoryError/.test(l)).length;
-    if (n) throw new Error(`${n} memory errors (see the report)`);
-    return 'none';
+    const n = oomLines() - oldOom;
+    const old = oldOom ? ` (${oldOom} more came from the old released version before it was updated)` : '';
+    if (n > 0) throw new Error(`${n} memory errors${old} (see the report)`);
+    return `none${old}`;
   });
 } catch (e) {
   results.push({ id: 'harness', name: 'the test run itself', status: 'fail', detail: e.stack?.slice(0, 800) ?? String(e), errors: [], seconds: 0 });
