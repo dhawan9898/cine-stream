@@ -30,7 +30,8 @@ const HELPERS = `window.__t || (window.__t = {
     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
     return { text: this.label(el).slice(0, 60), tag: el.tagName.toLowerCase(), x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
       onScreen: r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth,
-      ring: (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none' };
+      // A card draws its ring on the poster inside it.
+      ring: [el, ...el.querySelectorAll('*')].some(e => { const c = getComputedStyle(e); return c.outlineStyle !== 'none' && parseFloat(c.outlineWidth) > 0; }) || s.boxShadow !== 'none' };
   }
 });`;
 

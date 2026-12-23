@@ -982,6 +982,7 @@ async function tv() {
     for (const dir of ['right', 'down', 'down', 'right', 'right', 'right', 'right', 'down', 'down', 'right', 'right', 'down', 'left', 'left', 'up', 'up']) {
       await press(dir, 600);
       const f = await focused();
+      if (seen.size === 3) shot('tv-row-focus');
       if (!f) lost.push(`${dir}: focus lost`);
       else { seen.add(f.text); if (!(await page.eval(`!!document.activeElement.closest('nav[aria-label="Main"]')`))) inPage++; if (!f.onScreen) lost.push(`${dir}: "${f.text}" is off screen`); else if (!f.ring) lost.push(`${dir}: "${f.text}" has no focus ring`); }
     }
