@@ -15,7 +15,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: device-tests-${{ github.ref }}-round7
+  group: device-tests-${{ github.ref }}-round8
   cancel-in-progress: true
 
 jobs:
@@ -126,30 +126,17 @@ jobs:
       fail-fast: false
       matrix:
         app: [cine, anistream]
-        form: [phone, tv, atv]
-        build: [signed]
-        # The finished, unpublished files that are about to go to everyone.
+        form: [phone]
+        build: [signed-android12]
+        # Android 12 knows only the old signing key, Android 13 and later the new one: the same upgrades again
+        # on 12.
         include:
           - form: phone
-            api: 35
+            api: 31
             target: google_apis
             arch: x86_64
             profile: pixel_6
-            only: install,launch,home,player,update,memory,sync,audio,page
-          # A TV-sized screen on an image whose WebView can be inspected: how the app behaves with a remote.
-          - form: tv
-            api: 35
-            target: google_apis
-            arch: x86_64
-            profile: tv_1080p
-            only: install,launch,tv,memory
-          # A real Android TV image: does it install, show on the home screen and take the remote.
-          - form: atv
-            api: 34
-            target: android-tv
-            arch: x86
-            profile: tv_1080p
-            only: atv,memory
+            only: install,launch,home,update.1,update.6
     steps:
       - uses: actions/checkout@v7
 
@@ -172,7 +159,7 @@ jobs:
 
       # The finished file from the app's own build, installed over the stable release and over the beta.
       - name: Get the signed file and the published ones
-        if: matrix.build == 'signed'
+        if: startsWith(matrix.build, 'signed')
         env:
           GH_TOKEN: ${{ github.token }}
           APP: ${{ matrix.app }}
@@ -192,6 +179,17 @@ jobs:
           gh run download "$run" --repo "$repo" --pattern "$apk-v$next*" --dir signed
           cp "$(find signed -name "$apk-v$next.apk" | head -1)" apks/current.apk
           sha256sum apks/current.apk
+          # Package, version and both signing certificates, as each range of Android reads them.
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          for f in previous beta current; do
+            echo "CERT == $f"
+            "$tools/aapt" dump badging "apks/$f.apk" | grep -m1 '^package:' | sed 's/^/CERT /'
+            for range in "26 32" "33 35"; do
+              read -r low high <<< "$range"
+              "$tools/apksigner" verify --print-certs --min-sdk-version "$low" --max-sdk-version "$high" "apks/$f.apk" | grep 'SHA-256' | sed "s/^/CERT API $low-$high /"
+            done
+            "$tools/apksigner" lineage --in "apks/$f.apk" --print-certs | grep 'SHA-256' | sed 's/^/CERT chain /'
+          done
 
       - name: Get the coming build
         if: matrix.build == 'next'

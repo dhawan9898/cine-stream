@@ -26,7 +26,7 @@ const entry = JSON.parse(readFileSync(new URL('./targets.json', import.meta.url)
 const RELEASED = process.argv.includes('--build') && arg('build') === 'released';
 // `signed` is a finished, unpublished file of the version that is about to go to everyone: it is installed
 // over the stable release and over the beta.
-const SIGNED = process.argv.includes('--build') && arg('build') === 'signed';
+const SIGNED = process.argv.includes('--build') && arg('build').startsWith('signed');
 const target = NEXT ? { ...entry, version: entry.next.version, previous: entry.version, updateTo: '' }
   : SIGNED ? { ...entry, version: entry.next.version, updateTo: '' }
   : RELEASED ? { ...entry, version: entry.previous, updateTo: '' } : entry;
