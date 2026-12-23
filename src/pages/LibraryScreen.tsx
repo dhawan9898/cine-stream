@@ -30,6 +30,8 @@ interface LibraryScreenProps {
   onPlayDownload: (record: DownloadRecord) => void;
   // Empty lists offer a way to fill them: Home.
   onBrowse?: () => void;
+  /** Goes up each time the app sends the viewer to the Downloads list. */
+  downloadsAsked?: number;
 }
 
 const historyToMedia = (item: WatchHistoryItem): MediaItem => ({
@@ -44,8 +46,13 @@ const historyToMedia = (item: WatchHistoryItem): MediaItem => ({
 });
 
 
-export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSelectMedia, onPlayDownload, onBrowse }) => {
+export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSelectMedia, onPlayDownload, onBrowse, downloadsAsked = 0 }) => {
   const [tab, setTab] = useState<'history' | 'list' | 'downloads'>('history');
+  const [downloadsSeen, setDownloadsSeen] = useState(0);
+  if (downloadsAsked !== downloadsSeen) {
+    setDownloadsSeen(downloadsAsked);
+    setTab('downloads');
+  }
   const downloadedCount = useDownloads().filter(d => d.state === 'completed').length;
   const [history, setHistory] = useState<WatchHistoryItem[]>(() => getWatchHistory());
   const [list, setList] = useState<MediaItem[]>(() => getBookmarks());

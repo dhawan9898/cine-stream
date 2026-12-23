@@ -31,7 +31,7 @@ export function patchManifest(xml) {
   if (xml.includes('android:name=".ExoPlayerActivity"')) return xml; // already patched
   const activity =
     '        <activity android:name=".ExoPlayerActivity"' +
-    ' android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"' +
+    ' android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density"' +
     ' android:supportsPictureInPicture="true"' +
     ' android:resizeableActivity="true"' +
     ' android:launchMode="singleTask"' +

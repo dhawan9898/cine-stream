@@ -152,6 +152,7 @@ public class ExoPlayerPlugin extends Plugin {
         Intent intent = new Intent(getContext(), ExoPlayerActivity.class);
         intent.putExtra("url", url);
         intent.putExtra("title", title);
+        intent.putExtra("art", call.getString("art"));
         intent.putExtra("episode", episode);
         intent.putExtra("referer", referer);
         intent.putExtra("seasonPrefix", seasonPrefix);
@@ -203,6 +204,7 @@ public class ExoPlayerPlugin extends Plugin {
         activeInstance = this;
         Intent intent = new Intent(getContext(), ExoPlayerActivity.class);
         intent.putExtra("title", call.getString("title", "CineStream"));
+        intent.putExtra("art", call.getString("art"));
         intent.putExtra("episode", call.getString("episode", "1"));
         intent.putExtra("seasonPrefix", call.getString("seasonPrefix", ""));
         intent.putExtra("mode", call.getString("mode", "sub"));
@@ -790,6 +792,12 @@ public class ExoPlayerPlugin extends Plugin {
         if (code != null) data.put("code", code);
         data.put("message", message != null ? message : "Playback error");
         activeInstance.notifyListeners("playbackError", data);
+    }
+
+    /** "Open Downloads" on the player's offline message: the player is closing. */
+    static void notifyOpenDownloads() {
+        if (activeInstance == null) return;
+        activeInstance.notifyListeners("openDownloads", new JSObject());
     }
 
     static void notifyPlayerClosed() {

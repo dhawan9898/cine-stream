@@ -114,6 +114,8 @@ export interface ExoPlayerPluginInterface {
   play(options: {
     url: string;
     title?: string;
+    /** A wide picture of the title, shown until the video starts. */
+    art?: string;
     episode?: string;
     // "S1:" in front of the episode number; empty for a movie.
     seasonPrefix?: string;
@@ -154,7 +156,7 @@ export interface ExoPlayerPluginInterface {
   setNextSeason(options: { title: string; afterSeasonPrefix: string; seasonPrefix: string; episode: string }): Promise<void>;
 
   // Opens the player in its loading state while the stream is resolved.
-  open(options: { title?: string; episode?: string; seasonPrefix?: string; mode?: string }): Promise<void>;
+  open(options: { title?: string; episode?: string; seasonPrefix?: string; mode?: string; art?: string }): Promise<void>;
 
   // Loads an embed page in a hidden WebView and returns the first real
   // media request (.m3u8/.mpd/.mp4) it makes. found=false if none appears.
@@ -185,6 +187,8 @@ export interface ExoPlayerPluginInterface {
   /** Clears the WebView's disk cache (Settings > Clear Cache). Missing on older native builds. */
   clearWebCache(): Promise<void>;
 
+  /** "Open Downloads" on the player's offline message; the player closes by itself. */
+  addListener(eventName: 'openDownloads', fn: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'playerClosed', fn: () => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'nextEpisodeRequested', fn: (e: EpisodeEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'episodeSelected', fn: (e: EpisodeSelectedEvent) => void): Promise<PluginListenerHandle>;

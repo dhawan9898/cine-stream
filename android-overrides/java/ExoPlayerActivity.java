@@ -1,18 +1,13 @@
 package com.cinehype.stream;
 
-import android.app.Dialog;
 import android.content.Intent;
-import android.os.Bundle;
 import android.util.Log;
-import android.view.Gravity;
 import android.view.View;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
@@ -33,8 +28,6 @@ import java.util.Map;
  */
 @UnstableApi
 public class ExoPlayerActivity extends PlayerScreen {
-    private TextView btnServers;
-
     // Backups for the current title on other servers, best first, handed over with the stream. A dead
     // stream switches to the next one right here - no round trip through the app (whose WebView may be
     // throttled behind the player) and no new lookup. The app's lookup is the fallback once they run out.
@@ -121,41 +114,44 @@ public class ExoPlayerActivity extends PlayerScreen {
             Log.w(TAG, "Ignoring malformed servers", e);
             serverRows.clear();
         }
-        if (btnServers != null) btnServers.setVisibility(serverRows.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     /** A newer server list from the app (more providers found while this stream plays). */
     void setServers(String json) {
         parseServers(json);
+        menus.refresh();
     }
 
     private static String healthWord(int health) {
         return health >= 80 ? "Excellent" : health >= 60 ? "Good" : health >= 35 ? "Fair" : "Slow";
     }
 
-    // The Servers tile: one row per server with a stream, "Name - 2 audio - 1080p / 720p - Health 92 Excellent".
-    // Picking another one asks the app for that server's stream and carries on from the same position.
-    private void showServersMenu() {
-        if (serverRows.isEmpty()) return;
-        final Dialog[] dialogRef = new Dialog[1];
-        java.util.List<MenuRow> rows = new java.util.ArrayList<>();
+    @Override
+    boolean hasServerChoices() { return !serverRows.isEmpty(); }
+
+    // One row per server with a stream. Picking another one asks the app for that server's stream and
+    // carries on from the same position.
+    @Override
+    void fillServers(java.util.List<OptionSheet.Row> rows) {
         for (ServerRow row : serverRows) {
-            String label = row.name
-                    + (row.recommended && !row.playing ? "  (fastest)" : "")
-                    + "\n" + row.audioTracks + (row.audioTracks == 1 ? " audio track" : " audio tracks")
-                    + "  -  " + (row.qualities.isEmpty() ? "quality unknown" : row.qualities)
-                    + "\nHealth " + row.health + " - " + healthWord(row.health);
-            rows.add(new MenuRow(label, row.playing, () -> {
-                if (dialogRef[0] != null) dialogRef[0].dismiss();
-                if (!row.playing) switchServer(row);
-            }));
+            java.util.List<String> about = new java.util.ArrayList<>();
+            about.add(healthWord(row.health));
+            if (!row.qualities.isEmpty()) about.add(row.qualities.replace(" / ", ", "));
+            if (row.audioTracks > 1) about.add(row.audioTracks + " languages");
+            rows.add(OptionSheet.Row.choice(row.name + (row.recommended && !row.playing ? ", fastest now" : ""), row.playing, () -> {
+                if (!row.playing || showsProblem()) switchServer(row);
+            }).detail(String.join(" · ", about)));
         }
-        LinearLayout columns = new LinearLayout(this);
-        columns.setOrientation(LinearLayout.HORIZONTAL);
-        columns.setPadding(0, dp(8), dp(40), 0);
-        columns.setGravity(Gravity.CENTER_HORIZONTAL);
-        columns.addView(buildOptionColumn("Servers", rows), new LinearLayout.LayoutParams(dp(360), LinearLayout.LayoutParams.MATCH_PARENT));
-        dialogRef[0] = showPanel(columns, false);
+    }
+
+    @Override
+    void tryAnotherServer() {
+        if (serverRows.size() > 1) {
+            menus.servers();
+            return;
+        }
+        reloadAttemptedKey = null; // the viewer asked: the limit on automatic lookups starts over
+        if (!findAnotherStream(this::showPlaybackError)) showPlaybackError();
     }
 
     private void switchServer(ServerRow row) {
@@ -187,7 +183,7 @@ public class ExoPlayerActivity extends PlayerScreen {
             return;
         }
         releasePlayer();
-        errorOverlay.setVisibility(View.GONE);
+        hideProblem();
         showLoadingState();
     }
     // The server picked in the Servers tile while the current stream plays on, until its stream arrives.
@@ -265,7 +261,7 @@ public class ExoPlayerActivity extends PlayerScreen {
         String failed = currentServerId;
         Log.w(TAG, "Switching to alternate stream on " + next.serverId + " (" + alternates.size() + " left)");
         releasePlayer();
-        errorOverlay.setVisibility(View.GONE);
+        hideProblem();
         // Renditions and languages belonged to the stream that failed.
         qualityOptions.clear();
         currentQualityLabel = null;
@@ -364,7 +360,7 @@ public class ExoPlayerActivity extends PlayerScreen {
                         if (view == sniffingWebView) sniffingWebView = null;
                         view.destroy();
                         if (session == sniffSession && isSniffing.compareAndSet(true, false)) {
-                            showPlaybackError("Unable to load video stream.");
+                            showPlaybackError();
                         }
                         return true;
                     }
@@ -453,7 +449,7 @@ public class ExoPlayerActivity extends PlayerScreen {
                         public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                             if (view != embedWebView) return true; // already replaced and destroyed
                             destroyEmbedWebView();
-                            if (!isDestroyed()) showPlaybackError("Unable to load video stream.");
+                            if (!isDestroyed()) showPlaybackError();
                             return true;
                         }
 
@@ -503,14 +499,16 @@ public class ExoPlayerActivity extends PlayerScreen {
                             android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                             android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
                     embedWebContainer.setVisibility(View.VISIBLE);
-                    bufferingSpinner.setVisibility(View.GONE);
+                    showSpinner(false);
+                    hideLoadingLayer();
                     awaitingStream = false;
+                    updateControlParts();
 
                     embedWebView.loadUrl(embedUrl, headers);
                 }
             } catch (Exception e) {
                 Log.e(TAG, "Error showing embed webview", e);
-                showPlaybackError("Unable to load video stream.");
+                showPlaybackError();
             }
         });
     }
@@ -622,7 +620,7 @@ public class ExoPlayerActivity extends PlayerScreen {
         final String mode = currentMode;
         final String title = animeTitle;
         releasePlayer();
-        errorOverlay.setVisibility(View.GONE);
+        hideProblem();
         showLoadingState();
         lastKnownPositionMs = resumeAt;
         pendingResumeMs = resumeAt;
@@ -645,18 +643,6 @@ public class ExoPlayerActivity extends PlayerScreen {
 
     @Override
     boolean drawnPicture() { return false; }
-
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        if (btnServers != null) btnServers.setOnClickListener(v -> highlightAction(v, this::showServersMenu));
-    }
-
-    @Override
-    void bindViews() {
-        super.bindViews();
-        btnServers = findViewById(R.id.btn_servers);
-    }
 
     @Override
     void onNewStream(Intent intent, String videoUrl) {
@@ -731,7 +717,7 @@ public class ExoPlayerActivity extends PlayerScreen {
             if (tryNextAlternate()) return true;
             if (reloadsFor(reloadKey) < MAX_SERVER_RELOADS) {
                 releasePlayer();
-                errorOverlay.setVisibility(View.GONE);
+                hideProblem();
                 showLoadingState();
                 if (ExoPlayerPlugin.notifyReloadRequested(title, seasonPrefix, number, mode, resumeAt)) {
                     noteReload(reloadKey);
@@ -743,8 +729,8 @@ public class ExoPlayerActivity extends PlayerScreen {
     }
 
     @Override
-    java.util.List<MenuRow> audioChoices(Runnable close) {
-        java.util.List<MenuRow> audioRows = new java.util.ArrayList<>();
+    java.util.List<OptionSheet.Row> audioChoices() {
+        java.util.List<OptionSheet.Row> audioRows = new java.util.ArrayList<>();
         if (player != null) {
             int audioIndex = 0;
             String[] trusted = trustedAudioCodes(player.getCurrentTracks());
@@ -756,14 +742,13 @@ public class ExoPlayerActivity extends PlayerScreen {
                 String label = choice;
                 audioIndex++;
                 if (format.channelCount > 2) label += " (5.1)";
-                audioRows.add(new MenuRow(label, group.isSelected(), () -> {
+                audioRows.add(OptionSheet.Row.choice(label, group.isSelected(), () -> {
                     if (player == null) return;
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters()
                             .buildUpon()
                             .setOverrideForType(new TrackSelectionOverride(audioGroup.getMediaTrackGroup(), 0))
                             .build());
                     ExoPlayerPlugin.notifyTrackChoice("audio", choice);
-                    close.run();
                 }));
             }
         }
@@ -771,20 +756,18 @@ public class ExoPlayerActivity extends PlayerScreen {
             // The file carries several languages: also list other releases' languages it lacks (e.g. a
             // Telugu release from another source next to an English + Hindi file).
             java.util.List<String> trackLabels = new java.util.ArrayList<>();
-            for (MenuRow row : audioRows) trackLabels.add(row.label);
+            for (OptionSheet.Row row : audioRows) trackLabels.add(row.label);
             for (AudioVariant variant : audioVariants) {
                 if (variant.url.equals(currentAudioUrl) || PlayerRules.languageCovered(variant.label, trackLabels)) continue;
-                audioRows.add(new MenuRow(variant.label, false, () -> {
-                    close.run();
+                audioRows.add(OptionSheet.Row.choice(variant.label, false, () -> {
                     switchAudioVariant(variant);
                 }));
             }
         } else if (audioVariants.size() > 1) {
             audioRows.clear();
             for (AudioVariant variant : audioVariants) {
-                audioRows.add(new MenuRow(variant.label, variant.url.equals(currentAudioUrl), () -> {
+                audioRows.add(OptionSheet.Row.choice(variant.label, variant.url.equals(currentAudioUrl), () -> {
                     // Different file: rebuild the player at the same position.
-                    close.run();
                     switchAudioVariant(variant);
                 }));
             }
@@ -795,7 +778,7 @@ public class ExoPlayerActivity extends PlayerScreen {
             for (AudioVariant variant : audioVariants) {
                 if (variant.url.equals(currentAudioUrl)) only = variant.label;
             }
-            audioRows.add(new MenuRow(only, true, () -> { close.run(); }));
+            audioRows.add(OptionSheet.Row.choice(only, true, () -> { }));
         }
         return audioRows;
     }
