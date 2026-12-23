@@ -1,7 +1,7 @@
 // SearchScreen.tsx - Netflix-style search: Top Searches while the box is
 // empty, a poster grid of live results once you type.
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Search as SearchIcon, X, Loader2, Play } from 'lucide-react';
+import { ArrowLeft, Search as SearchIcon, X, Loader2 } from 'lucide-react';
 import { SearchChips } from 'streamkit/ui/SearchChips.tsx';
 import { addRecentSearch, clearRecentSearches, getRecentSearches } from 'streamkit/core/recentSearches.ts';
 import { getTrending, searchMedia, catalogErrorText, hasTmdbKey, type MediaItem, type MediaType, imageSrcSet } from '../services/tmdb.ts';
@@ -75,15 +75,15 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
 
   return (
     <div className="screen-scroll search-screen">
-      <div className="search-bar">
+      <div className="screen-bar">
         <button
           onClick={() => { hapticLight(); onBack(); }}
-          className="interactive glass-pill search-back"
+          className="interactive btn-ghost round"
           aria-label="Back"
         >
           <ArrowLeft size={20} />
         </button>
-        <div className="glass-panel search-field">
+        <div className="search-field">
           <SearchIcon size={18} color="var(--text-muted)" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -141,27 +141,18 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
         </div>
       ) : !query ? (
         <div style={{ padding: '18px 20px 0 20px' }}>
-          <h2 style={{ fontSize: '19px', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '12px' }}>Top Searches</h2>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {topSearches.length === 0 && topStatus === 'loading' && Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="skeleton" style={{ height: '68px', borderRadius: 'var(--radius-md)' }} />
+          <h2 className="section-title">Top Searches</h2>
+          {topSearches.length === 0 && topStatus === 'failed' && (
+            <ErrorState compact message={catalogErrorText("Top searches couldn't load. Check your connection.")} onRetry={hasTmdbKey() ? () => setTopAttempt(a => a + 1) : undefined} />
+          )}
+          <div className="art-grid">
+            {topSearches.length === 0 && topStatus === 'loading' && Array.from({ length: 7 }).map((_, i) => (
+              <div key={i} className="skeleton art-tile" />
             ))}
-            {topSearches.length === 0 && topStatus === 'failed' && (
-              <ErrorState compact message={catalogErrorText("Top searches couldn't load. Check your connection.")} onRetry={hasTmdbKey() ? () => setTopAttempt(a => a + 1) : undefined} />
-            )}
-            {topSearches.map(media => (
-              <button
-                key={`${media.mediaType}-${media.id}`}
-                onClick={() => { hapticMedium(); remember(query); onSelectMedia(media); }}
-                className="interactive top-search-row"
-              >
-                <div className="top-search-thumb">
-                  <FadeImage {...imageSrcSet(media.backdrop || media.poster, '120px')} alt="" loading="lazy" />
-                </div>
-                <span className="top-search-title">{media.title}</span>
-                <span className="top-search-play">
-                  <Play size={14} fill="#fff" color="#fff" />
-                </span>
+            {topSearches.map((media, i) => (
+              <button key={`${media.mediaType}-${media.id}`} onClick={() => { hapticMedium(); remember(query); onSelectMedia(media); }} className="interactive art-tile">
+                <FadeImage {...imageSrcSet(media.backdrop || media.poster, i === 0 ? '(max-width: 600px) 90vw, 330px' : '180px')} alt="" loading="lazy" />
+                <span>{media.title}</span>
               </button>
             ))}
           </div>
@@ -180,8 +171,8 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
           <p className="search-empty-text">Try searching for another title, actor or genre.</p>
         </div>
       ) : (
-        <div style={{ padding: '0 16px' }}>
-          <h2 style={{ fontSize: '19px', fontWeight: 800, color: 'var(--text-primary)', margin: '0 4px 12px 4px' }}>Movies &amp; TV</h2>
+        <div style={{ padding: '0 20px' }}>
+          <h2 className="section-title">Movies &amp; TV</h2>
           <div className="grid-collection">
             {shown.map(media => (
               <PosterCard key={`${media.mediaType}-${media.id}`} media={media} onSelect={onSelectMedia} />

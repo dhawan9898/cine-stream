@@ -1,11 +1,11 @@
 // Settings.tsx - The building blocks of the Settings screen, shared by AniStream and CineStream (and
 // copied in Compose by Mangapill's ui/components/Kit.kt), so all three screens look and read alike:
-// an upper-case section label, a rounded card, and rows of [icon] title / one-line hint [trailing].
+// a section label, a rounded card, and rows of [icon] title / one-line hint [trailing].
 import React from 'react';
 
 export const SettingsSection: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <section style={{ marginBottom: '26px' }}>
-    <h2 style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.7px', margin: '0 4px 10px' }}>
+    <h2 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-secondary)', margin: '0 4px 10px' }}>
       {title}
     </h2>
     <div className="glass-panel" style={{ borderRadius: 'var(--radius-lg)', overflow: 'hidden' }}>
@@ -20,8 +20,8 @@ export const SettingsIcon: React.FC<{ danger?: boolean; children: React.ReactNod
   <div style={{
     width: '36px', height: '36px', borderRadius: 'var(--radius-sm)', flexShrink: 0,
     display: 'flex', alignItems: 'center', justifyContent: 'center',
-    background: danger ? 'var(--accent-danger-bg)' : 'var(--accent-soft, rgba(229, 9, 20, 0.14))',
-    color: danger ? 'var(--accent-danger)' : 'var(--accent-primary)'
+    background: danger ? 'var(--accent-danger-bg)' : 'var(--ghost)',
+    color: danger ? 'var(--accent-danger)' : 'var(--text-primary)'
   }}>
     {children}
   </div>

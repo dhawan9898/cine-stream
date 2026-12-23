@@ -2,17 +2,18 @@
 // titles (native scroll-snap, so it tracks the finger 1:1), with page dots and
 // an auto-advance that steps aside while the user is touching, hovering or focusing it, when a
 // screen covers it, and when Reduce Motion is on. A press that lands while an auto-advance is
-// sliding brings back the slide the user saw, so a button never acts on the next title. Each slide is its own card, so a swipe moves the whole tile.
+// sliding brings back the slide the user saw, so a button never acts on the next title. The
+// picture fills the top of the screen, drifts behind its text as you swipe, and lights the page below.
 // Data-agnostic: each app maps its own items to HeroSlide.
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, Plus, Check, Info } from 'lucide-react';
+import { Ambient } from './Ambient.tsx';
 import { FadeImage } from './FadeImage.tsx';
 import { prefersReducedMotion } from '../core/motion.ts';
 
 const AUTO_ADVANCE_MS = 6000;
 // After a manual swipe, wait this long before auto-advancing again.
 const USER_IDLE_MS = 10000;
-const HERO_HEIGHT = 400;
 // Longer than a smooth scroll to the next slide takes.
 const ADVANCE_SLIDE_MS = 700;
 
@@ -20,9 +21,9 @@ export interface HeroSlide {
   key: string;
   title: string;
   image: string;
-  /** Small pills after the rank badge, e.g. ['TV', '12 eps']. */
+  /** Facts under the title, e.g. ['TV', '12 eps']. */
   chips: string[];
-  /** One line under the title, e.g. genres. */
+  /** Follows the chips on the same line, e.g. genres. */
   subline?: string;
   description?: string;
   saved: boolean;
@@ -42,7 +43,7 @@ export interface HeroCarouselProps {
   paused?: boolean;
 }
 
-/** Distance from one slide to the next (a slide is a card with a gap after it, not the track's width). */
+/** Distance from one slide to the next (read from the layout, so any gap counts). */
 function slideStep(track: HTMLDivElement): number {
   const first = track.children[0] as HTMLElement | undefined;
   const second = track.children[1] as HTMLElement | undefined;
@@ -111,14 +112,11 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
     track.scrollTo({ left: advancing.from * slideStep(track), behavior: 'instant' });
   };
 
-  if (slides.length === 0) {
-    return <div className="skeleton hero-carousel-container" style={{ height: `${HERO_HEIGHT}px` }} />;
-  }
-
-  const chipStyle: React.CSSProperties = { fontSize: '11px', fontWeight: 600, padding: '3px 8px', borderRadius: '6px', color: '#cbd5e1' };
+  if (slides.length === 0) return <div className="skeleton hero-stage hero-loading" />;
 
   return (
-    <div className="hero-carousel-container">
+    <section className="hero-stage" aria-label="Featured">
+      <Ambient image={slides[Math.min(index, slides.length - 1)].image} />
       <div
         ref={trackRef}
         className="hero-track"
@@ -131,51 +129,39 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
         onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) holdRef.current = false; }}
       >
         {slides.map((slide, i) => (
-          <div key={slide.key} className="hero-slide" style={{ height: `${HERO_HEIGHT}px` }}>
-            <FadeImage
-              src={slide.image}
-              alt=""
-              loading={i === 0 ? 'eager' : 'lazy'}
-              fetchPriority={i === 0 ? 'high' : 'auto'}
-              className="hero-img"
-            />
-            <div className="hero-overlay">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                <span className="hero-rank">#{i + 1} in {rankLabel}</span>
-                {slide.chips.map(chip => (
-                  <span key={chip} className="glass-pill-dark" style={chipStyle}>{chip}</span>
-                ))}
-              </div>
+          <article key={slide.key} className="hero-slide">
+            <div className="hero-art">
+              <FadeImage src={slide.image} alt="" loading={i < 2 ? 'eager' : 'lazy'} fetchPriority={i === 0 ? 'high' : 'auto'} className="hero-img" />
+            </div>
+            <div className="hero-shade" />
+            <div className="hero-copy">
+              <p className="hero-kicker"><b>{i + 1}</b> {rankLabel}</p>
               <h1 className="hero-title">{slide.title}</h1>
-              {slide.subline && (
-                <div style={{ fontSize: '12px', fontWeight: 600, color: '#e5e5e5', marginBottom: '6px', textShadow: '0 1px 6px rgba(0,0,0,0.8)' }}>
-                  {slide.subline}
-                </div>
-              )}
+              <p className="hero-meta">{[...slide.chips, slide.subline].filter(Boolean).join(' · ')}</p>
               {slide.description && <p className="hero-desc">{slide.description}</p>}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <button onClick={() => onPrimary(slide.key)} className="interactive hero-play">
-                  <Play size={18} fill="#000" />
+              <div className="hero-actions">
+                <button onClick={() => onPrimary(slide.key)} className="interactive btn-light hero-play">
+                  <Play size={18} fill="currentColor" aria-hidden="true" />
                   <span>{primaryLabel}</span>
                 </button>
                 {onSecondary && (
-                  <button onClick={() => onSecondary(slide.key)} className="interactive glass-pill-dark hero-list" aria-label="More info">
-                    <Info size={18} />
+                  <button onClick={() => onSecondary(slide.key)} className="interactive btn-ghost" aria-label="More info">
+                    <Info size={18} aria-hidden="true" />
                     <span>Info</span>
                   </button>
                 )}
                 <button
                   onClick={() => onToggleSaved(slide.key)}
-                  className="interactive glass-pill-dark hero-list"
+                  className={`interactive btn-ghost${showListLabel ? '' : ' round'}`}
                   aria-label={slide.saved ? 'Remove from My List' : 'Add to My List'}
                   aria-pressed={slide.saved}
                 >
-                  {slide.saved ? <Check size={18} /> : <Plus size={18} />}
+                  {slide.saved ? <Check size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
                   {showListLabel && <span>My List</span>}
                 </button>
               </div>
             </div>
-          </div>
+          </article>
         ))}
       </div>
 
@@ -188,11 +174,11 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
               aria-selected={i === index}
               aria-label={`Show ${slide.title}`}
               onClick={() => { markTouched(); goTo(i); }}
-              className={i === index ? 'hero-dot active' : 'hero-dot'}
+              className={`hero-dot${i === index ? ' active' : ''}${paused ? ' still' : ''}`}
             />
           ))}
         </div>
       )}
-    </div>
+    </section>
   );
 };
