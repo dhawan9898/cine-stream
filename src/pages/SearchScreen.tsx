@@ -4,9 +4,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Search as SearchIcon, X, Loader2 } from 'lucide-react';
 import { SearchChips } from 'streamkit/ui/SearchChips.tsx';
 import { addRecentSearch, clearRecentSearches, getRecentSearches } from 'streamkit/core/recentSearches.ts';
-import { getTrending, searchMedia, catalogErrorText, hasTmdbKey, type MediaItem, type MediaType, imageSrcSet } from '../services/tmdb.ts';
+import { getTrending, searchCatalog, inTheatricalWindow, type Person, catalogErrorText, hasTmdbKey, type MediaItem, type MediaType, imageSrcSet } from '../services/tmdb.ts';
 import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
+import { shortDate } from '../services/following.ts';
 import { PosterCard } from '../components/PosterCard.tsx';
 import { hapticLight, hapticMedium, hapticSelection } from '../services/hapticsService.ts';
 
@@ -17,9 +18,10 @@ interface SearchScreenProps {
   active: boolean;
   onBack: () => void;
   onSelectMedia: (item: MediaItem) => void;
+  onOpenPerson: (person: Person) => void;
 }
 
-export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSelectMedia }) => {
+export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSelectMedia, onOpenPerson }) => {
   const [query, setQuery] = useState('');
   // The viewer's own recent searches (kept on the device), remembered when a result is opened or
   // Search is pressed; shown as chips under the search bar, as in AniStream and MangaPill.
@@ -27,6 +29,11 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
   const remember = (text: string) => { if (text.trim()) setRecent(addRecentSearch(RECENT_KEY, text)); };
   const [debounced, setDebounced] = useState('');
   const [results, setResults] = useState<MediaItem[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
+  // Further pages: which one is shown, whether there are more, and whether the next one failed.
+  const [paging, setPaging] = useState({ page: 1, more: false, loading: false, failed: false });
+  // The words the shown results belong to, so a late page is not added to another search.
+  const shownFor = useRef('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -59,22 +66,59 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
   }, [query]);
 
   useEffect(() => {
-    if (!debounced) { setResults([]); setLoading(false); setError(false); return; }
+    shownFor.current = debounced;
+    // A filter left from the last search could hide everything in this one.
+    setFilter('all');
+    setPaging({ page: 1, more: false, loading: false, failed: false });
+    if (!debounced) { setResults([]); setPeople([]); setLoading(false); setError(false); return; }
     let cancelled = false;
     setLoading(true);
     setError(false);
-    searchMedia(debounced)
-      .then(items => { if (!cancelled) setResults(items); })
+    searchCatalog(debounced)
+      .then(found => {
+        if (cancelled) return;
+        setResults(found.titles);
+        setPeople(found.people);
+        setPaging({ page: 1, more: found.more, loading: false, failed: false });
+      })
       .catch(() => { if (!cancelled) setError(true); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [debounced, attempt]);
 
+  const loadMore = () => {
+    if (!paging.more || paging.loading || loading) return;
+    const words = shownFor.current;
+    const page = paging.page + 1;
+    setPaging(p => ({ ...p, loading: true, failed: false }));
+    searchCatalog(words, page)
+      .then(found => {
+        if (shownFor.current !== words) return;
+        setResults(prev => {
+          const seen = new Set(prev.map(m => `${m.mediaType}-${m.id}`));
+          return [...prev, ...found.titles.filter(m => !seen.has(`${m.mediaType}-${m.id}`))];
+        });
+        setPeople(prev => [...prev, ...found.people.filter(p => !prev.some(x => x.id === p.id))]);
+        setPaging({ page, more: found.more, loading: false, failed: false });
+      })
+      .catch(() => { if (shownFor.current === words) setPaging(p => ({ ...p, loading: false, failed: true })); });
+  };
+
+  // Near the end of the results, or a page too short to scroll: fetch the next one.
+  const screenRef = useRef<HTMLDivElement | null>(null);
+  const nearEnd = () => {
+    // While new words are being typed, the old search has nothing more to fetch.
+    if (query.trim() !== debounced) return;
+    const el = screenRef.current;
+    if (el && el.clientHeight > 0 && !paging.failed && el.scrollHeight - el.scrollTop - el.clientHeight < 600) loadMore();
+  };
+  useEffect(() => { if (active) nearEnd(); });
+
   const shown = filter === 'all' ? results : results.filter(r => r.mediaType === filter);
   const typing = query.trim() !== debounced;
 
   return (
-    <div className="screen-scroll search-screen">
+    <div className="screen-scroll search-screen" ref={screenRef} onScroll={nearEnd}>
       <div className="screen-bar">
         <button
           onClick={() => { hapticLight(); onBack(); }}
@@ -165,19 +209,39 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
             Retry
           </button>}
         </div>
-      ) : shown.length === 0 ? (
+      ) : shown.length === 0 && people.length === 0 && !paging.more ? (
         <div className="search-empty search-empty-wide" role="status">
           <p className="search-empty-title">No results for "{query}"</p>
           <p className="search-empty-text">Try searching for another title, actor or genre.</p>
         </div>
       ) : (
         <div style={{ padding: '0 20px' }}>
-          <h2 className="section-title">Movies &amp; TV</h2>
+          {people.length > 0 && filter === 'all' && (
+            <>
+              <h2 className="section-title">People</h2>
+              <div className="rail people-rail">
+                {people.map(p => (
+                  <button key={p.id} type="button" className="interactive person" onClick={() => { hapticMedium(); remember(query); onOpenPerson(p); }}>
+                    <FadeImage src={p.photo} alt="" loading="lazy" />
+                    <span>{p.name}<small>{p.knownFor}</small></span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {shown.length > 0 && <h2 className="section-title">Movies &amp; TV</h2>}
           <div className="grid-collection">
             {shown.map(media => (
-              <PosterCard key={`${media.mediaType}-${media.id}`} media={media} onSelect={onSelectMedia} />
+              <PosterCard key={`${media.mediaType}-${media.id}`} media={media} onSelect={onSelectMedia}
+                badge={inTheatricalWindow(media) ? `In cinemas · ${shortDate(media.releaseDate)}` : undefined} />
             ))}
           </div>
+          {paging.loading && (
+            <div role="status" aria-label="Loading more" style={{ display: 'flex', justifyContent: 'center', padding: '20px', color: 'var(--text-secondary)' }}>
+              <Loader2 size={22} className="animate-spin" aria-hidden="true" />
+            </div>
+          )}
+          {paging.failed && <ErrorState compact message="Couldn't load more results. Check your connection." onRetry={loadMore} />}
         </div>
       )}
     </div>

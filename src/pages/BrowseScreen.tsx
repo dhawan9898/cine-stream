@@ -261,7 +261,7 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
       </div>
 
       {/* Genre Filter Chip Bar */}
-      <div style={{ padding: '10px 0 4px 0' }}>
+      {!source.fixed && <div style={{ padding: '10px 0 4px 0' }}>
         <div
           className="rail"
           style={{
@@ -298,7 +298,7 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
             );
           })}
         </div>
-      </div>
+      </div>}
 
       {/* Poster Grid */}
       <div className="grid-collection" style={{ padding: '4px 16px' }}>
