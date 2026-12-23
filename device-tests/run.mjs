@@ -1089,14 +1089,21 @@ async function atv() {
     if (!out.includes(`${PKG}/`)) throw new Error('no TV launcher entry (no LEANBACK_LAUNCHER in the manifest), so it is not on the TV home screen');
   });
   await step('atv.3', 'the app starts on Android TV', async () => {
-    const said = sh(`am start -W -n ${PKG}/.MainActivity`).replace(/\s+/g, ' ');
+    let said = sh(`am start -W -n ${PKG}/.MainActivity`).replace(/\s+/g, ' ');
     await sleep(25_000);
+    // A fresh emulator restarts Google Play services, and Android then kills every app using one of its
+    // providers (fonts, for emoji). That says nothing about the app: start it once more.
+    const takenDown = !pid(PKG) && new RegExp(`Killing \\d+:${PKG}/.*depends on provider com\\.google\\.android\\.gms`).test(sh('logcat -d'));
+    if (takenDown) {
+      said = sh(`am start -W -n ${PKG}/.MainActivity`).replace(/\s+/g, ' ');
+      await sleep(25_000);
+    }
     if (!pid(PKG) || !resumedActivity().startsWith(PKG)) {
       const log = sh('logcat -d -v time').split('\n').filter(l => /anicli|cinehype/i.test(l) && /ActivityTaskManager|ActivityManager|AndroidRuntime|Capacitor|chromium|crash|died/i.test(l))
         .slice(-8).map(l => l.slice(6, 200)).join(' ; ');
       throw new Error(`not running in front after 25 s; pid ${pid(PKG) || 'none'}; in front: ${resumedActivity() || 'unknown'}; am start said: ${said}; log: ${log}`);
     }
-    return screenText().slice(0, 200);
+    return `${takenDown ? '(second start: Google Play services restarted during the first and Android killed the app with it) ' : ''}${screenText().slice(0, 200)}`;
   });
   await step('atv.5', 'the app opens from the TV home screen (leanback launcher)', async () => {
     sh(`am force-stop ${PKG}`);
