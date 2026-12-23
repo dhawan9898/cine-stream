@@ -76,6 +76,23 @@ export function patchManifest(xml) {
 }
 
 /**
+ * Android TV: list the app on the TV home screen with its banner (res/drawable-xhdpi/tv_banner.png),
+ * and ask for neither a touchscreen nor a TV interface, so one APK installs on phones and TVs.
+ */
+export function patchTv(xml) {
+  if (xml.includes('android.intent.category.LEANBACK_LAUNCHER')) return xml;
+  const launcher = /^([ \t]*)<category android:name="android\.intent\.category\.LAUNCHER"\s*\/>/m;
+  if (!launcher.test(xml) || !xml.includes('<application') || !xml.includes('</manifest>')) {
+    throw new Error('AndroidManifest.xml has no launcher entry to add the TV one to');
+  }
+  return xml
+    .replace(launcher, (line, indent) => `${line}\n${indent}<category android:name="android.intent.category.LEANBACK_LAUNCHER" />`)
+    .replace('<application', '<application android:banner="@drawable/tv_banner"')
+    .replace('</manifest>', '    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />\n' +
+      '    <uses-feature android:name="android.software.leanback" android:required="false" />\n</manifest>');
+}
+
+/**
  * The app theme gets the app's dark background: Capacitor paints the window (what shows behind the
  * status and navigation bars) with the theme's windowBackground, white on phones in light mode.
  */
@@ -154,7 +171,7 @@ function main() {
   syncNative({ packageName: PACKAGE_DIR.replaceAll('/', '.'), javaDir, resDir: join(root, 'app/src/main/res') });
 
   const manifestPath = join(root, 'app/src/main/AndroidManifest.xml');
-  writeFileSync(manifestPath, patchManifest(readFileSync(manifestPath, 'utf8')));
+  writeFileSync(manifestPath, patchTv(patchManifest(readFileSync(manifestPath, 'utf8'))));
 
   const stylesPath = join(root, 'app/src/main/res/values/styles.xml');
   writeFileSync(stylesPath, patchStyles(readFileSync(stylesPath, 'utf8')));
