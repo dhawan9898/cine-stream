@@ -444,7 +444,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
 
       {history.length > 0 && (
         <RailSection title="Continue Watching">
-          {history.map(item => (
+          {history.slice(0, 30).map(item => (
             <ResumeCard
               key={`${item.type}-${item.id}`}
               title={item.title}

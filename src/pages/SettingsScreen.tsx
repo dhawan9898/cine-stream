@@ -20,7 +20,7 @@ import { clearDismissed, getDismissed } from 'streamkit/core/dismissed.ts';
 import { NOT_INTERESTED_KEY } from '../services/suggestionPrefs.ts';
 import { SourceStatusList } from 'streamkit/ui/SourceStatusList.tsx';
 import { stateFromCounts, type SourceStatusRow } from 'streamkit/core/sourceStatus.ts';
-import { clearRecentProblems, recentProblems } from '../services/errorReporter.ts';
+import { clearRecentProblems, errorReportsOn, recentProblems, setErrorReportsOn } from '../services/errorReporter.ts';
 import { getYouTubeKey, setYouTubeKey } from '../services/youtubeKey.ts';
 import { ProviderHealthCheck } from '../components/ProviderHealthCheck.tsx';
 
@@ -114,10 +114,19 @@ export const SettingsScreen: React.FC = () => {
 
   // Keep counts in sync whenever history or bookmarks change across tabs/player
   useEffect(() => {
+    let jellyfinUrl = getUserPreferences().jellyfinUrl;
     return subscribeLibraryChanges(() => {
       setHistoryCount(getWatchHistory().length);
       setEpisodeCount(getEpisodeLogCount());
       setBookmarkCount(getBookmarks().length);
+      // Settings can change on another device while this screen is open.
+      const next = getUserPreferences();
+      setPrefs(next);
+      setTheme(getSavedTheme());
+      // An address being typed is left alone.
+      const before = jellyfinUrl;
+      jellyfinUrl = next.jellyfinUrl;
+      setJfUrl(typed => (typed === before ? next.jellyfinUrl : typed));
     });
   }, []);
 
@@ -238,6 +247,7 @@ export const SettingsScreen: React.FC = () => {
   const [showSources, setShowSources] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
   const [problems, setProblems] = useState(recentProblems);
+  const [reports, setReports] = useState(errorReportsOn);
   const inputStyle: React.CSSProperties = { width: '100%', padding: '10px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', background: 'var(--bg-elevated, rgba(255,255,255,0.06))', color: 'var(--text-primary)', fontSize: '14px' };
 
   return (
@@ -510,6 +520,17 @@ export const SettingsScreen: React.FC = () => {
           )}
           {backupStatus && <SettingsNote>{backupStatus}</SettingsNote>}
           <input ref={fileInputRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleImportFile} />
+        </SettingsSection>
+
+        <SettingsSection title="Privacy">
+          <SettingsRow
+            first
+            icon={<ShieldCheck size={18} />}
+            title="Send Error Reports"
+            hint="Tells the developer what failed, without titles or your account"
+            onClick={toggle(reports, () => { setErrorReportsOn(!reports); setReports(!reports); })}
+            trailing={<Switch on={reports} label="Send Error Reports" />}
+          />
         </SettingsSection>
 
         <SettingsSection title="About">

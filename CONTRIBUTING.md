@@ -59,3 +59,11 @@ See `docs/provider-architecture.md` > "Adding a source".
 ## streamkit
 
 `streamkit/` is shared with AniStream and copied in both repositories. When you change it here, copy the change to AniStream as well. CI warns when the two copies differ.
+
+## Account and sync
+
+Both apps share one Supabase project. The apps work with and without the newest version of these files, and with older app versions signed in to the same account.
+
+- Run `supabase/schema.sql`, then `supabase/errors.sql`, in the Supabase SQL editor after either changes. Both are safe to run again. Until `schema.sql` has been run, deleting an account removes the synced data but not the sign-in.
+- The "Reset password" email has to contain the code: in Supabase, open Authentication > Emails > Reset password and add `{{ .Token }}` to the text. Without it people have to paste the link from the email.
+- A push names the `updated_at` it was made from, and app versions that do not are recognised by whole milliseconds in that column. Do not set the column in the database.
