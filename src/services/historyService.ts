@@ -419,6 +419,16 @@ export interface BackupData {
   historyRemoved?: RemovedLog;
 }
 
+/**
+ * Settings that may leave the phone. The Jellyfin key is a password to the viewer's own server, and
+ * backups (a plain file in Downloads) and the cloud copy both start here, so it stays behind.
+ * Restoring or syncing keeps the key already on the device.
+ */
+function shareablePrefs(): Partial<UserPreferences> {
+  const { jellyfinApiKey: _key, ...rest } = getUserPreferences();
+  return rest;
+}
+
 export function exportBackup(): string {
   const data: BackupData = {
     version: 1,
@@ -426,7 +436,7 @@ export function exportBackup(): string {
     exportedAt: Date.now(),
     history: getWatchHistory(),
     bookmarks: getBookmarks(),
-    preferences: getUserPreferences(),
+    preferences: shareablePrefs(),
     episodeLog: readEpisodeLog(),
     historyRemoved: readRemoved()
   };
