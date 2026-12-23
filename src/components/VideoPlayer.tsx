@@ -606,6 +606,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             headers: audio.headers ?? res.headers,
             mode: langMode,
             subtitles: subtitlesForPlayer(res.subtitles, prefs.subtitleLanguage),
+            streamName: res.quality,
+            streamLanguages: res.languages?.join(' + '),
             preferredAudio: start.languages.join(','),
             dataSaver: prefs.dataSaver,
             defaultQuality: prefs.defaultQuality,
