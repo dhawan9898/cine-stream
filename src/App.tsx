@@ -180,8 +180,9 @@ export const App: React.FC = () => {
         dropLayers(depth);
         return;
       }
+      // Back from the first page on top of a tab returns to that tab (Search keeps its results).
+      // Going from a tab to Home is Android back's job (backStepRef), which needs no history entry.
       dropLayers(0);
-      if (tabRef.current !== 'home') setTab('home');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -221,7 +222,10 @@ export const App: React.FC = () => {
   }, [dropLayers]);
 
   const switchTab = useCallback((next: Tab) => {
+    const open = layersRef.current.length;
     dropLayers(0);
+    // The pages that just closed leave no history behind: a leftover entry swallowed the next Back.
+    if (open > 0 && window.history.state?.screen === 'layer') window.history.go(-window.history.state.depth);
     // The new screen comes in from the side its tab is on.
     setTabDir(Math.sign(TABS.findIndex(t => t.id === next) - TABS.findIndex(t => t.id === tabRef.current)));
     setMounted(prev => (prev[next] ? prev : { ...prev, [next]: true }));
