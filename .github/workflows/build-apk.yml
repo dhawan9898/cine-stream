@@ -104,8 +104,6 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           VITE_PROVIDER_CONFIG_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/provider-config.json
-          # Films on official YouTube channels, rebuilt daily by youtube-index.yml.
-          VITE_YOUTUBE_INDEX_URL: https://raw.githubusercontent.com/${{ github.repository }}/youtube-index/youtube-index.json
 
       # Walks every screen of the built app in headless Chrome with stubbed data; a crash or blank
       # screen stops the release here.

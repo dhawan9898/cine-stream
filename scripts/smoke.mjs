@@ -77,11 +77,18 @@ page.on('pageerror', e => problems.push(`uncaught: ${e.message.split('\n')[0]}`)
 // Playwright tries the most recently added route first: the catch-all must be added first.
 await page.route(/^https?:\/\/(?!localhost)/, r => r.abort());
 await page.route(/api\.themoviedb\.org/, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(tmdb(new URL(r.request().url()).pathname)) }));
-// The list of films on official YouTube channels: every even test title is a film.
-await page.route(/youtube-index\.json/, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-  version: 1, generatedAt: Date.now(), channels: { UC1: 'Goldmines' },
-  movies: Object.fromEntries(list.filter(m => m.media_type === 'movie').map(m => [m.id, [{ v: 'aaaaaaaaaaa', c: 'UC1', l: 'hi', m: 118 }]]))
-}) }));
+// YouTube's API knows one upload on an official channel, named after whatever film is searched for.
+let ytTitle = '';
+await page.route(/www\.googleapis\.com\/youtube\/v3\//, r => {
+  const url = new URL(r.request().url());
+  const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+  const json = (status, body) => r.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body) });
+  if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 200, headers });
+  if (r.request().headers()['x-goog-api-key'] !== 'good-key') return json(400, { error: { message: 'API key not valid. Please pass a valid API key.' } });
+  const channelId = 'UCyoXW-Dse7fURq30EWl_CUA';
+  if (url.pathname.endsWith('/search')) { ytTitle = url.searchParams.get('q').replace(/ full movie$/, ''); return json(200, { items: [{ id: { videoId: 'aaaaaaaaaaa' }, snippet: { channelId } }] }); }
+  return json(200, { items: ytTitle ? [{ id: 'aaaaaaaaaaa', snippet: { channelId, title: `${ytTitle} | Hindi Dubbed Full Movie | ${list.slice(0, 4).map(c => `Actor ${c.id}`).join(', ')}` }, contentDetails: { duration: 'PT1H58M' }, status: { embeddable: true, privacyStatus: 'public' } }] : [] });
+});
 await page.route(/www\.youtube\.com\/embed\//, r => r.fulfill({ status: 200, contentType: 'text/html', body: '<body style="background:#222">YouTube player</body>' }));
 await page.route(/www\.youtube\.com\/iframe_api/, r => r.fulfill({ status: 200, contentType: 'text/javascript', body: `
   window.YT = { Player: function (el, o) { window.__yt = o.events; this.getCurrentTime = () => 600; this.getDuration = () => 7000; this.pauseVideo = () => { window.__ytPaused = true; }; setTimeout(() => o.events.onReady({}), 0); } };
@@ -142,6 +149,18 @@ await step('Settings scrolls to the About section', async () => {
   await goTab('Settings');
   await page.getByText('Check for updates').scrollIntoViewIfNeeded();
   await page.getByText('Check for updates').waitFor();
+});
+
+await step('Settings: a YouTube key is tested and kept', async () => {
+  await page.getByText('YouTube Films', { exact: true }).click();
+  const box = page.getByLabel('YouTube API key');
+  await box.fill('bad-key');
+  await page.getByRole('button', { name: 'Save and Test' }).click();
+  await page.getByText('does not know this key').waitFor();
+  await box.fill('good-key');
+  await page.getByRole('button', { name: 'Save and Test' }).click();
+  await page.getByText('The key works.').waitFor();
+  if (await page.evaluate(() => localStorage.getItem('cinestream_youtube_api_key')) !== 'good-key') throw new Error('key not kept');
 });
 
 await step('Settings: Get Beta Updates switches on and off', async () => {

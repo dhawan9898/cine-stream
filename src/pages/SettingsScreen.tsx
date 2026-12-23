@@ -21,6 +21,7 @@ import { NOT_INTERESTED_KEY } from '../services/suggestionPrefs.ts';
 import { SourceStatusList } from 'streamkit/ui/SourceStatusList.tsx';
 import { stateFromCounts, type SourceStatusRow } from 'streamkit/core/sourceStatus.ts';
 import { clearRecentProblems, recentProblems } from '../services/errorReporter.ts';
+import { getYouTubeKey, setYouTubeKey, testYouTubeKey } from '../services/youtubeFilms.ts';
 import { ProviderHealthCheck } from '../components/ProviderHealthCheck.tsx';
 
 const THEMES: { id: Theme; label: string }[] = [
@@ -103,6 +104,10 @@ export const SettingsScreen: React.FC = () => {
   const [jfKey, setJfKey] = useState(() => getUserPreferences().jellyfinApiKey ?? '');
   const [jfStatus, setJfStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [jfTesting, setJfTesting] = useState(false);
+  const [showYouTube, setShowYouTube] = useState(false);
+  const [ytKey, setYtKey] = useState(() => getYouTubeKey());
+  const [ytStatus, setYtStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  const [ytTesting, setYtTesting] = useState(false);
   const [nmSession, setNmSession] = useState(() => getNetMirrorSession());
   const [nmBusy, setNmBusy] = useState(false);
   const [nmNote, setNmNote] = useState<string | null>(null);
@@ -201,6 +206,12 @@ export const SettingsScreen: React.FC = () => {
   const saveJellyfin = () => {
     update({ jellyfinUrl: jfUrl.trim(), jellyfinApiKey: jfKey.trim() });
     setJfStatus(null);
+  };
+  const testYouTube = async () => {
+    setYouTubeKey(ytKey);
+    setYtTesting(true);
+    setYtStatus(await testYouTubeKey());
+    setYtTesting(false);
   };
   const testJellyfin = async () => {
     saveJellyfin();
@@ -331,6 +342,37 @@ export const SettingsScreen: React.FC = () => {
                   </button>
                 </>
               )}
+            </div>
+          )}
+          <SettingsRow
+            icon={<Film size={18} />}
+            title="YouTube Films"
+            hint={ytKey ? 'On: full films from official channels' : 'Free full films from official channels. Needs your own free key'}
+            onClick={() => { hapticLight(); setShowYouTube(v => !v); }}
+            trailing={showYouTube ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
+          />
+          {showYouTube && (
+            <div style={{ padding: '0 16px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                Film pages then show &quot;Free on YouTube&quot; when Goldmines, Shemaroo or another official channel has the full film.
+                Turn on <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-primary)' }}>YouTube Data API v3</a> in
+                Google Cloud, create an <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-primary)' }}>API key</a> and
+                paste it here. The key stays on this device. It looks up 100 new films a day.
+              </p>
+              <input
+                type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                aria-label="YouTube API key" placeholder="YouTube API key" value={ytKey}
+                onChange={e => { setYtKey(e.target.value); setYtStatus(null); }} onBlur={() => setYouTubeKey(ytKey)} style={inputStyle}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <button onClick={() => { hapticLight(); void testYouTube(); }} disabled={ytTesting} className="interactive seg-pill" style={{ flex: '0 0 auto', padding: '8px 16px' }}>
+                  {ytTesting ? 'Testing…' : 'Save and Test'}
+                </button>
+                {ytStatus && <span role="status" style={{ fontSize: '12px', color: ytStatus.ok ? 'var(--text-secondary)' : 'var(--accent-danger)' }}>{ytStatus.message}</span>}
+              </div>
+              <p style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                Uses YouTube API Services: <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>YouTube Terms</a>, <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>Google Privacy Policy</a>.
+              </p>
             </div>
           )}
           <SettingsRow

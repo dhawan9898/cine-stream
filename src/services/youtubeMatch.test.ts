@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { looksLikeFullFilm, matchScore, pickFilm, titleCandidates, uploadLanguage, type Film, type Upload } from './youtubeMatch.ts';
+import { looksLikeFullFilm, matchScore, titleCandidates, uploadLanguage, type Film, type Upload } from './youtubeMatch.ts';
 
 const up = (title: string, minutes = 150, description = ''): Upload => ({ videoId: 'abcdefghijk', title, minutes, description });
 const sarrainodu: Film = { id: 1, titles: ['Sarrainodu', 'సరైనోడు'], year: 2016, runtime: 160, people: ['Allu Arjun', 'Rakul Preet Singh', 'Boyapati Srinu'] };
@@ -11,6 +11,7 @@ test('reads the film name out of common upload titles', () => {
   assert.equal(titleCandidates('Superhit Telugu Full Movie - Athadu (4K)')[0], 'Athadu');
   assert.ok(titleCandidates('Hindi Medium Full Movie | Irrfan Khan').includes('Hindi Medium'));
   assert.equal(titleCandidates('సరైనోడు Full Movie')[0], 'సరైనోడు');
+  assert.ok(titleCandidates('Movie 43 | Full Comedy Movie').includes('Movie 43'));
 });
 
 test('clips, songs, collections and short uploads are not films', () => {
@@ -34,10 +35,10 @@ test('a name match alone is not enough', () => {
   assert.equal(matchScore(up('Sarrainodu 2 Full Movie | Allu Arjun'), sarrainodu), 0, 'another title');
 });
 
-test('namesakes are told apart by cast, and a tie picks neither', () => {
+test('namesakes are told apart by cast', () => {
   const don78: Film = { id: 78, titles: ['Don'], year: 1978, runtime: 166, people: ['Amitabh Bachchan', 'Zeenat Aman'] };
   const don06: Film = { id: 6, titles: ['Don'], year: 2006, runtime: 168, people: ['Shah Rukh Khan', 'Priyanka Chopra'] };
-  assert.equal(pickFilm(up('Don Full Movie | Amitabh Bachchan', 165), [don06, don78])?.id, 78);
-  assert.equal(pickFilm(up('Don Full Movie', 165), [don06, don78]), null);
-  assert.equal(pickFilm(up('Don Full Movie | Amitabh Bachchan', 165), [don78, { ...don78, id: 79 }]), null);
+  const upload = up('Don Full Movie | Amitabh Bachchan', 165);
+  assert.ok(matchScore(upload, don78) > 0);
+  assert.equal(matchScore(upload, don06), 0);
 });

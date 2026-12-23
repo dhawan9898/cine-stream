@@ -20,7 +20,7 @@ import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 import { PosterCard } from '../components/PosterCard.tsx';
 import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
 import { TrailerModal } from '../components/TrailerModal.tsx';
-import { findYouTubeFilms, saveYouTubePosition, youTubePosition, type YouTubeFilm } from '../services/youtubeIndex.ts';
+import { findYouTubeFilms, saveYouTubePosition, youTubePosition, type YouTubeFilm } from '../services/youtubeFilms.ts';
 import { DownloadButton } from '../components/DownloadButton.tsx';
 import { downloadsSupported, downloadId, startDownload, removeDownload, downloadEpisodes, episodesToDownload } from '../services/downloadService.ts';
 import { useDownloads } from '../services/useDownloads.ts';
@@ -148,13 +148,23 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
     return () => { cancelled = true; };
   }, [media.id, isSeries, season, attempt]);
 
-  // Full films on official YouTube channels (services/youtubeIndex.ts).
+  // Full films on official YouTube channels (services/youtubeFilms.ts), when the viewer added
+  // a YouTube key. The wait keeps a page that is only passed through from using up a daily search.
   useEffect(() => {
-    if (isSeries) return;
+    if (isSeries || !details) return;
     let cancelled = false;
-    void findYouTubeFilms(media.id, deviceRegion(), media.language).then(films => { if (!cancelled) setYouTubeFilms(films); });
-    return () => { cancelled = true; };
-  }, [media.id, media.language, isSeries]);
+    const film = {
+      id: details.id,
+      titles: [details.title, details.originalTitle].filter((t): t is string => !!t),
+      year: details.releaseDate ? Number(details.releaseDate.slice(0, 4)) : undefined,
+      runtime: details.runtime || undefined,
+      people: details.cast.slice(0, 12).map(c => c.name)
+    };
+    const timer = window.setTimeout(() => {
+      void findYouTubeFilms(film, deviceRegion(), details.language).then(films => { if (!cancelled) setYouTubeFilms(films); });
+    }, 800);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [details, isSeries]);
 
   const shown: MediaItem = details ?? media;
   const year = shown.releaseDate ? shown.releaseDate.slice(0, 4) : '';
