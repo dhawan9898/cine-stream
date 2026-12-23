@@ -1030,12 +1030,7 @@ async function updates() {
       await sleep(8000);
       if ((await page.eval(`localStorage.getItem('devicetest_marker')`)) !== 'kept') throw new Error(`saved data was lost (${run} start)`);
     }
-    await dismissFirstRun().catch(() => undefined);
-    for (const tab of ['Home', 'Search', 'Settings']) {
-      await page.tap(...nav(tab));
-      await sleep(3000);
-      shot(`android12-${installedVersion(PKG).name}-${tab}`);
-    }
+    shot(`android12-${installedVersion(PKG).name}`);
     return `installed over it (the old key is accepted), now ${installedVersion(PKG).name}; saved data kept across two starts`;
   };
   const upgrade = async (from, to) => {

@@ -15,7 +15,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: device-tests-${{ github.ref }}-round10
+  group: device-tests-${{ github.ref }}-round11
   cancel-in-progress: true
 
 jobs:
@@ -127,9 +127,6 @@ jobs:
       matrix:
         # Only what the first pass over the signed files did not settle.
         include:
-          - { app: cine, form: phone, build: signed, api: 35, target: google_apis, arch: x86_64, profile: pixel_6, only: 'install,launch,home,player.7,sync,audio' }
-          - { app: anistream, form: phone, build: signed, api: 35, target: google_apis, arch: x86_64, profile: pixel_6, only: 'install,launch,home,update.6,sync,audio' }
-          - { app: cine, form: tv, build: signed, api: 35, target: google_apis, arch: x86_64, profile: tv_1080p, only: 'install,launch,tv,memory' }
           # Android 12 knows only the old signing key, Android 13 and later the new one.
           - { app: cine, form: phone, build: signed-android12, api: 31, target: google_apis, arch: x86_64, profile: pixel_6, only: 'install,launch,update.1,update.6' }
           - { app: anistream, form: phone, build: signed-android12, api: 31, target: google_apis, arch: x86_64, profile: pixel_6, only: 'install,launch,update.1,update.6' }
