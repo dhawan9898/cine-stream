@@ -11,7 +11,8 @@ import { gzipSync } from 'node:zlib';
 
 const KB = 1024;
 const BUDGETS = [
-  { name: 'Main chunk (first screen)', match: /^index-.*\.js$/, maxGzip: 155 * KB },
+  // 155 -> 157: slow-network fallback for the catalog, stalled-answer timeouts and safer account sync.
+  { name: 'Main chunk (first screen)', match: /^index-.*\.js$/, maxGzip: 157 * KB },
   { name: 'Web player chunk (hls.js)', match: /^WebPlayer-.*\.js$/, maxGzip: 205 * KB },
   { name: 'Main stylesheet', match: /^index-.*\.css$/, maxGzip: 9 * KB },
   { name: 'All JavaScript', match: /\.js$/, maxGzip: 420 * KB, total: true }

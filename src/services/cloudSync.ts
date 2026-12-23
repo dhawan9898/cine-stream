@@ -183,7 +183,12 @@ export function createCloudSync(options: CloudSyncOptions) {
     return session;
   }
 
+  // Moves on whenever someone signs in or out. Work started before that must not finish for the new
+  // state: a token refresh answered after "Sign out" used to sign the device back in.
+  let epoch = 0;
+
   function forget(): void {
+    epoch++;
     session = null;
     save(SESSION_KEY, null);
     save(BASE_KEY, null);
@@ -191,17 +196,33 @@ export function createCloudSync(options: CloudSyncOptions) {
     setStatus({ user: null, lastSyncedAt: null, syncing: false });
   }
 
-  /** A token good for the next request, refreshed when it is about to run out. */
-  async function token(): Promise<string | null> {
+  /** A token good for the next request, refreshed when it is about to run out (or `renew` is set). */
+  async function token(renew = false): Promise<string | null> {
     if (!session) return null;
-    if (session.expiresAt - Date.now() > 60_000) return session.accessToken;
+    if (!renew && session.expiresAt - Date.now() > 60_000) return session.accessToken;
+    const started = epoch;
     try {
-      return adopt(await request('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: session.refreshToken } }))?.accessToken ?? null;
+      const answer = await request('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: session.refreshToken } });
+      return epoch === started ? adopt(answer)?.accessToken ?? null : null;
     } catch (e) {
       // The refresh token was revoked or expired: signed out. Anything else (offline): try again later.
       const code = (e as { status?: number }).status;
-      if (code === 400 || code === 401 || code === 403) forget();
+      if (epoch === started && (code === 400 || code === 401 || code === 403)) forget();
       throw e;
+    }
+  }
+
+  /** A request as the signed-in user. A token the server no longer accepts is renewed once. */
+  async function authed(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<unknown> {
+    const bearer = await token();
+    if (!bearer) throw new Error('Signed out');
+    try {
+      return await request(path, { ...init, token: bearer });
+    } catch (e) {
+      if ((e as { status?: number }).status !== 401) throw e;
+      const renewed = await token(true);
+      if (!renewed) throw e;
+      return request(path, { ...init, token: renewed });
     }
   }
 
@@ -210,10 +231,10 @@ export function createCloudSync(options: CloudSyncOptions) {
   let again = false;
 
   async function runSync(): Promise<void> {
-    const bearer = await token();
-    if (!bearer || !session) return;
+    if (!session) return;
     const userId = session.user.id;
-    const rows = (await request(`/rest/v1/user_data?app=eq.${encodeURIComponent(options.app)}&select=kind,data`, { token: bearer })) as Array<{ kind: string; data: Json }> | null;
+    const started = epoch;
+    const rows = (await authed(`/rest/v1/user_data?app=eq.${encodeURIComponent(options.app)}&select=kind,data`)) as Array<{ kind: string; data: Json }> | null;
     const remote: Record<string, Json> = {};
     for (const row of rows ?? []) remote[row.kind] = row.data;
 
@@ -238,19 +259,21 @@ export function createCloudSync(options: CloudSyncOptions) {
       merged = mergeWith(local);
     }
 
+    // Signed out (or in to another account) meanwhile: this account's data is not for this device now.
+    if (epoch !== started) return;
     if (Object.keys(merged).some(kind => !same(merged[kind], local[kind]))) {
       applying = true;
       try { await options.write(merged); } finally { applying = false; }
     }
     const changed = Object.keys(merged).filter(kind => merged[kind] !== undefined && !same(merged[kind], remote[kind]));
     if (changed.length > 0) {
-      await request('/rest/v1/user_data?on_conflict=user_id,app,kind', {
+      await authed('/rest/v1/user_data?on_conflict=user_id,app,kind', {
         method: 'POST',
-        token: bearer,
         headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
         body: changed.map(kind => ({ user_id: userId, app: options.app, kind, data: merged[kind], updated_at: new Date().toISOString() }))
       });
     }
+    if (epoch !== started) return;
     save(BASE_KEY, { user: userId, state: merged });
     save(SYNCED_KEY, Date.now());
     setStatus({ lastSyncedAt: Date.now(), error: null });
@@ -261,8 +284,12 @@ export function createCloudSync(options: CloudSyncOptions) {
     if (!configured || !session) return Promise.resolve();
     if (running) { again = true; return running; }
     setStatus({ syncing: true });
+    const started = epoch;
     running = runSync()
-      .catch(e => { setStatus({ error: e instanceof Error ? e.message : 'Sync failed' }); })
+      .catch(e => {
+        // Signed out while it ran: nothing to report.
+        if (epoch === started || session) setStatus({ error: e instanceof Error ? e.message : 'Sync failed' });
+      })
       .finally(() => {
         running = null;
         setStatus({ syncing: false });
@@ -279,8 +306,14 @@ export function createCloudSync(options: CloudSyncOptions) {
     timer = setTimeout(() => { timer = null; void syncNow(); }, DEBOUNCE_MS);
   }
 
+  /** Adopts the session of someone who just signed in. */
+  function enter(data: unknown): Session | null {
+    epoch++;
+    return adopt(data);
+  }
+
   async function signIn(email: string, password: string): Promise<void> {
-    if (!adopt(await request('/auth/v1/token?grant_type=password', { method: 'POST', body: { email: email.trim(), password } }))) {
+    if (!enter(await request('/auth/v1/token?grant_type=password', { method: 'POST', body: { email: email.trim(), password } }))) {
       throw new Error('Sign-in failed');
     }
     await syncNow();
@@ -297,7 +330,7 @@ export function createCloudSync(options: CloudSyncOptions) {
     if (Array.isArray(ids) && ids.length === 0) {
       throw Object.assign(new Error('This email already has an account. Sign in with its password instead.'), { code: 'account_exists' });
     }
-    const signedIn = adopt(response);
+    const signedIn = enter(response);
     if (!signedIn) return { needsConfirmation: true };
     await syncNow();
     return { needsConfirmation: false };
@@ -324,7 +357,7 @@ export function createCloudSync(options: CloudSyncOptions) {
         body: { type: 'email', email: email.trim(), token: cleanToken }
       });
     }
-    if (!adopt(res)) {
+    if (!enter(res)) {
       throw new Error('Verification failed. Invalid or expired confirmation code.');
     }
     await syncNow();

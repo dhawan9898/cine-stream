@@ -190,3 +190,41 @@ test('Where to watch: official services in the viewer region, subscription first
   assert.equal(deviceRegion('en-US'), 'US');
   assert.equal(deviceRegion('en'), 'IN');
 });
+
+test('the offline copy of a discover row is found on another day; upcoming and released rows stay apart', async () => {
+  const { staleKey } = await import('./tmdb.ts');
+  const row = (day: string) => `https://api.themoviedb.org/3/discover/movie?api_key=k&page=1&with_genres=28&primary_release_date.lte=${day}`;
+  assert.equal(staleKey(row('2026-12-22')), staleKey(row('2026-12-23')));
+  assert.notEqual(staleKey(row('2026-12-22')), staleKey(row('2026-12-22') + '&primary_release_date.gte=2026-12-23'));
+  assert.ok(!staleKey(row('2026-12-22')).includes('api_key'));
+});
+
+// Without IndexedDB (node) saved copies come from the store earlier versions used.
+const saveCopy = (path: string, id: number) => (ls.setItem as (k: string, v: string) => void)(
+  `cinestream_stale_https://api.themoviedb.org/3${path}?language=en-US&page=7`,
+  JSON.stringify({ savedAt: Date.now(), data: { results: [{ id, title: 'Saved', poster_path: '/s.jpg', release_date: '2001-01-01' }] } })
+);
+
+test('a slow connection shows the saved copy, and the late answer is not lost or asked for twice', async () => {
+  process.env.VITE_TMDB_API_KEY = 'test-key';
+  const core = await import('./tmdb.ts?slow');
+  saveCopy('/movie/popular', 501);
+  let answer: (r: Response) => void = () => undefined;
+  respondWith = () => new Promise(resolve => { answer = resolve; });
+  const started = Date.now();
+  assert.deepEqual((await core.getPopularMovies(7)).map(i => i.id), [501]);
+  assert.ok(Date.now() - started < 3000);
+  assert.equal(urls.length, 1);
+  answer(new Response('{"results":[]}'));
+});
+
+test('after a refresh, a slow connection waits for the new answer instead of showing the old copy', async () => {
+  process.env.VITE_TMDB_API_KEY = 'test-key';
+  const core = await import('./tmdb.ts?refreshed');
+  const { clearPersistedCache } = await import('./persistentCache.ts');
+  saveCopy('/tv/popular', 502);
+  await new Promise(r => setTimeout(r, 5));
+  clearPersistedCache();
+  respondWith = () => new Promise(resolve => setTimeout(() => resolve(new Response(JSON.stringify({ results: [{ id: 503, name: 'New', first_air_date: '2001-01-01' }] }))), 1800));
+  assert.deepEqual((await core.getPopularTV(7)).map(i => i.id), [503]);
+});
