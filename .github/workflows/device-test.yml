@@ -23,7 +23,7 @@ on:
         options: [full, short]
         default: full
       phone_api:
-        description: Android image for the phone checks (only with phone_checks)
+        description: Android images for the phone checks, comma separated (only with phone_checks)
         type: string
         default: '35'
       phone_checks:
@@ -35,7 +35,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-widget
+  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-a16
   cancel-in-progress: true
 
 jobs:
@@ -49,12 +49,15 @@ jobs:
           CINE_RUN: ${{ inputs.cine_run || '51430917071' }}
           ANISTREAM_RUN: ${{ inputs.anistream_run || '51430948654' }}
           SUITE: ${{ inputs.suite || 'short' }}
-          PHONE_CHECKS: ${{ inputs.phone_checks || 'install,launch,widget' }}
-          PHONE_API: ${{ inputs.phone_api || '35' }}
+          PHONE_CHECKS: ${{ inputs.phone_checks || 'baseline,install,launch,home,player.1,film.1' }}
+          PHONE_API: ${{ inputs.phone_api || '36,37.0' }}
         run: |
           node <<'JS'
           const { CINE_RUN, ANISTREAM_RUN, SUITE, PHONE_CHECKS, PHONE_API } = process.env;
-          const image = (form, api, target = 'google_apis', arch = 'x86_64', profile = 'pixel_6') => ({ form, api, target, arch, profile, only: '' });
+          // Android 17 images need more memory, and their window system fails on the older software renderer.
+          const newest = api => Number(api) >= 37;
+          const image = (form, api, target = 'google_apis', arch = 'x86_64', profile = 'pixel_6') =>
+            ({ form, api, target, arch, profile, only: '', ram: newest(api) ? '4096M' : '3072M', gpu: newest(api) ? 'swangle_indirect' : 'swiftshader_indirect' });
           const phone = image('phone', '35');
           const tv = { ...image('tv', '35', 'google_apis', 'x86_64', 'tv_1080p'), only: 'install,launch,tv,memory' };
           const atv = { ...image('atv', '34', 'android-tv', 'x86', 'tv_1080p'), only: 'atv,memory' };
@@ -72,7 +75,7 @@ jobs:
           for (const [app, run] of [['cine', CINE_RUN], ['anistream', ANISTREAM_RUN]]) {
             if (!run) continue;
             if (!/^\d+$/.test(run)) throw new Error(`${app}_run must be a run number, not "${run}"`);
-            const run_on = PHONE_CHECKS ? [{ ...image('phone', /^[\d.]+$/.test(PHONE_API) ? PHONE_API : '35'), only: PHONE_CHECKS.replace(/[^\w.,-]/g, '') }] : [...devices, ...oldest[app].map(api => image('old', api))];
+            const run_on = PHONE_CHECKS ? PHONE_API.split(',').filter(a => /^[\d.]+$/.test(a)).map(api => ({ ...image('phone', api), only: PHONE_CHECKS.replace(/[^\w.,-]/g, '') })) : [...devices, ...oldest[app].map(api => image('old', api))];
             include.push(...run_on.map(d => ({ app, run, ...d })));
           }
           if (!include.length) throw new Error('give cine_run, anistream_run or both');
@@ -192,9 +195,9 @@ jobs:
           cores: 4
           # The newest image refuses an install for lack of space with the default disk.
           disk-size: 8G
-          ram-size: 3072M
+          ram-size: ${{ matrix.ram }}
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none -no-snapshot
           script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }} --only "${{ matrix.only }}"
 
       - name: Print the results into the log
