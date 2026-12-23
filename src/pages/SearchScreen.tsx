@@ -67,6 +67,8 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
 
   useEffect(() => {
     shownFor.current = debounced;
+    // A filter left from the last search could hide everything in this one.
+    setFilter('all');
     setPaging({ page: 1, more: false, loading: false, failed: false });
     if (!debounced) { setResults([]); setPeople([]); setLoading(false); setError(false); return; }
     let cancelled = false;
@@ -105,6 +107,8 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ active, onBack, onSe
   // Near the end of the results, or a page too short to scroll: fetch the next one.
   const screenRef = useRef<HTMLDivElement | null>(null);
   const nearEnd = () => {
+    // While new words are being typed, the old search has nothing more to fetch.
+    if (query.trim() !== debounced) return;
     const el = screenRef.current;
     if (el && el.clientHeight > 0 && !paging.failed && el.scrollHeight - el.scrollTop - el.clientHeight < 600) loadMore();
   };
