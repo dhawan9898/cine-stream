@@ -1,6 +1,6 @@
 // MediaDetailScreen.tsx - Title page: banner, Play/Resume, My List, trailer,
 // and tabs for episodes, cast and recommendations.
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Check, Clapperboard, ChevronDown, Download, Play, Plus, RotateCw } from 'lucide-react';
 import { CategoryPicker, type CategorySection } from 'streamkit/ui/CategoryPicker.tsx';
 import {
@@ -20,13 +20,16 @@ import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 import { PosterCard } from '../components/PosterCard.tsx';
 import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
 import { TrailerModal } from '../components/TrailerModal.tsx';
+import { findYouTubeFilms, saveYouTubePosition, youTubePosition, type YouTubeFilm } from '../services/youtubeIndex.ts';
 import { DownloadButton } from '../components/DownloadButton.tsx';
 import { downloadsSupported, downloadId, startDownload, removeDownload, downloadEpisodes, episodesToDownload } from '../services/downloadService.ts';
 import { useDownloads } from '../services/useDownloads.ts';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '../services/hapticsService.ts';
-import { Priority, prefetchStream, resolveStream } from '../providers/index.ts';
+import { Priority, languageName, prefetchStream, resolveStream } from '../providers/index.ts';
 import { CalendarClock } from 'lucide-react';
-import { isReleased, type WatchProvider } from '../services/tmdb.ts';
+import { deviceRegion, isReleased, type WatchProvider } from '../services/tmdb.ts';
+
+const YouTubePlayer = lazy(() => import('streamkit/ui/YouTubePlayer.tsx').then(m => ({ default: m.YouTubePlayer })));
 
 const WATCH_KIND: Record<WatchProvider['kind'], string> = { stream: 'Subscription', free: 'Free', ads: 'Free with ads', rent: 'Rent', buy: 'Buy' };
 import { shortDate } from '../services/following.ts';
@@ -62,6 +65,9 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const [tab, setTab] = useState<DetailTab>(isSeries ? 'episodes' : 'similar');
   const [expanded, setExpanded] = useState(false);
   const [trailerOpen, setTrailerOpen] = useState(false);
+  const [youTubeFilms, setYouTubeFilms] = useState<YouTubeFilm[]>([]);
+  const [youTubeFilm, setYouTubeFilm] = useState<YouTubeFilm | null>(null);
+  const closeYouTube = useCallback(() => setYouTubeFilm(null), []);
   const downloads = useDownloads();
   const canDownload = downloadsSupported();
   // A season download in progress: how many episodes were handed to the downloader so far.
@@ -141,6 +147,14 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
       .finally(() => { if (!cancelled) setLoadingEpisodes(false); });
     return () => { cancelled = true; };
   }, [media.id, isSeries, season, attempt]);
+
+  // Full films on official YouTube channels (services/youtubeIndex.ts).
+  useEffect(() => {
+    if (isSeries) return;
+    let cancelled = false;
+    void findYouTubeFilms(media.id, deviceRegion(), media.language).then(films => { if (!cancelled) setYouTubeFilms(films); });
+    return () => { cancelled = true; };
+  }, [media.id, media.language, isSeries]);
 
   const shown: MediaItem = details ?? media;
   const year = shown.releaseDate ? shown.releaseDate.slice(0, 4) : '';
@@ -286,6 +300,20 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
             <div><i style={{ transform: `scaleX(${history.progressPercent / 100})` }} /></div>
             <span>{Math.round(history.progressPercent)}% watched</span>
           </div>
+        )}
+
+        {youTubeFilms.length > 0 && (
+          <section className="detail-where" aria-label="Free on YouTube">
+            <h2 className="detail-where-title">Free on YouTube</h2>
+            <div className="detail-youtube">
+              {youTubeFilms.slice(0, 6).map(f => (
+                <button key={f.videoId} onClick={() => { hapticMedium(); setYouTubeFilm(f); }} className="interactive glass-panel detail-youtube-btn">
+                  <Play size={15} fill="currentColor" aria-hidden="true" />
+                  <span>{languageName(f.language) ?? 'Watch'} <small>{f.channel} • {f.minutes} min</small></span>
+                </button>
+              ))}
+            </div>
+          </section>
         )}
 
         {details?.watchProviders && (
@@ -489,6 +517,19 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
       </div>
 
       <TrailerModal trailer={trailerOpen ? trailer : null} title={shown.title} onClose={() => setTrailerOpen(false)} />
+      {youTubeFilm && (
+        <Suspense fallback={null}>
+          <YouTubePlayer
+            key={youTubeFilm.videoId}
+            source={{ videoId: youTubeFilm.videoId }}
+            title={shown.title}
+            subtitle={[languageName(youTubeFilm.language), `${youTubeFilm.channel} on YouTube`].filter(Boolean).join(' • ')}
+            start={{ index: 0, seconds: youTubePosition(youTubeFilm.videoId) }}
+            onPosition={at => saveYouTubePosition(youTubeFilm.videoId, at.seconds, at.duration)}
+            onClose={closeYouTube}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

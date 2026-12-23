@@ -77,6 +77,15 @@ page.on('pageerror', e => problems.push(`uncaught: ${e.message.split('\n')[0]}`)
 // Playwright tries the most recently added route first: the catch-all must be added first.
 await page.route(/^https?:\/\/(?!localhost)/, r => r.abort());
 await page.route(/api\.themoviedb\.org/, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(tmdb(new URL(r.request().url()).pathname)) }));
+// The list of films on official YouTube channels: every even test title is a film.
+await page.route(/youtube-index\.json/, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+  version: 1, generatedAt: Date.now(), channels: { UC1: 'Goldmines' },
+  movies: Object.fromEntries(list.filter(m => m.media_type === 'movie').map(m => [m.id, [{ v: 'aaaaaaaaaaa', c: 'UC1', l: 'hi', m: 118 }]]))
+}) }));
+await page.route(/www\.youtube\.com\/embed\//, r => r.fulfill({ status: 200, contentType: 'text/html', body: '<body style="background:#222">YouTube player</body>' }));
+await page.route(/www\.youtube\.com\/iframe_api/, r => r.fulfill({ status: 200, contentType: 'text/javascript', body: `
+  window.YT = { Player: function (el, o) { window.__yt = o.events; this.getCurrentTime = () => 600; this.getDuration = () => 7000; this.pauseVideo = () => { window.__ytPaused = true; }; setTimeout(() => o.events.onReady({}), 0); } };
+  window.onYouTubeIframeAPIReady();` }));
 await page.route(/image\.tmdb\.org/, r => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
 await page.route(/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/tags\//, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ body: RELEASE_NOTES }) }));
 await page.route(/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/latest/, r => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
@@ -177,6 +186,23 @@ await step('hero Info opens a title page', async () => {
 await step('title page shows Where to watch with the official service', async () => {
   const where = page.locator('.overlay:not(.leaving)').last().getByRole('region', { name: 'Where to watch' });
   await where.getByText('Netflix', { exact: true }).waitFor();
+});
+
+await step('a film on an official YouTube channel plays in YouTube\'s player and resumes', async () => {
+  const button = page.locator('.overlay:not(.leaving)').last().getByRole('region', { name: 'Free on YouTube' }).getByRole('button', { name: /Hindi/ });
+  await button.click();
+  const frame = page.locator('.yt-player iframe');
+  await frame.waitFor();
+  await page.waitForFunction(() => window.__yt);
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: 'smoke-shots/youtube-player.png' });
+  await page.getByRole('button', { name: 'Close player' }).click();
+  await frame.waitFor({ state: 'detached' });
+  await button.click();
+  if (!(await frame.getAttribute('src')).includes('start=600')) throw new Error('did not resume');
+  await page.evaluate(() => window.__yt.onError({ data: 100 }));
+  await page.getByText('taken down from YouTube').waitFor();
+  await page.getByRole('button', { name: 'Close player' }).click();
 });
 
 await step('Play ends in a player or a clear error, never a blank page', async () => {
