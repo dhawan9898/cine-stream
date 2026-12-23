@@ -23,7 +23,7 @@ const watch = (m: typeof film | typeof show) => H.saveWatchProgress({ media: m, 
 /** What a sync that read the state before the change would write back. */
 const staleSnapshot = () => JSON.parse(H.exportBackup()) as H.BackupData;
 
-beforeEach(() => { mem.clear(); H.importBackup(JSON.stringify({ app: 'CineStream', history: [], episodeLog: {} })); tick(); });
+beforeEach(() => { mem.clear(); H.clearWatchHistory(); H.importBackup(JSON.stringify({ app: 'CineStream', history: [], episodeLog: {} })); tick(); });
 
 test('a title removed with ✕ is not brought back by a sync that still had it', () => {
   watch(film); tick(); watch(show); tick();
@@ -81,6 +81,20 @@ test('restoring a backup file brings its titles back, even ones removed since', 
   tick();
   H.applySyncedState(staleSnapshot());
   assert.deepEqual(H.getWatchHistory().map(h => h.id), [film.id], 'and the next sync keeps them');
+});
+
+test('restoring an older backup keeps what was watched and saved since', () => {
+  watch(film); H.toggleBookmark(film); tick();
+  const backup = H.exportBackup();
+  H.toggleBookmark(film); H.toggleBookmark(show);
+  watch(show); tick();
+  watch(film); tick();
+  const latest = H.getMediaWatchHistory(film.id, 'movie')!.lastWatchedAt;
+  H.importBackup(backup);
+  assert.deepEqual(H.getWatchHistory().map(h => h.id), [film.id, show.id]);
+  assert.equal(H.getMediaWatchHistory(film.id, 'movie')!.lastWatchedAt, latest, 'the newer position wins');
+  assert.ok(Object.keys(H.getEpisodeProgress(show.id)).length > 0);
+  assert.deepEqual(H.getBookmarks().map(b => b.id).sort(), [film.id, show.id]);
 });
 
 test.after(() => { Date.now = realNow; });
