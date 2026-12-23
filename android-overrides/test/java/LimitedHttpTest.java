@@ -32,6 +32,7 @@ public class LimitedHttpTest {
     private final CountDownLatch done = new CountDownLatch(1);
     private volatile String status = "200 OK";
     private volatile String range = "";
+    private volatile byte filler = 'x';
 
     @Before
     public void start() throws IOException {
@@ -55,7 +56,7 @@ public class LimitedHttpTest {
             OutputStream out = socket.getOutputStream();
             out.write(("HTTP/1.1 " + status + "\r\nContent-Type: video/mp4\r\nContent-Length: " + FILM + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             byte[] piece = new byte[64 * 1024];
-            java.util.Arrays.fill(piece, (byte) 'x');
+            java.util.Arrays.fill(piece, filler);
             while (sent.get() < FILM) {
                 out.write(piece);
                 sent.addAndGet(piece.length);
@@ -69,7 +70,7 @@ public class LimitedHttpTest {
 
     private LimitedHttp.Answer ask(int maxBytes) throws IOException {
         return LimitedHttp.get("http://127.0.0.1:" + server.getLocalPort() + "/film.mp4",
-                Collections.singletonMap("Range", "bytes=0-1023"), 5_000, maxBytes);
+                Collections.singletonMap("Range", "bytes=0-1023"), 5_000, maxBytes, false);
     }
 
     @Test
@@ -81,6 +82,24 @@ public class LimitedHttpTest {
         assertEquals("video/mp4", answer.headers.get("Content-Type"));
         assertTrue("the connection is closed", done.await(5, TimeUnit.SECONDS));
         assertTrue("sent " + sent.get(), sent.get() < IN_FLIGHT);
+    }
+
+    @Test
+    public void aFilmReadAsAPlaylistIsDroppedAtOnce() throws Exception {
+        filler = 0;
+        LimitedHttp.Answer answer = LimitedHttp.get("http://127.0.0.1:" + server.getLocalPort() + "/film",
+                Collections.emptyMap(), 5_000, 8 * 1024 * 1024, true);
+        assertEquals(200, answer.status);
+        assertTrue("read " + answer.body.length, answer.body.length <= 16 * 1024);
+        assertTrue(done.await(5, TimeUnit.SECONDS));
+        assertTrue("sent " + sent.get(), sent.get() < IN_FLIGHT);
+    }
+
+    @Test
+    public void aLongPlaylistIsReadUpToItsLimit() throws Exception {
+        LimitedHttp.Answer answer = LimitedHttp.get("http://127.0.0.1:" + server.getLocalPort() + "/list",
+                Collections.emptyMap(), 5_000, 1024 * 1024, true);
+        assertEquals(1024 * 1024, answer.body.length);
     }
 
     @Test
