@@ -127,15 +127,14 @@ jobs:
         app: [cine]
         form: [phone]
         build: [stable]
-        # The published CineStream beta, the updates only: my first try at the in-app update stopped on my
-        # own mistake.
+        # The published CineStream beta, the in-app update only: did it lose an unfinished download.
         include:
           - form: phone
             api: 35
             target: google_apis
             arch: x86_64
             profile: pixel_6
-            only: install,launch,home,update,memory
+            only: install,update.5
     steps:
       - uses: actions/checkout@v7
 

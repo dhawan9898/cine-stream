@@ -950,6 +950,17 @@ async function updates() {
     await dismissFirstRun();
     await waitForHome();
     oldOom += oomLines() - oomBefore;
+    // The download is still unfinished here, so note what the old version itself still holds after a restart.
+    const downloads = () => page.eval(`(async () => {
+      const native = (await window.Capacitor.Plugins.DownloadsPlugin.list()).downloads.map(d => d.state + ' ' + Math.round(d.percent) + '%');
+      return 'native: ' + (native.join(', ') || 'none');
+    })()`).catch(e => `native list failed: ${e.message.slice(0, 80)}`);
+    await goTab('Library');
+    await page.tap('[role="tab"], button.seg-pill', /^Downloads/);
+    await sleep(1500);
+    const listed = FILM.test(await page.text());
+    const before = `${await downloads()}; ${listed ? 'listed' : 'not listed'} under Downloads`;
+    if (had.download && !listed) { had.download = false; had.note = `${had.note || ''} ${target.previous} had already dropped the unfinished download before updating`; }
     sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
     await goTab('Settings');
     await waitForSwitches();
@@ -968,8 +979,8 @@ async function updates() {
     await start({ fresh: true });
     await dismissFirstRun();
     await waitForHome();
-    await kept(had, 'first');
-    return `updated itself to ${target.version}; kept: ${Object.entries(had).filter(([k, v]) => v && k !== 'note').map(([k]) => k).join(', ')}${had.note ? ` (${had.note})` : ''}`;
+    try { await kept(had, 'first'); } catch (e) { throw new Error(`updated itself to ${target.version}, but ${e.message}. Downloads before: ${before}; after: ${await downloads()}`); }
+    return `updated itself to ${target.version}; downloads before: ${before}; kept: ${Object.entries(had).filter(([k, v]) => v && k !== 'note').map(([k]) => k).join(', ')}${had.note ? ` (${had.note})` : ''}`;
   });
 
   await step('update.3', 'in-app update to a newer release, confirmed in Android\'s installer', async () => {
