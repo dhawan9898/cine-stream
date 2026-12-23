@@ -6,6 +6,7 @@
 // YouTube's own player plays the film (streamkit/ui/YouTubePlayer.tsx): its streams are never extracted, so
 // this is not a stream provider.
 import { readPersistedAsync, writePersisted } from './persistentCache.ts';
+import { getYouTubeKey, YOUTUBE_KEY_EVENT } from './youtubeKey.ts';
 import { looksLikeFullFilm, matchScore, uploadLanguage, type Film, type Upload } from './youtubeMatch.ts';
 
 /** Channels run by a company that owns or licenses its films. Only add such a channel. `language`: when the title does not say. */
@@ -13,6 +14,21 @@ export const OFFICIAL_CHANNELS: Record<string, { name: string; language: string 
   'UCyoXW-Dse7fURq30EWl_CUA': { name: 'Goldmines', language: 'hi' },
   'UCBOmfqgTZi7yDp4-3Lr_3lA': { name: 'Shemaroo Movies', language: 'hi' },
   'UCYauDsl-rswjQGpA0_-Z9Pw': { name: 'Ultra Movie Parlour', language: 'hi' },
+  'UCF1JIbMUs6uqoZEY1Haw0GQ': { name: 'Shemaroo', language: 'hi' },
+  'UC0PKLLmL8pIJLjOI1gBH_pA': { name: 'Shemaroo Comedy', language: 'hi' },
+  'UCnUThAM6snz59wDb5nl5Zjg': { name: 'Shemaroo 4K Premium', language: 'hi' },
+  'UCOF23vGxkbhN4wl7ROrgXsA': { name: 'Goldmines Bollywood', language: 'hi' },
+  'UCu7Hg0f3rxqZ6qs-188ZbjQ': { name: 'Goldmines Dishoom', language: 'hi' },
+  'UC9Gc7V2a2y6nScxIVnrN1Tg': { name: 'Goldmines Comedy', language: 'hi' },
+  'UCmL1WlDI8UkXDXCXcBQN9CA': { name: 'Ultra Bollywood', language: 'hi' },
+  'UC3ar28GS6o1p0m_wabfk2zw': { name: 'Pen Movies', language: 'hi' },
+  'UCxtwjNPrymSvS4UD_6HgcxQ': { name: 'NH Studioz', language: 'hi' },
+  'UCAB29sl-DN4Gq3GL1Cj_OlQ': { name: 'B4U Movies', language: 'hi' },
+  'UCt7_pnSRPKU3bu2GqmgH8gQ': { name: 'Wamindia Movies', language: 'hi' },
+  'UCX_uPA_dGf7wXjuMEaSKLJA': { name: 'Aditya Movies', language: 'hi' },
+  'UCintIUOJEktQBfhEI9XXpuw': { name: 'Telugu Filmnagar', language: 'te' },
+  'UCU0PnZqMDQ0uvwacGzCX3NA': { name: 'Suresh Productions', language: 'te' },
+  'UCIeNlITYK46VkR7yIuTL8GQ': { name: 'Volga Video', language: 'te' },
   'UCoy3dQzEdq1y2zMnT4pdj3Q': { name: 'SriBalajiMovies', language: 'te' },
   'UCx90XU2NsIhcc-XR3mlzv8A': { name: 'Rajshri Tamil', language: 'ta' },
   'UC8IHAQMuiJdY6ALuhG7iU8Q': { name: 'FilmRise Movies', language: 'en' },
@@ -27,6 +43,11 @@ export interface YouTubeFilm {
   channel: string;
 }
 
+/** Their newest films make up Home's row. */
+const HOME_CHANNELS = ['Goldmines', 'Shemaroo Movies', 'Ultra Movie Parlour', 'Goldmines Bollywood', 'Pen Movies', 'NH Studioz', 'B4U Movies', 'Aditya Movies', 'Telugu Filmnagar', 'SriBalajiMovies', 'FilmRise Movies'];
+const HOME_KEEP_MS = 12 * 60 * 60 * 1000;
+const HOME_FILMS = 24;
+
 const API = 'https://www.googleapis.com/youtube/v3';
 const TIMEOUT_MS = 10_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -35,21 +56,6 @@ const KEEP_MS = 14 * DAY_MS;
 const KEEP_MISS_MS = 5 * DAY_MS;
 /** After "daily limit reached" or a refused key, nothing is asked for this long. */
 const PAUSE_MS = 60 * 60 * 1000;
-
-// ---- the viewer's key -------------------------------------------------------------------------------
-
-const KEY = 'cinestream_youtube_api_key';
-
-export function getYouTubeKey(): string {
-  try { return localStorage.getItem(KEY) ?? ''; } catch { return ''; }
-}
-
-export function setYouTubeKey(key: string): void {
-  const next = key.trim();
-  if (next === getYouTubeKey()) return;
-  pausedUntil = 0;
-  try { if (next) localStorage.setItem(KEY, next); else localStorage.removeItem(KEY); } catch { /* storage unavailable */ }
-}
 
 // ---- YouTube Data API -------------------------------------------------------------------------------
 
@@ -60,6 +66,17 @@ class YouTubeApiError extends Error {
 }
 
 let pausedUntil = 0;
+let pausedFor = '';
+/** The key that was refused: another one is tried at once. */
+let pausedKey = '';
+
+const isPaused = (key: string) => key === pausedKey && Date.now() < pausedUntil;
+function pause(e: unknown): string {
+  const message = (e as Error).message;
+  if (e instanceof YouTubeApiError && e.stop) { pausedUntil = Date.now() + PAUSE_MS; pausedFor = message; pausedKey = getYouTubeKey(); }
+  console.warn('[youtubeFilms]', message);
+  return message;
+}
 
 function explain(status: number, body: string): YouTubeApiError {
   if (/API_KEY_INVALID|keyInvalid|API key not valid/i.test(body)) return new YouTubeApiError('YouTube does not know this key. Check that all of it was copied.', true);
@@ -84,6 +101,9 @@ export async function testYouTubeKey(key = getYouTubeKey()): Promise<{ ok: boole
   if (!key.trim()) return { ok: false, message: 'Enter a key first.' };
   try {
     await api('videos', { part: 'id', id: 'aaaaaaaaaaa' }, key.trim());
+    // It may have been refused a moment ago (the API not turned on yet): Home's row and title pages ask again.
+    pausedUntil = 0;
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(YOUTUBE_KEY_EVENT));
     return { ok: true, message: 'The key works.' };
   } catch (e) { return { ok: false, message: (e as Error).message }; }
 }
@@ -91,7 +111,7 @@ export async function testYouTubeKey(key = getYouTubeKey()): Promise<{ ok: boole
 interface SearchItem { id?: { videoId?: string }; snippet?: { channelId?: string } }
 interface VideoItem {
   id: string;
-  snippet: { title: string; description?: string; channelId: string; liveBroadcastContent?: string };
+  snippet: { title: string; description?: string; channelId: string; publishedAt?: string; liveBroadcastContent?: string; thumbnails?: { medium?: { url?: string } } };
   contentDetails?: { duration?: string; regionRestriction?: { allowed?: string[]; blocked?: string[] } };
   status?: { embeddable?: boolean; privacyStatus?: string };
 }
@@ -102,16 +122,22 @@ export function minutesOf(iso = ''): number {
   return m ? Math.round(Number(m[1] ?? 0) * 1440 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) + Number(m[4] ?? 0) / 60) : 0;
 }
 
+/** A full film on an official channel that may be embedded and plays in `region`; null for anything else. */
+function officialFilm(v: VideoItem, region: string): { upload: Upload; film: YouTubeFilm } | null {
+  const channel = OFFICIAL_CHANNELS[v.snippet.channelId];
+  const where = v.contentDetails?.regionRestriction;
+  if (!channel || !v.status?.embeddable || v.status.privacyStatus !== 'public' || (v.snippet.liveBroadcastContent ?? 'none') !== 'none') return null;
+  if ((where?.allowed && !where.allowed.includes(region)) || where?.blocked?.includes(region)) return null;
+  const upload: Upload = { videoId: v.id, title: v.snippet.title, description: v.snippet.description ?? '', minutes: minutesOf(v.contentDetails?.duration) };
+  if (!looksLikeFullFilm(upload)) return null;
+  return { upload, film: { videoId: v.id, language: uploadLanguage(upload.title, channel.language), minutes: upload.minutes, channel: channel.name } };
+}
+
 /** The uploads that are this film, on an official channel, and play here: its own language first, then one language after the other. */
 export function filmsAmong(videos: VideoItem[], film: Film, region: string, originalLanguage?: string): YouTubeFilm[] {
   return videos.flatMap((v): YouTubeFilm[] => {
-    const channel = OFFICIAL_CHANNELS[v.snippet.channelId];
-    const where = v.contentDetails?.regionRestriction;
-    if (!channel || !v.status?.embeddable || v.status.privacyStatus !== 'public' || (v.snippet.liveBroadcastContent ?? 'none') !== 'none') return [];
-    if ((where?.allowed && !where.allowed.includes(region)) || where?.blocked?.includes(region)) return [];
-    const upload: Upload = { videoId: v.id, title: v.snippet.title, description: v.snippet.description ?? '', minutes: minutesOf(v.contentDetails?.duration) };
-    if (!looksLikeFullFilm(upload) || matchScore(upload, film) === 0) return [];
-    return [{ videoId: v.id, language: uploadLanguage(upload.title, channel.language), minutes: upload.minutes, channel: channel.name }];
+    const found = officialFilm(v, region);
+    return found && matchScore(found.upload, film) > 0 ? [found.film] : [];
   }).sort((x, y) => Number(y.language === originalLanguage) - Number(x.language === originalLanguage) || x.language.localeCompare(y.language) || y.minutes - x.minutes);
 }
 
@@ -125,45 +151,63 @@ async function search(film: Film, region: string, originalLanguage: string | und
   return filmsAmong(videos.items ?? [], film, region, originalLanguage);
 }
 
-/** Official uploads of a film that play in `region`; empty without a key, or when there are none or YouTube cannot be asked. */
-export async function findYouTubeFilms(film: Film, region: string, originalLanguage?: string): Promise<YouTubeFilm[]> {
+/** `problem`: why YouTube could not be asked, for the viewer. */
+export interface YouTubeResult { films: YouTubeFilm[]; problem?: string }
+
+/** Official uploads of a film that play in `region`; null without a key. */
+export async function findYouTubeFilms(film: Film, region: string, originalLanguage?: string): Promise<YouTubeResult | null> {
   const key = getYouTubeKey();
-  if (!key || !film.titles[0]) return [];
-  const cacheKey = `youtube_films_v1:${region}:${film.id}`;
+  if (!key || !film.titles[0]) return null;
+  // v2: looser title rules and more channels; what v1 did not find may be found now.
+  const cacheKey = `youtube_films_v2:${region}:${film.id}`;
   const saved = await readPersistedAsync<YouTubeFilm[]>(cacheKey).catch(() => null);
-  if (Array.isArray(saved)) return saved;
-  if (Date.now() < pausedUntil) return [];
+  if (Array.isArray(saved)) return { films: saved };
+  if (isPaused(key)) return { films: [], problem: pausedFor };
   try {
     const films = await search(film, region, originalLanguage, key);
     writePersisted(cacheKey, films, films.length ? KEEP_MS : KEEP_MISS_MS);
-    return films;
-  } catch (e) {
-    if (e instanceof YouTubeApiError && e.stop) pausedUntil = Date.now() + PAUSE_MS;
-    console.warn('[youtubeFilms]', (e as Error).message);
-    return [];
-  }
+    return { films };
+  } catch (e) { return { films: [], problem: pause(e) }; }
 }
 
-// ---- where the viewer stopped ---------------------------------------------------------------------
+// ---- Home's row ---------------------------------------------------------------------------------------
 
-const POSITIONS_KEY = 'cinestream_youtube_positions_v1';
-const MAX_POSITIONS = 100;
+/** A film as its channel lists it: YouTube's own title and picture. */
+export interface NewYouTubeFilm extends YouTubeFilm { title: string; image: string }
 
-function positions(): Array<[string, number]> {
+/**
+ * The newest full films of the main official channels that play in `region`, newest first, no channel
+ * crowding out the others. Costs about 25 of the key's 10,000 daily units and none of its searches.
+ */
+export async function newYouTubeFilms(region: string): Promise<NewYouTubeFilm[]> {
+  const key = getYouTubeKey();
+  if (!key) return [];
+  const cacheKey = `youtube_home_v1:${region}`;
+  const saved = await readPersistedAsync<NewYouTubeFilm[]>(cacheKey).catch(() => null);
+  if (Array.isArray(saved)) return saved;
+  if (isPaused(key)) return [];
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(POSITIONS_KEY) || '[]');
-    return Array.isArray(v) ? v.filter((p): p is [string, number] => Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'number') : [];
-  } catch { return []; }
-}
-
-export function youTubePosition(videoId: string): number {
-  return positions().find(([id]) => id === videoId)?.[1] ?? 0;
-}
-
-/** Remembers the second reached; the first minute and the end credits count as not started. */
-export function saveYouTubePosition(videoId: string, seconds: number, duration: number): void {
-  const rest = positions().filter(([id]) => id !== videoId);
-  const keep = seconds > 60 && (!duration || seconds < duration * 0.96);
-  const next = keep ? [[videoId, Math.floor(seconds)] as [string, number], ...rest] : rest;
-  try { localStorage.setItem(POSITIONS_KEY, JSON.stringify(next.slice(0, MAX_POSITIONS))); } catch { /* storage unavailable */ }
+    const channels = Object.entries(OFFICIAL_CHANNELS).filter(([, c]) => c && HOME_CHANNELS.includes(c.name)).map(([id]) => id);
+    // A channel's uploads are the playlist with the channel's id, UU for UC. One channel failing leaves the others.
+    const lists = await Promise.allSettled(channels.map(id => api<{ items?: { contentDetails: { videoId: string } }[] }>(
+      'playlistItems', { part: 'contentDetails', playlistId: `UU${id.slice(2)}`, maxResults: '50' }, key)));
+    const ids = lists.flatMap(l => (l.status === 'fulfilled' ? (l.value.items ?? []).map(i => i.contentDetails.videoId) : []));
+    const refused = lists.find((l): l is PromiseRejectedResult => l.status === 'rejected');
+    if (!ids.length) { if (refused) throw refused.reason; return []; }
+    const pages = await Promise.all(Array.from({ length: Math.ceil(ids.length / 50) }, (_, i) =>
+      api<{ items?: VideoItem[] }>('videos', { part: 'snippet,contentDetails,status', id: ids.slice(i * 50, i * 50 + 50).join(',') }, key)));
+    const perChannel = new Map<string, number>();
+    const films = pages.flatMap(p => p.items ?? [])
+      .sort((a, b) => (b.snippet.publishedAt ?? '').localeCompare(a.snippet.publishedAt ?? ''))
+      .flatMap((v): NewYouTubeFilm[] => {
+        const found = officialFilm(v, region);
+        const image = v.snippet.thumbnails?.medium?.url;
+        const count = perChannel.get(v.snippet.channelId) ?? 0;
+        if (!found || !image || count >= 4) return [];
+        perChannel.set(v.snippet.channelId, count + 1);
+        return [{ ...found.film, title: v.snippet.title, image }];
+      }).slice(0, HOME_FILMS);
+    if (films.length && !refused) writePersisted(cacheKey, films, HOME_KEEP_MS);
+    return films;
+  } catch (e) { pause(e); return []; }
 }

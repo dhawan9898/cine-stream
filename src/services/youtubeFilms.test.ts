@@ -6,7 +6,8 @@ const store = new Map<string, string>();
   getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); },
   removeItem: (k: string) => { store.delete(k); }, key: (i: number) => [...store.keys()][i] ?? null, get length() { return store.size; }
 };
-const { filmsAmong, findYouTubeFilms, getYouTubeKey, minutesOf, saveYouTubePosition, setYouTubeKey, testYouTubeKey, youTubePosition } = await import('./youtubeFilms.ts');
+const { filmsAmong, findYouTubeFilms, minutesOf, newYouTubeFilms, testYouTubeKey } = await import('./youtubeFilms.ts');
+const { getYouTubeKey, saveYouTubePosition, setYouTubeKey, youTubePosition } = await import('./youtubeKey.ts');
 const { exportBackup } = await import('./historyService.ts');
 
 const GOLDMINES = 'UCyoXW-Dse7fURq30EWl_CUA';
@@ -33,7 +34,7 @@ const finds = (videos: ReturnType<typeof video>[]) => youTube(path => ({
   body: { items: path === 'search' ? videos.map(v => ({ id: { videoId: v.id }, snippet: { channelId: v.snippet.channelId } })) : videos }
 }));
 
-beforeEach(() => { setYouTubeKey(''); setYouTubeKey('my-key'); });
+beforeEach(() => setYouTubeKey('my-key'));
 
 test('only official uploads of this film that play in the region, the original language first', () => {
   const videos = [
@@ -52,25 +53,44 @@ test('only official uploads of this film that play in the region, the original l
 test('without a key nothing is asked', async () => {
   setYouTubeKey('');
   finds([video('hindidubbed')]);
-  assert.deepEqual(await findYouTubeFilms(film(10), 'IN'), []);
+  assert.equal(await findYouTubeFilms(film(10), 'IN'), null);
+  assert.deepEqual(await newYouTubeFilms('IN'), []);
   assert.equal(asked.length, 0);
 });
 
 test('a film costs one search, and none the next time; the key is in no address', async () => {
   finds([video('hindidubbed')]);
-  for (let visit = 0; visit < 2; visit++) assert.deepEqual((await findYouTubeFilms(film(11), 'IN')).map(f => f.videoId), ['hindidubbed']);
+  for (let visit = 0; visit < 2; visit++) assert.deepEqual((await findYouTubeFilms(film(11), 'IN'))!.films.map(f => f.videoId), ['hindidubbed']);
   assert.deepEqual(asked.map(a => a.url.pathname.split('/').pop()), ['search', 'videos']);
   assert.ok(asked.every(a => a.key === 'my-key' && !a.url.href.includes('my-key')));
 });
 
 test('a used-up key stops asking and is not remembered as "no film"; a new key asks again', async () => {
   youTube(() => ({ status: 403, body: { error: { errors: [{ reason: 'quotaExceeded' }] } } }));
-  assert.deepEqual(await findYouTubeFilms(film(12), 'IN'), []);
-  await findYouTubeFilms(film(13), 'IN');
+  for (const id of [12, 13]) assert.match((await findYouTubeFilms(film(id), 'IN'))!.problem ?? '', /daily limit/);
   assert.equal(asked.length, 1);
   finds([video('hindidubbed')]);
+  assert.equal((await findYouTubeFilms(film(12), 'IN'))!.films.length, 0);
+  assert.equal(asked.length, 0);
   setYouTubeKey('another-key');
-  assert.equal((await findYouTubeFilms(film(12), 'IN')).length, 1);
+  assert.equal((await findYouTubeFilms(film(12), 'IN'))!.films.length, 1);
+  // The same key again, once a test shows that it works.
+  setYouTubeKey('my-key');
+  assert.equal((await testYouTubeKey()).ok, true);
+  assert.equal((await findYouTubeFilms(film(13), 'IN'))!.films.length, 1);
+});
+
+test("Home's row: new full films only, at most 4 per channel, kept for the next visit", async () => {
+  const many = Array.from({ length: 6 }, (_, i) => video(`goldmines0${i}`));
+  const clip = video('justascene1', { title: 'Sarrainodu Best Scene | Allu Arjun' });
+  const items = [clip, ...many].map((v, i) => ({ ...v, snippet: { ...v.snippet, publishedAt: `2026-12-0${i + 1}`, thumbnails: { medium: { url: `https://i.ytimg.com/${v.id}.jpg` } } } }));
+  youTube(path => ({ body: { items: path === 'playlistItems' ? (asked.length === 1 ? items.map(v => ({ contentDetails: { videoId: v.id } })) : []) : items } }));
+  const films = await newYouTubeFilms('IN');
+  assert.deepEqual(films.map(f => f.videoId), ['goldmines05', 'goldmines04', 'goldmines03', 'goldmines02']);
+  assert.ok(!asked.some(a => a.url.pathname.endsWith('/search')));
+  const before = asked.length;
+  assert.equal((await newYouTubeFilms('IN')).length, 4);
+  assert.equal(asked.length, before);
 });
 
 test('Test Key says what is wrong', async () => {

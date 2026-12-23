@@ -20,7 +20,8 @@ import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 import { PosterCard } from '../components/PosterCard.tsx';
 import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
 import { TrailerModal } from '../components/TrailerModal.tsx';
-import { findYouTubeFilms, saveYouTubePosition, youTubePosition, type YouTubeFilm } from '../services/youtubeFilms.ts';
+import type { YouTubeFilm, YouTubeResult } from '../services/youtubeFilms.ts';
+import { getYouTubeKey, saveYouTubePosition, youTubePosition } from '../services/youtubeKey.ts';
 import { DownloadButton } from '../components/DownloadButton.tsx';
 import { downloadsSupported, downloadId, startDownload, removeDownload, downloadEpisodes, episodesToDownload } from '../services/downloadService.ts';
 import { useDownloads } from '../services/useDownloads.ts';
@@ -65,7 +66,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const [tab, setTab] = useState<DetailTab>(isSeries ? 'episodes' : 'similar');
   const [expanded, setExpanded] = useState(false);
   const [trailerOpen, setTrailerOpen] = useState(false);
-  const [youTubeFilms, setYouTubeFilms] = useState<YouTubeFilm[]>([]);
+  const [youTube, setYouTube] = useState<YouTubeResult | null>(null);
   const [youTubeFilm, setYouTubeFilm] = useState<YouTubeFilm | null>(null);
   const closeYouTube = useCallback(() => setYouTubeFilm(null), []);
   const downloads = useDownloads();
@@ -151,17 +152,17 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   // Full films on official YouTube channels (services/youtubeFilms.ts), when the viewer added
   // a YouTube key. The wait keeps a page that is only passed through from using up a daily search.
   useEffect(() => {
-    if (isSeries || !details) return;
+    if (isSeries || !details || !getYouTubeKey()) return;
     let cancelled = false;
     const film = {
       id: details.id,
       titles: [details.title, details.originalTitle].filter((t): t is string => !!t),
       year: details.releaseDate ? Number(details.releaseDate.slice(0, 4)) : undefined,
       runtime: details.runtime || undefined,
-      people: details.cast.slice(0, 12).map(c => c.name)
+      people: details.cast.map(c => c.name)
     };
     const timer = window.setTimeout(() => {
-      void findYouTubeFilms(film, deviceRegion(), details.language).then(films => { if (!cancelled) setYouTubeFilms(films); });
+      void import('../services/youtubeFilms.ts').then(m => m.findYouTubeFilms(film, deviceRegion(), details.language)).then(found => { if (!cancelled) setYouTube(found); });
     }, 800);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [details, isSeries]);
@@ -312,11 +313,12 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
           </div>
         )}
 
-        {youTubeFilms.length > 0 && (
+        {youTube && (
           <section className="detail-where" aria-label="Free on YouTube">
             <h2 className="detail-where-title">Free on YouTube</h2>
             <div className="detail-youtube">
-              {youTubeFilms.slice(0, 6).map(f => (
+              {youTube.films.length === 0 && <p>{youTube.problem ?? 'No official channel we know has this full film.'}</p>}
+              {youTube.films.slice(0, 6).map(f => (
                 <button key={f.videoId} onClick={() => { hapticMedium(); setYouTubeFilm(f); }} className="interactive glass-panel detail-youtube-btn">
                   <Play size={15} fill="currentColor" aria-hidden="true" />
                   <span>{languageName(f.language) ?? 'Watch'} <small>{f.channel} • {f.minutes} min</small></span>
