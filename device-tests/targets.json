@@ -19,8 +19,8 @@
     "repo": "dhawan9898/Anistream",
     "pkg": "com.anicli.stream",
     "apk": "AniStream",
-    "version": "11.30",
-    "previous": "11.29",
+    "version": "11.31",
+    "previous": "11.30",
     "updateTo": "",
     "next": {
       "version": "11.31",
@@ -28,6 +28,7 @@
       "merge": [],
       "baseRef": "v11.30",
       "signedRun": 51364559318
-    }
+    },
+    "beta": true
   }
 }

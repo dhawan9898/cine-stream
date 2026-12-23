@@ -22,7 +22,12 @@ const FORM = arg('form');
 const ONLY = process.argv.includes('--only') ? arg('only').split(',') : null;
 const NEXT = process.argv.includes('--build') && arg('build') === 'next';
 const entry = JSON.parse(readFileSync(new URL('./targets.json', import.meta.url)))[APP];
-const target = NEXT ? { ...entry, version: entry.next.version, previous: entry.version, updateTo: '' } : entry;
+// `released` runs the version before the one in targets.json, to see whether a fault is new.
+const RELEASED = process.argv.includes('--build') && arg('build') === 'released';
+const target = NEXT ? { ...entry, version: entry.next.version, previous: entry.version, updateTo: '' }
+  : RELEASED ? { ...entry, version: entry.previous, updateTo: '' } : entry;
+// The new player is in the coming build and, once published, in the beta.
+const NEW = NEXT || (!RELEASED && !!entry.beta);
 const PKG = target.pkg;
 const CINE = APP === 'cine';
 
@@ -46,7 +51,7 @@ let seenAnrs = 0;
 
 /** One check. Returning a string records it as the detail; throwing records a failure. */
 async function step(id, name, fn) {
-  if (ONLY && !ONLY.includes(id.split('.')[0])) return false;
+  if (ONLY && !ONLY.includes(id.split('.')[0]) && !ONLY.includes(id)) return false;
   const started = Date.now();
   // The page was replaced or its renderer died since the last step: say so and attach to the new one.
   let lost = '';
@@ -440,7 +445,7 @@ async function phone() {
     await page.waitFor(`[...document.images].filter(i => i.complete && i.naturalWidth > 1).length >= 4`, 30_000, 'Home after the player');
   });
 
-  if (NEXT && CINE) await downloads();
+  if (NEW && CINE) await downloads();
 
   if (CINE) await step('memory.1', 'a server that sends a whole 150 MB video for a 1 KB question does not fill the memory', async () => {
     await reset();
@@ -605,7 +610,7 @@ async function player() {
     const text = playerUp() ? screenText() : '';
     shot('player-failed-stream');
     const report = playerUp() ? `the player shows: ${text.slice(0, 300)}` : 'the player closed itself';
-    if (NEXT && !/try again|retry/i.test(text)) throw new Error(report);
+    if (NEW && !/try again|retry/i.test(text)) throw new Error(report);
     await closePlayer();
     return report;
   });
@@ -683,7 +688,7 @@ async function player() {
       return `seeked ${before} -> ${after} ms${extra.spriteVtt ? `; fetched ${asked.join(', ')}` : ''}`;
     });
   }
-  if (NEXT) await step('player.8', 'a tap shows the player controls', async () => {
+  if (NEW) await step('player.8', 'a tap shows the player controls', async () => {
     await reset();
     await playClip('master.m3u8');
     await waitForPlayback();
@@ -1110,7 +1115,7 @@ async function tv() {
     if ((await textLength()) < 20) throw new Error('blank after the player');
   });
 
-  if (NEXT) await step('tv.player-3', 'the arrows reach the buttons; Back hides the controls before it leaves', async () => {
+  if (NEW) await step('tv.player-3', 'the arrows reach the buttons; Back hides the controls before it leaves', async () => {
     await reset();
     await playClip('master.m3u8');
     await waitForPlayback();

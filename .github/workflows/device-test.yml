@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: device-tests-${{ github.ref }}-round4
+  group: device-tests-${{ github.ref }}-round6
   cancel-in-progress: true
 
 jobs:
@@ -23,6 +23,8 @@ jobs:
   # real update would. `merge` in targets.json adds branches that are not combined yet. Nothing is published.
   next:
     name: Build ${{ matrix.app }} (released and coming) with a test key
+    # Off while the published betas are being tested; nothing unreleased is under test.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -122,17 +124,40 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [cine, anistream]
-        form: [phone]
-        build: [next]
-        # The fourth round: the checks my test got wrong (leaving the player, the small window, the seek bar,
-        # settings after an update).
+        app: [anistream]
+        form: [phone, tv, atv]
+        build: [stable]
+        # The published beta: a short pass on a phone and two TVs, and the released version's small window
+        # for comparison.
         include:
           - form: phone
             api: 35
             target: google_apis
             arch: x86_64
             profile: pixel_6
+            only: install,launch,home,player,update,memory
+          # A TV-sized screen on an image whose WebView can be inspected: how the app behaves with a remote.
+          - form: tv
+            api: 35
+            target: google_apis
+            arch: x86_64
+            profile: tv_1080p
+            only: install,launch,tv,memory
+          # A real Android TV image: does it install, show on the home screen and take the remote.
+          - form: atv
+            api: 34
+            target: android-tv
+            arch: x86
+            profile: tv_1080p
+            only: atv,memory
+          - app: anistream
+            form: phone
+            build: released
+            api: 35
+            target: google_apis
+            arch: x86_64
+            profile: pixel_6
+            only: install,launch,home,player.4
     steps:
       - uses: actions/checkout@v7
 
@@ -141,7 +166,7 @@ jobs:
           node-version: 22
 
       - name: Download the released APKs
-        if: matrix.build == 'stable'
+        if: matrix.build != 'next'
         env:
           GH_TOKEN: ${{ github.token }}
           APP: ${{ matrix.app }}
@@ -149,6 +174,7 @@ jobs:
           set -euo pipefail
           read -r repo apk version previous < <(node -p "const t=require('./device-tests/targets.json')[process.env.APP]; [t.repo,t.apk,t.version,t.previous].join(' ')")
           mkdir apks
+          [ "${{ matrix.build }}" != released ] || version="$previous"
           gh release download "v$version" --repo "$repo" --pattern "$apk-v$version.apk" --output apks/current.apk
           gh release download "v$previous" --repo "$repo" --pattern "$apk-v$previous.apk" --output apks/previous.apk
 
@@ -213,7 +239,7 @@ jobs:
           ram-size: 3072M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }} --build ${{ matrix.build }} --only install,launch,home,player,update,memory
+          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }} --build ${{ matrix.build }} --only ${{ matrix.only }}
 
       - name: Print the results into the log
         if: always()
