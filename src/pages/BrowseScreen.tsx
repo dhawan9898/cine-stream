@@ -8,6 +8,7 @@ import {
   GENRES,
   categorySupports,
   getCategory,
+  mixedPage,
   type TypeFilter
 } from '../services/categories.ts';
 import { PosterCard } from '../components/PosterCard.tsx';
@@ -15,35 +16,12 @@ import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { hapticLight, hapticSelection } from '../services/hapticsService.ts';
 
-/** A mixed page of films and shows. One side failing is left out; both failing is an error. */
-async function bothTypes(movies: Promise<MediaItem[]>, shows: Promise<MediaItem[]>): Promise<MediaItem[]> {
-  const [m, t] = await Promise.allSettled([movies, shows]);
-  if (m.status === 'rejected' && t.status === 'rejected') throw m.reason;
-  return interleaveMedia(m.status === 'fulfilled' ? m.value : [], t.status === 'fulfilled' ? t.value : []);
-}
-
 interface BrowseScreenProps {
   source: BrowseSource;
   onBack: () => void;
   /** Kept for the caller; the page no longer switches category itself (Categories lives on Home). */
   onOpenSource?: (source: BrowseSource) => void;
   onSelectMedia: (media: MediaItem) => void;
-}
-
-function interleaveMedia(a: MediaItem[], b: MediaItem[]): MediaItem[] {
-  const out: MediaItem[] = [];
-  const seen = new Set<string>();
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    for (const m of [a[i], b[i]]) {
-      if (!m) continue;
-      const k = `${m.mediaType}-${m.id}`;
-      if (!seen.has(k)) {
-        seen.add(k);
-        out.push(m);
-      }
-    }
-  }
-  return out;
 }
 
 export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSelectMedia }) => {
@@ -90,10 +68,10 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
     if (genreKey === 'all') {
       if (source.category && GENRES.some(g => g.key === source.category?.key)) {
         if (activeType === 'all') {
-          return bothTypes(
+          return mixedPage([
             discoverMedia({ type: 'movie', page: pageNum, sortBy: sort }),
             discoverMedia({ type: 'tv', page: pageNum, sortBy: sort })
-          );
+          ]);
         }
         return discoverMedia({ type: activeType, page: pageNum, sortBy: sort });
       }
@@ -127,10 +105,10 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
           sortBy: sort
         });
       } else {
-        return await bothTypes(
+        return await mixedPage([
           discoverMedia({ type: 'movie', genres: genre.movie, language: langCode, page: pageNum, sortBy: sort }),
           discoverMedia({ type: 'tv', genres: genre.tv, language: langCode, page: pageNum, sortBy: sort })
-        );
+        ]);
       }
     } catch (err) {
       // In-memory or offline fallback: load source and filter locally by genre IDs
@@ -342,7 +320,11 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
         <ErrorState compact message={catalogErrorText("Couldn't load more titles. Check your connection.")} onRetry={() => loadNext()} />
       )}
 
-      {!loading && items.length === 0 && (
+      {!loading && failed && items.length === 0 && (
+        <ErrorState message={catalogErrorText(`Couldn't load ${source.title} right now. Check your connection and try again.`)} onRetry={() => loadNext(true)} />
+      )}
+
+      {!loading && !failed && items.length === 0 && (
         <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-secondary)' }}>
           <p style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '8px' }}>
             No titles found

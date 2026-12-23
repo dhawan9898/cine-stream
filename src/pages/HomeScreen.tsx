@@ -298,7 +298,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
     return () => { cancelled = true; };
   }, [tasteKey]);
 
-  const resumable = useContinueWatching(history);
+  const resumable = useContinueWatching(history, paused);
   // Get what you were watching ready first, so Continue Watching plays at once.
   const warmKey = resumable.slice(0, 3).map(r => `${r.item.type}-${r.item.id}-${r.season}-${r.episode}`).join(',');
   useEffect(() => {

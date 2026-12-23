@@ -9,11 +9,13 @@ export const tmdbEpisodes = (showId: number): EpisodeSource => ({
   seasons: () => getMediaDetails(showId, 'tv').then(d => (d.seasons ?? []).map(s => s.seasonNumber))
 });
 
-export function useContinueWatching(history: WatchHistoryItem[]): ContinueEntry[] {
+// `paused`: Home is hidden. Coming back looks again, so a newly aired episode shows up.
+export function useContinueWatching(history: WatchHistoryItem[], paused = false): ContinueEntry[] {
   const [next, setNext] = useState<Record<string, { season: number; episode: number } | null>>({});
   const finished = history.filter(h => h.type === 'tv' && h.episode !== undefined && isEpisodeFinished(h));
   const key = finished.map(continueKey).join(',');
   useEffect(() => {
+    if (paused) return;
     let cancelled = false;
     for (const h of finished) {
       nextEpisodeAfter(tmdbEpisodes(h.id), h.season ?? 1, h.episode ?? 1)
@@ -24,6 +26,6 @@ export function useContinueWatching(history: WatchHistoryItem[]): ContinueEntry[
     }
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the key covers what was finished
-  }, [key]);
+  }, [key, paused]);
   return useMemo(() => continueEntries(history, next), [history, next]);
 }
