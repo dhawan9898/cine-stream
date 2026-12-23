@@ -1,7 +1,10 @@
 // VideoPlayer.tsx - Background stream resolution engine with dual ExoPlayer/WebPlayer (direct streams only, never iframes)
 import { reportError } from '../services/errorReporter.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, WifiOff, PlayCircle, AlertTriangle } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { PlayerMessage, PlayerPill } from 'streamkit/player/PlayerMessage.tsx';
+import { playerSleep } from 'streamkit/player/sleepTimer.ts';
+import { isOnline, playbackProblem } from 'streamkit/player/playbackProblem.ts';
 import { StreamLoading } from './StreamLoading.tsx';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { getTVSeasonEpisodes, type MediaItem, type EpisodeItem } from '../services/tmdb.ts';
@@ -30,6 +33,8 @@ interface VideoPlayerProps {
   episodeList?: EpisodeItem[];
   onBack: () => void;
   onSelectEpisode?: (ep: EpisodeItem) => void;
+  /** Called before onBack when the viewer wants their downloads instead. */
+  onOpenDownloads?: () => void;
 }
 
 const isNative = Capacitor.isNativePlatform();
@@ -92,10 +97,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   episode = 1,
   episodeList = [],
   onBack,
-  onSelectEpisode
+  onSelectEpisode,
+  onOpenDownloads
 }) => {
   const isSeries = media.mediaType === 'tv';
   const [source, setSource] = useState<ResolvedStream | null>(null);
+  // The web player's sleep timer lasts from episode to episode, and ends with the player.
+  useEffect(() => () => playerSleep.cancel(), []);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<number>(0);
@@ -107,6 +115,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // Bumped by every pick in the native Servers tile: picking a server again after it failed must ask again.
   const [serverPicks, setServerPicks] = useState<number>(0);
   const show = { type: media.mediaType, id: media.id };
+  const art = media.backdrop || media.poster || undefined;
   // Where the stream now loaded should start (the web player reads it; native gets it with play()).
   const [startMs, setStartMs] = useState<number>(0);
   const sourceRef = useRef<ResolvedStream | null>(null);
@@ -151,9 +160,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       title: media.title,
       episode: isSeries ? String(episode) : '1',
       seasonPrefix: isSeries ? `S${season}:` : '',
-      mode: langMode
+      mode: langMode,
+      art
     }).catch(() => {});
-  }, [media.title, isSeries, season, episode, langMode]);
+  }, [media.title, art, isSeries, season, episode, langMode]);
 
   // Ensure episode list is available even when playback starts directly from Home or Library
   useEffect(() => {
@@ -282,8 +292,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // What the native-event listeners call. They are registered once for the life of this screen and
   // read the current callbacks from here: re-registering on every change left short gaps with no
   // listener, and a "player closed" event landing in one was lost (the app then sat on a loading page).
-  const nativeHandlersRef = useRef({ onBack, saveProgress, onSelectEpisode, resolveEpisodeTarget, upNext, season, episode, isSeries });
-  useEffect(() => { nativeHandlersRef.current = { onBack, saveProgress, onSelectEpisode, resolveEpisodeTarget, upNext, season, episode, isSeries }; });
+  const nativeHandlersRef = useRef({ onBack, onOpenDownloads, saveProgress, onSelectEpisode, resolveEpisodeTarget, upNext, season, episode, isSeries });
+  useEffect(() => { nativeHandlersRef.current = { onBack, onOpenDownloads, saveProgress, onSelectEpisode, resolveEpisodeTarget, upNext, season, episode, isSeries }; });
 
   // Native ExoPlayer event listeners (playerClosed, progressUpdate, episode navigation, reloadRequested)
   useEffect(() => {
@@ -296,6 +306,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         const h1 = await ExoPlayerPlugin.addListener('playerClosed', () => {
           nativeHandlersRef.current.onBack();
         });
+        const h0 = await ExoPlayerPlugin.addListener('openDownloads', () => nativeHandlersRef.current.onOpenDownloads?.());
         const h2 = await ExoPlayerPlugin.addListener('progressUpdate', (e) => {
           const H = nativeHandlersRef.current;
           if (e.positionMs > 0 && e.durationMs > 0) {
@@ -380,7 +391,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           [h1, h2, h3, h4, h5, h6, h7, h8, h9].forEach(h => h.remove());
           return;
         }
-        handles = [h1, h2, h3, h4, h5, h6, h7, h8, h9];
+        handles = [h0, h1, h2, h3, h4, h5, h6, h7, h8, h9];
       } catch (err) {
         console.warn('[VideoPlayer] Error setting up ExoPlayer listeners:', err);
       }
@@ -587,6 +598,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           openNativeExoPlayer({
             url: audio.url,
             title: media.title,
+            art,
             episode: isSeries ? String(episode) : '1',
             seasonPrefix: isSeries ? `S${season}:` : '',
             // A language from another provider plays with that provider's headers.
@@ -632,7 +644,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         setLoading(false);
         setError(message);
         if (isNative) {
-          ExoPlayerPlugin.fail({ message }).catch(() => {});
+          ExoPlayerPlugin.fail({ message: playbackProblem(message, isOnline()).text }).catch(() => {});
         }
       });
 
@@ -649,6 +661,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     attempt,
     isSeries,
     media.title,
+    art,
     initialPositionMs,
     prefetchNativeNextEpisode,
     episodeListForHandOff,
@@ -699,14 +712,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }, [media.id, media.mediaType, media.language, season, episode, langMode]);
 
   const webEpisodes = useMemo<PlayerEpisode[]>(
-    () => episodes.map(e => ({ id: String(e.id), number: String(e.episodeNumber), title: e.name })),
+    () => episodes.map(e => ({ id: String(e.id), number: String(e.episodeNumber), title: e.name, synopsis: e.overview || undefined, thumbnail: e.still || undefined })),
     [episodes]
   );
   const currentWebEpisode = webEpisodes.find(e => e.number === String(episode));
 
   // Error View
   if (error) {
-    const isSlowNetwork = (typeof navigator !== 'undefined' && !navigator.onLine) || /took too long|timeout|network|failed to fetch|offline/i.test(error);
+    const problem = playbackProblem(error, isOnline());
     const completed = findCompletedDownload(media.mediaType, media.id, isSeries ? season : undefined, isSeries ? episode : undefined);
 
     const playOffline = () => {
@@ -736,78 +749,22 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
     };
 
+    const lookAgain = () => {
+      setError(null);
+      setLoading(true);
+      setAttempt(n => n + 1);
+    };
     return (
-      <div className="player-state" role="alert" style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 9999, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#fff', gap: '16px', padding: '24px' }}>
-        <button onClick={onBack} className="interactive nf-icon-btn" aria-label="Back" style={{ position: 'absolute', top: 'calc(16px + var(--safe-top))', left: '16px', width: 44, height: 44, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.18)', background: 'rgba(255,255,255,0.1)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <ArrowLeft size={22} color="#fff" />
-        </button>
-
-        {isSlowNetwork ? (
-          <>
-            <WifiOff size={44} color="#f59e0b" style={{ marginBottom: '4px' }} />
-            <h3 style={{ fontSize: '20px', fontWeight: 800 }}>Slow or Offline Network</h3>
-            <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.7)', textAlign: 'center', maxWidth: '420px', lineHeight: 1.4 }}>
-              Connection to streaming servers timed out. Check your network or play your downloaded content offline.
-            </p>
-          </>
-        ) : (
-          <>
-            <AlertTriangle size={44} color="#f59e0b" style={{ marginBottom: '4px' }} />
-            <h3 style={{ fontSize: '20px', fontWeight: 800 }}>Couldn't start playback</h3>
-            <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.7)', textAlign: 'center', maxWidth: '400px' }}>{error}</p>
-          </>
+      <PlayerMessage text={problem.text} onBack={onBack} art={art}>
+        {completed && <PlayerPill first onClick={playOffline}>Play the download</PlayerPill>}
+        {!completed && problem.offline && <PlayerPill first onClick={() => { onOpenDownloads?.(); onBack(); }}>Open Downloads</PlayerPill>}
+        <PlayerPill first={!completed && !problem.offline} onClick={lookAgain}>Try again</PlayerPill>
+        {!problem.offline && (
+          <PlayerPill onClick={() => { markServerFailed(source?.serverId); setSelectedServerId(undefined); lookAgain(); }}>
+            Try another server
+          </PlayerPill>
         )}
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%', maxWidth: '340px', marginTop: '10px' }}>
-          {completed && (
-            <button
-              className="interactive btn-primary"
-              onClick={playOffline}
-              style={{ width: '100%', padding: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-            >
-              <PlayCircle size={18} />
-              Play Downloaded Copy (Offline)
-            </button>
-          )}
-
-          <div style={{ display: 'flex', gap: '10px' }}>
-            <button
-              className="interactive btn-secondary"
-              onClick={() => {
-                setError(null);
-                setLoading(true);
-                setAttempt(n => n + 1);
-              }}
-              style={{ flex: 1, padding: '10px 16px', background: 'rgba(255,255,255,0.2)' }}
-            >
-              Retry
-            </button>
-            {source?.serverId && (
-              <button
-                className="interactive btn-secondary"
-                onClick={() => {
-                  markServerFailed(source.serverId);
-                  setSelectedServerId(undefined);
-                  setError(null);
-                  setLoading(true);
-                  setAttempt(n => n + 1);
-                }}
-                style={{ flex: 1, padding: '10px 16px', background: 'rgba(255,255,255,0.2)' }}
-              >
-                Next Server
-              </button>
-            )}
-          </div>
-
-          <button
-            className="interactive btn-secondary"
-            onClick={onBack}
-            style={{ width: '100%', padding: '10px', background: 'transparent', border: '1px solid rgba(255,255,255,0.2)' }}
-          >
-            Back to Title
-          </button>
-        </div>
-      </div>
+      </PlayerMessage>
     );
   }
 

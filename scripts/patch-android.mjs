@@ -11,7 +11,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync
 import { join } from 'node:path';
 import { syncNative } from '../streamkit/android/sync-native.mjs';
 
-const MEDIA3 = '1.5.1';
+const MEDIA3 = '1.11.2';
 const PACKAGE_DIR = 'com/cinehype/stream';
 
 export function parseArgs(argv) {
@@ -31,7 +31,7 @@ export function patchManifest(xml) {
   if (xml.includes('android:name=".ExoPlayerActivity"')) return xml; // already patched
   const activity =
     '        <activity android:name=".ExoPlayerActivity"' +
-    ' android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"' +
+    ' android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density"' +
     ' android:supportsPictureInPicture="true"' +
     ' android:resizeableActivity="true"' +
     ' android:launchMode="singleTask"' +

@@ -306,6 +306,16 @@ export const App: React.FC = () => {
     else setActivePlayer(null);
   }, []);
 
+  // Library on its Downloads list: what still plays without a connection. From the player it opens once
+  // the player has closed, so the history entries come off in order.
+  const openDownloads = useCallback(() => { switchTab('library'); setShowDownloads(n => n + 1); }, [switchTab]);
+  const toDownloadsRef = useRef(false);
+  useEffect(() => {
+    if (activePlayer || !toDownloadsRef.current) return;
+    toDownloadsRef.current = false;
+    openDownloads();
+  }, [activePlayer, openDownloads]);
+
   const handleSelectEpisodeInPlayer = useCallback((ep: EpisodeItem) => {
     setActivePlayer(prev => prev ? { ...prev, episode: ep.episodeNumber, season: ep.seasonNumber ?? prev.season } : null);
   }, []);
@@ -369,9 +379,9 @@ export const App: React.FC = () => {
     <ErrorBoundary appName="CineStream">
       <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-main)', overflow: 'hidden', position: 'relative' }}>
         {/* No connection: say so, and point at what still works. */}
-        {!playerOpen && <OfflineBanner onOpenDownloads={() => switchTab('library')} />}
+        {!playerOpen && <OfflineBanner onOpenDownloads={openDownloads} />}
         {/* The phone is full: downloads are what takes the room. */}
-        {!playerOpen && <StorageAlert onFreeSpace={() => { setShowDownloads(n => n + 1); switchTab('library'); }} />}
+        {!playerOpen && <StorageAlert onFreeSpace={openDownloads} />}
 
         <GenreOnboarding
           open={askGenres}
@@ -449,6 +459,7 @@ export const App: React.FC = () => {
               episodeList={activePlayer.episodeList}
               onBack={handleClosePlayer}
               onSelectEpisode={handleSelectEpisodeInPlayer}
+              onOpenDownloads={() => { toDownloadsRef.current = true; }}
             />
           </Suspense>
           </ScreenBoundary>
