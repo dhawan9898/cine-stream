@@ -55,6 +55,8 @@ async function step(id, name, fn) {
     await attach().catch(() => undefined);
   }
   if (page) page.errors.length = 0;
+  // The emulator's own launcher sometimes stops responding and its box takes the taps and Back.
+  if (/Not Responding/.test(sh('dumpsys window | grep mCurrentFocus')) && !sh('dumpsys window | grep mCurrentFocus').includes(PKG)) await tapSystem(/^Wait$/, 5_000);
   let status = 'pass';
   let detail = '';
   try {
@@ -182,6 +184,7 @@ async function waitForPlayback(timeout = 45_000) {
     : `the player never opened (on screen: ${screenText().slice(0, 200)})`);
 }
 
+let pipMenu = '';
 const inPip = () => /windowingMode=pinned|mode=pinned/.test(sh('dumpsys activity activities'));
 
 /** Taps the picture-in-picture window the way a viewer does: once for its controls, again to expand. */
@@ -194,6 +197,8 @@ async function expandPip() {
   const y = (+f[2] + +f[4]) / 2;
   sh(`input tap ${x} ${y}`);
   await sleep(700);
+  shot('small-window-menu');
+  pipMenu = `its menu reads: ${screenText().slice(0, 200) || 'nothing readable'}`;
   // The window's own menu has an Expand button; the player's buttons may sit where a second tap would land.
   if (!(await tapSystem(/^(expand|maximi[sz]e|full ?screen)/i, 5_000))) sh(`input tap ${x} ${y}`);
   await sleep(2500);
@@ -562,11 +567,18 @@ async function player() {
     const report = `away: ${pip ? 'picture-in-picture' : 'no window'}, ${away ? away.state : 'no session'}; back: ${playerUp() ? 'player' : resumedActivity()}, ${back1 ? `${back1.state} at ${back1.position} ms (was ${before})` : 'no session'}`;
     if (back1 && back1.position + 3000 < before) throw new Error(`lost the position. ${report}`);
     let expanded = '';
-    if (!playerUp() && inPip()) expanded = (await expandPip()) ? '; the small window expands again' : '; the small window did NOT expand when tapped';
+    if (!playerUp() && inPip()) {
+      const ok = await expandPip();
+      shot('small-window-after-expand');
+      expanded = ok ? '; the small window expands again' : `; the small window did NOT expand when tapped (${pipMenu})`;
+    }
     return report + expanded;
   });
   await step('player.5', 'Back leaves the player and releases it', async () => {
-    if (!playerUp()) return { skip: 'the player is not in front' };
+    await reset();
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    await sleep(3000);
     await closePlayer();
     const t = Date.now();
     let carried = 0;
@@ -648,8 +660,9 @@ async function player() {
       await sleep(1000);
       const bar = () => {
         sh('uiautomator dump /sdcard/ui.xml');
-        const node = (sh('cat /sdcard/ui.xml').match(/<node [^>]*>/g) || []).find(x => /resource-id="[^"]*(exo_progress|seek_?bar|time_?bar)"|class="android.widget.SeekBar"/i.test(x));
-        return node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number);
+        return (sh('cat /sdcard/ui.xml').match(/<node [^>]*>/g) || []).filter(x => /resource-id="[^"]*(exo_progress|seek_?bar|time_?bar)"|class="android.widget.SeekBar"/i.test(x))
+          .map(x => x.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number)).filter(Boolean)
+          .sort((a, c) => (c[2] - c[0]) - (a[2] - a[0]))[0];
       };
       let b = bar();
       if (!b) { sh('input tap 300 300'); await sleep(700); b = bar(); }

@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: device-tests-${{ github.ref }}-round3
+  group: device-tests-${{ github.ref }}-round4
   cancel-in-progress: true
 
 jobs:
@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [anistream]
+        app: [cine, anistream]
     steps:
       - uses: actions/checkout@v7
 
@@ -122,23 +122,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [anistream]
-        form: [tv, atv]
-        build: [stable, next]
-        # The third round: can a TV remote move from AniStream's side bar into the page, released and coming.
+        app: [cine, anistream]
+        form: [phone]
+        build: [next]
+        # The fourth round: only the player checks my test got wrong (leaving, the small window, seek bar).
         include:
-          # A TV-sized screen on an image whose WebView can be inspected: how the app behaves with a remote.
-          - form: tv
+          - form: phone
             api: 35
             target: google_apis
             arch: x86_64
-            profile: tv_1080p
-          # A real Android TV image: does it install, show on the home screen and start.
-          - form: atv
-            api: 34
-            target: android-tv
-            arch: x86
-            profile: tv_1080p
+            profile: pixel_6
     steps:
       - uses: actions/checkout@v7
 
@@ -215,7 +208,7 @@ jobs:
           ram-size: 3072M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }} --build ${{ matrix.build }}
+          script: node device-tests/run.mjs --app ${{ matrix.app }} --form ${{ matrix.form }} --build ${{ matrix.build }} --only install,launch,home,player,memory
 
       - name: Print the results into the log
         if: always()
