@@ -6,7 +6,7 @@
 // says for each one which qualities and audio languages it offers, and how fast its server sends
 // video compared with what the video needs. Nothing here is recorded into the learned provider
 // health, so a check never switches a provider off.
-import { http, HttpError } from '../core/http.ts';
+import { http, HttpError, PLAYLIST_MAX_BYTES } from '../core/http.ts';
 import { languageName } from '../core/language.ts';
 import { dashMinutes, hlsMinutes, heightOf, isWrongLength, nominalHeight, playlistLanguages } from '../core/streamCheck.ts';
 import type { ExtractParams, ExtractedStream, StreamExtractor } from '../core/types.ts';
@@ -309,7 +309,7 @@ async function checkProvider(e: StreamExtractor, title: HealthCheckTitle, opts: 
 
 const defaultIO = {
   fetchText: (url: string, headers: Record<string, string> | undefined, signal?: AbortSignal) =>
-    http.text(url, { headers: { Accept: '*/*', ...(headers ?? {}) }, signal, timeoutMs: PLAYLIST_TIMEOUT_MS }),
+    http.text(url, { headers: { Accept: '*/*', ...(headers ?? {}) }, signal, timeoutMs: PLAYLIST_TIMEOUT_MS, maxBytes: PLAYLIST_MAX_BYTES }),
   fetchBytes: (url: string, headers: Record<string, string> | undefined, signal?: AbortSignal, range?: string) =>
     http.bytes(url, { headers: { Accept: '*/*', ...(headers ?? {}), ...(range ? { Range: range } : {}) }, signal, timeoutMs: SEGMENT_TIMEOUT_MS }),
   sniff: (embed: ExtractedStream, ms: number) => extractorRegistry.sniffEmbed(embed, ms)

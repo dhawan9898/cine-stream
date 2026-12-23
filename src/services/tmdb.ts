@@ -751,6 +751,59 @@ export async function searchMedia(query: string, page = 1): Promise<MediaItem[]>
   return rankSearchResults(onlyReleased(results), clean);
 }
 
+export interface Person { id: number; name: string; photo: string; knownFor: string }
+export interface SearchPage { titles: MediaItem[]; people: Person[]; more: boolean }
+interface TmdbPerson { id: number; name?: string; media_type?: string; profile_path?: string | null; known_for_department?: string }
+
+/**
+ * The Search screen's page: titles and people, with films still in cinemas (the screen labels them),
+ * unlike searchMedia, which only returns what can be watched now.
+ */
+export async function searchCatalog(query: string, page = 1): Promise<SearchPage> {
+  const clean = query.trim();
+  if (!clean) return { titles: [], people: [], more: false };
+  const data = await tmdbFetch<{ results: (TmdbRawMedia & TmdbPerson)[]; total_pages?: number }>('/search/multi', { query: clean, page, include_adult: false });
+  const titles = data.results
+    .filter(i => (i.media_type === 'movie' || i.media_type === 'tv') && (i.poster_path || i.backdrop_path))
+    .map(i => mapRawToMedia(i, i.media_type === 'tv' ? 'tv' : 'movie'))
+    .filter(m => isReleased(m.releaseDate));
+  const people = data.results
+    .filter(i => i.media_type === 'person' && i.profile_path && i.name)
+    .map(i => ({ id: i.id, name: i.name as string, photo: getProfileUrl(i.profile_path, 'w185'), knownFor: i.known_for_department || '' }));
+  return { titles: rankSearchResults(titles, clean), people, more: page < Math.min(data.total_pages ?? 1, 25) };
+}
+
+/** Everything a person acted in or directed that can be watched now, most voted first. */
+export async function getPersonTitles(personId: number): Promise<MediaItem[]> {
+  const cacheKey = `person1_${personId}`;
+  const cached = await getCached<MediaItem[]>(cacheKey);
+  if (cached) return onlyReleased(cached);
+  type Credit = TmdbRawMedia & { job?: string };
+  const data = await tmdbFetch<{ cast?: Credit[]; crew?: Credit[] }>(`/person/${personId}/combined_credits`);
+  const credits = [...(data.cast || []), ...(data.crew || []).filter(c => c.job === 'Director')]
+    // Talk shows and news list everyone who ever appeared as a guest.
+    .filter(c => (c.media_type === 'movie' || c.media_type === 'tv') && c.poster_path && !c.genre_ids?.some(g => g === 10767 || g === 10763))
+    .map(c => mapRawToMedia(c, c.media_type === 'tv' ? 'tv' : 'movie'));
+  const seen = new Set<string>();
+  const items = credits
+    .filter(m => !seen.has(`${m.mediaType}-${m.id}`) && !!seen.add(`${m.mediaType}-${m.id}`))
+    .sort((a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0));
+  keep(cacheKey, items, 6 * 60 * 60 * 1000, data);
+  return onlyReleased(items);
+}
+
+/** The films of a series ("part 1, 2, 3"), in the order they came out. */
+export async function getCollectionParts(collectionId: number): Promise<MediaItem[]> {
+  const cacheKey = `collection1_${collectionId}`;
+  const cached = await getCached<MediaItem[]>(cacheKey);
+  if (cached) return cached.filter(m => isReleased(m.releaseDate));
+  const data = await tmdbFetch<{ parts?: TmdbRawMedia[] }>(`/collection/${collectionId}`);
+  const items = (data.parts || []).filter(p => p.poster_path).map(p => mapRawToMedia(p, 'movie'))
+    .sort((a, b) => (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999'));
+  keep(cacheKey, items, 24 * 60 * 60 * 1000, data);
+  return items.filter(m => isReleased(m.releaseDate));
+}
+
 /**
  * Titles people know first, in TMDB's order; unknown ones after them; and titles nobody has rated
  * at all only when their name is what was typed. A search used to mix obscure uploads (some with

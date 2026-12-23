@@ -12,11 +12,11 @@ Movie and TV app: React 19 + TypeScript + Vite in a Capacitor 9 Android shell, w
 
 ## Where things are
 
-`src/App.tsx` navigation and playback · `src/pages/` screens · `src/components/` · `src/services/` history, sync, TMDB, themes · `src/providers/` stream lookup · `streamkit/src/ui/` shared UI · `src/index.css` and `streamkit/src/styles/` styling · `android-overrides/java/` native player
+`src/App.tsx` navigation and playback · `src/pages/` screens · `src/components/` · `src/services/` history, sync, TMDB, themes · `src/providers/` stream lookup · `streamkit/src/ui/` shared UI · `src/index.css` and `streamkit/src/styles/` styling · `streamkit/android/java/PlayerScreen.java` native player (shared; `android-overrides/java/ExoPlayerActivity.java` adds what only CineStream has)
 
 ## Keep token use low
 
-- Grep first, then read only the lines you need. Never read these whole: `ExoPlayerActivity.java` (4,000+ lines), `package-lock.json`, `WebPlayer.tsx`, `index.css`, `README.md`.
+- Grep first, then read only the lines you need. Never read these whole: `PlayerScreen.java` (4,000+ lines), `package-lock.json`, `WebPlayer.tsx`, `index.css`, `README.md`.
 - Send build, test and Gradle output to a file and read the end of it.
 - After a failure, rerun only what failed.
 

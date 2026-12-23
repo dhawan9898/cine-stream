@@ -23,12 +23,15 @@ import { TrailerModal } from '../components/TrailerModal.tsx';
 import type { YouTubeFilm, YouTubeResult } from '../services/youtubeFilms.ts';
 import { getYouTubeKey, saveYouTubePosition, youTubePosition } from '../services/youtubeKey.ts';
 import { DownloadButton } from '../components/DownloadButton.tsx';
-import { downloadsSupported, downloadId, startDownload, removeDownload, downloadEpisodes, episodesToDownload } from '../services/downloadService.ts';
+import { pressable } from '../components/pressable.ts';
+import { downloadsSupported, downloadId, startDownload, removeDownload, downloadEpisodes, episodesToDownload, pauseDownload, resumeDownload } from '../services/downloadService.ts';
+import { DeleteDownloadConfirm } from 'streamkit/ui/DownloadControls.tsx';
 import { useDownloads } from '../services/useDownloads.ts';
+import { nextEpisodeAfter, tmdbEpisodes, type NextEpisode } from '../services/nextEpisode.ts';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '../services/hapticsService.ts';
 import { Priority, languageName, prefetchStream, resolveStream } from '../providers/index.ts';
 import { CalendarClock } from 'lucide-react';
-import { deviceRegion, isReleased, type WatchProvider } from '../services/tmdb.ts';
+import { deviceRegion, isReleased, inTheatricalWindow, getCollectionParts, type WatchProvider } from '../services/tmdb.ts';
 
 const YouTubePlayer = lazy(() => import('streamkit/ui/YouTubePlayer.tsx').then(m => ({ default: m.YouTubePlayer })));
 
@@ -42,9 +45,10 @@ interface MediaDetailScreenProps {
   onBack: () => void;
   onPlay: (item: MediaItem, season?: number, episode?: number, episodes?: EpisodeItem[]) => void;
   onSelectMedia: (item: MediaItem) => void;
+  onOpenPerson: (person: { id: number; name: string }) => void;
 }
 
-type DetailTab = 'episodes' | 'similar' | 'cast';
+type DetailTab = 'episodes' | 'collection' | 'similar' | 'cast';
 
 // How long a title page stays open before its stream is prepared in the background.
 const PRELOAD_DWELL_MS = 1500;
@@ -52,7 +56,7 @@ const PRELOAD_DWELL_MS = 1500;
 const findHistory = (m: MediaItem): WatchHistoryItem | undefined =>
   getWatchHistory().find(h => h.id === m.id && h.type === m.mediaType);
 
-export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onBack, onPlay, onSelectMedia }) => {
+export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onBack, onPlay, onSelectMedia, onOpenPerson }) => {
   const isSeries = media.mediaType === 'tv';
   const [details, setDetails] = useState<MediaDetails | null>(null);
   const [detailsError, setDetailsError] = useState(false);
@@ -72,7 +76,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const downloads = useDownloads();
   const canDownload = downloadsSupported();
   // A season download in progress: how many episodes were handed to the downloader so far.
-  const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
+  const [askDelete, setAskDelete] = useState(false);
   const [seasonPickerOpen, setSeasonPickerOpen] = useState(false);
   // The one episode tile whose full description is open (accordion).
   const [expandedEp, setExpandedEp] = useState<number | null>(null);
@@ -84,6 +88,20 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
     setHistory(findHistory(media));
     setProgress(getEpisodeProgress(media.id));
   }), [media]);
+
+  // What follows a finished episode: the next one, or the start of the next season.
+  const [following, setFollowing] = useState<{ after: string; to: NextEpisode | null } | null>(null);
+  const watchedSeason = history?.season ?? 1;
+  const watchedEpisode = history?.episode ?? 1;
+  const watchedToEnd = isSeries && !!history && isEpisodeFinished(history);
+  useEffect(() => {
+    if (!watchedToEnd) return;
+    let cancelled = false;
+    nextEpisodeAfter(tmdbEpisodes(media.id), watchedSeason, watchedEpisode)
+      .then(to => { if (!cancelled) setFollowing({ after: `${watchedSeason}|${watchedEpisode}`, to }); })
+      .catch(() => { /* offline: Play offers the watched episode again */ });
+    return () => { cancelled = true; };
+  }, [media.id, watchedToEnd, watchedSeason, watchedEpisode]);
 
   // Resume on the season the viewer was last in.
   useEffect(() => {
@@ -167,6 +185,16 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [details, isSeries]);
 
+  // The other films of the series, when this one belongs to one.
+  const collectionId = details?.collection?.id;
+  const [parts, setParts] = useState<MediaItem[]>([]);
+  useEffect(() => {
+    if (!collectionId) return;
+    let cancelled = false;
+    getCollectionParts(collectionId).then(found => { if (!cancelled) setParts(found); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [collectionId, attempt]);
+
   const shown: MediaItem = details ?? media;
   const year = shown.releaseDate ? shown.releaseDate.slice(0, 4) : '';
   const genres = details?.genres ?? [];
@@ -180,6 +208,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const metaParts = [
     isSeries ? 'Series' : 'Movie',
     year,
+    inTheatricalWindow(shown) && isReleased(shown.releaseDate) ? `In cinemas since ${shortDate(shown.releaseDate)}` : null,
     shown.runtime ? `${shown.runtime} min` : null,
     isSeries && shown.numberOfSeasons ? `${shown.numberOfSeasons} Season${shown.numberOfSeasons === 1 ? '' : 's'}` : null,
     shown.voteAverage > 0 ? `★ ${shown.voteAverage}` : null
@@ -188,12 +217,10 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   // A finished last-watched episode means "up next" is the following one,
   // not a resume into its end credits.
   const finished = !!history && isEpisodeFinished(history);
-  const upNext = isSeries && finished && history?.season === season
-    ? episodes.find(e => e.seasonNumber === season && e.episodeNumber === (history.episode ?? 1) + 1)
-    : undefined;
+  const upNext = isSeries && finished && following?.after === `${watchedSeason}|${watchedEpisode}` ? following.to : null;
 
   const playLabel = upNext
-    ? `Play S${upNext.seasonNumber}:E${upNext.episodeNumber}`
+    ? `Play S${upNext.season}:E${upNext.episode}`
     : history
       ? (finished
         ? (isSeries && history.season ? `Rewatch S${history.season}:E${history.episode}` : 'Rewatch')
@@ -205,7 +232,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const handlePlay = () => {
     if (isSeries) {
       if (upNext) {
-        onPlay(media, upNext.seasonNumber, upNext.episodeNumber, episodes);
+        onPlay(media, upNext.season, upNext.episode, upNext.episodes);
         return;
       }
       const s = history?.season ?? 1;
@@ -218,6 +245,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
 
   const tabs: { id: DetailTab; label: string }[] = [
     ...(isSeries ? [{ id: 'episodes' as DetailTab, label: 'Episodes' }] : []),
+    ...(parts.length > 1 ? [{ id: 'collection' as DetailTab, label: 'Collection' }] : []),
     { id: 'similar', label: 'More Like This' },
     ...(cast.length > 0 ? [{ id: 'cast' as DetailTab, label: 'Cast' }] : [])
   ];
@@ -287,13 +315,19 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
           const done = rec?.state === 'completed';
           const failed = rec?.state === 'failed';
           const active = !!rec && !done && !failed;
-          const label = !rec ? 'Download' : done ? 'Downloaded - tap to delete' : failed ? 'Download failed - tap to retry' : rec.state === 'stopped' ? `Paused at ${Math.round(rec.percent)}%` : `Downloading ${Math.round(rec.percent)}% - tap to cancel`;
+          const paused = rec?.state === 'paused';
+          const label = !rec ? 'Download' : done ? 'Downloaded - tap to delete' : failed ? 'Download failed - tap to retry'
+            : paused ? `Paused at ${Math.round(rec.percent)}% - tap to resume`
+            : rec.state === 'stopped' ? `Waiting at ${Math.round(rec.percent)}% - tap to pause`
+            : `Downloading ${Math.round(rec.percent)}% - tap to pause`;
           return (
             <button
               onClick={() => {
                 hapticSelection();
                 if (!rec || failed) startDownload(media).catch(err => console.warn('[downloads] start failed:', err));
-                else void removeDownload(rec.id);
+                else if (done) setAskDelete(true);
+                else if (paused) void resumeDownload(rec.id);
+                else void pauseDownload(rec.id);
               }}
               className="interactive btn-ghost detail-download"
             >
@@ -305,6 +339,14 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
             </button>
           );
         })()}
+
+        <DeleteDownloadConfirm
+          name={media.title}
+          open={askDelete}
+          finished
+          onDelete={() => { void removeDownload(downloadId('movie', media.id)); }}
+          onClose={() => setAskDelete(false)}
+        />
 
         {history && history.progressPercent > 0 && history.progressPercent < 98 && (
           <div className="detail-progress">
@@ -413,21 +455,18 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                 {/* Download the whole season, one episode after another. */}
                 {canDownload && episodes.length > 1 && (() => {
                   const left = episodesToDownload(media.id, episodes);
-                  if (left === 0 && !bulk) return null;
+                  if (left === 0) return null;
                   return (
                     <button
                       onClick={() => {
-                        if (bulk) return;
                         hapticSelection();
-                        setBulk({ done: 0, total: left });
-                        void downloadEpisodes(media, episodes, (done, total) => setBulk({ done, total })).finally(() => setBulk(null));
+                        void downloadEpisodes(media, episodes);
                       }}
-                      disabled={!!bulk}
                       className="interactive glass-pill"
                       style={{ alignSelf: 'flex-start', marginBottom: '8px', padding: '8px 14px', borderRadius: 'var(--radius-pill)', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                     >
                       <DownloadIcon size={15} aria-hidden="true" />
-                      {bulk ? `Starting downloads ${bulk.done}/${bulk.total}…` : `Download season (${left} episode${left === 1 ? '' : 's'})`}
+                      {`Download season (${left} episode${left === 1 ? '' : 's'})`}
                     </button>
                   );
                 })()}
@@ -443,31 +482,13 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                     : current ? 'Last watched'
                     : ep.runtime ? `${ep.runtime} min` : null;
                   return (
+                    // Tapping the row (or Enter on a remote) plays; the chevron opens the description.
                     <div
                       key={ep.id}
-                      role="button"
-                      tabIndex={0}
-                      aria-expanded={expanded}
-                      // Tapping the tile opens (or closes) its description; opening
-                      // another one closes this one. Only the thumbnail plays.
-                      onClick={() => { hapticSelection(); setExpandedEp(expanded ? null : ep.id); }}
-                      onKeyDown={e => {
-                        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                          e.preventDefault();
-                          setExpandedEp(expanded ? null : ep.id);
-                        }
-                      }}
-                      className={`media-row${expanded ? ' open' : ''}${watchState === 'finished' && !current ? ' done' : ''}`}
-                      aria-label={`Episode ${ep.episodeNumber}, ${ep.name}`}
+                      {...pressable(`Play episode ${ep.episodeNumber}, ${ep.name}${status ? `, ${status}` : ''}`, play)}
+                      className={`media-row episode-row${expanded ? ' open' : ''}${watchState === 'finished' && !current ? ' done' : ''}`}
                     >
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`Play episode ${ep.episodeNumber}`}
-                        onClick={e => { e.stopPropagation(); play(); }}
-                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); play(); } }}
-                        className="interactive media-row-thumb"
-                      >
+                      <div className="media-row-thumb">
                         {ep.still && <FadeImage src={ep.still} alt="" loading="lazy" />}
                         <span className="play-mark"><Play size={14} fill="currentColor" /></span>
                         {watchState === 'partial' && <span className="bar"><i style={{ transform: `scaleX(${pct / 100})` }} /></span>}
@@ -478,19 +499,41 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                         {(ep.overview || expanded) && <p className="about">{ep.overview || 'No description available for this episode.'}</p>}
                       </div>
 
-                      {canDownload && (
-                        <DownloadButton
-                          record={downloads.find(d => d.id === downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber))}
-                          onStart={() => { hapticSelection(); startDownload(media, ep.seasonNumber, ep.episodeNumber, ep.name).catch(err => console.warn('[downloads] start failed:', err)); }}
-                          onRemove={() => { hapticLight(); void removeDownload(downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber)); }}
-                        />
-                      )}
+                      <div className="media-row-actions">
+                        {canDownload && (
+                          <DownloadButton
+                            record={downloads.find(d => d.id === downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber))}
+                            onStart={() => { hapticSelection(); startDownload(media, ep.seasonNumber, ep.episodeNumber, ep.name).catch(err => console.warn('[downloads] start failed:', err)); }}
+                            onPause={() => { hapticLight(); void pauseDownload(downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber)); }}
+                            onResume={() => { hapticLight(); void resumeDownload(downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber)); }}
+                            onRemove={() => { hapticLight(); void removeDownload(downloadId('tv', media.id, ep.seasonNumber, ep.episodeNumber)); }}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          className="interactive row-more"
+                          aria-expanded={expanded}
+                          aria-label={`Description of episode ${ep.episodeNumber}`}
+                          onClick={e => { e.stopPropagation(); hapticSelection(); setExpandedEp(expanded ? null : ep.id); }}
+                        >
+                          <ChevronDown size={20} aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
               </div>
             )}
           </>
+        )}
+
+        {activeTab === 'collection' && (
+          <div className="grid-collection tab-panel">
+            {parts.map(item => (
+              <PosterCard key={item.id} media={item} badge={item.id === media.id ? 'This film' : undefined}
+                onSelect={item.id === media.id ? () => undefined : onSelectMedia} />
+            ))}
+          </div>
         )}
 
         {activeTab === 'similar' && (
@@ -514,7 +557,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         {activeTab === 'cast' && (
           <div className="grid-collection tab-panel">
             {cast.map(c => (
-              <div key={c.id} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <button key={c.id} type="button" className="interactive cast-card" aria-label={`Films and shows with ${c.name}`} onClick={() => { hapticLight(); onOpenPerson(c); }}>
                 <div style={{ position: 'relative', width: '100%', paddingTop: '100%', borderRadius: '50%', overflow: 'hidden', backgroundColor: 'rgba(127,127,127,0.15)' }}>
                   {c.profile && <FadeImage src={c.profile} alt={c.name} loading="lazy" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />}
                 </div>
@@ -522,7 +565,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                   <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-primary)', lineHeight: 1.25 }}>{c.name}</div>
                   <div style={{ fontSize: '11px', color: 'var(--text-secondary)', lineHeight: 1.25 }}>{c.character}</div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         )}

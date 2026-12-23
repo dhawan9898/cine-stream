@@ -2,14 +2,16 @@
 // position are kept), title/browse pages that slide over them, a floating
 // glass dock, and the player.
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, lazy, Suspense } from 'react';
-import { Home, Search, Library, Settings, DownloadCloud, X } from 'lucide-react';
+import { Home, Search, Library, Settings } from 'lucide-react';
 import { HomeScreen } from './pages/HomeScreen.tsx';
-import { checkForUpdate, fetchReleaseNotes, type UpdateInfo } from './services/updateService.ts';
+import { holdUpdateInstall } from 'streamkit/core/appUpdate.ts';
+import { checkForUpdate, fetchReleaseNotes, installUpdate, type UpdateInfo } from './services/updateService.ts';
 import { ErrorBoundary, ScreenBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
 import { Dock, type DockTab } from 'streamkit/ui/Dock.tsx';
 import type { MediaItem, EpisodeItem } from './services/tmdb.ts';
-import type { BrowseSource } from './services/browseSources.ts';
-import { getMediaWatchHistory, getWatchHistory, setPlaybackActive } from './services/historyService.ts';
+import { personSource, type BrowseSource } from './services/browseSources.ts';
+import { getMediaWatchHistory, getWatchHistory, isEpisodeFinished, setPlaybackActive } from './services/historyService.ts';
+import { nextEpisodeAfter, tmdbEpisodes } from './services/nextEpisode.ts';
 import { getSavedTheme, applyTheme } from './services/themeService.ts';
 import { handleLayerBack } from 'streamkit/core/backStack.ts';
 import { useTvNavigation } from './services/tvNavigationService.ts';
@@ -17,13 +19,16 @@ import { PosterFlight } from 'streamkit/ui/PosterFlight.tsx';
 import { forgetSharedOrigins, returnSharedTransition, startSharedTransition } from 'streamkit/core/sharedTransition.ts';
 import { rememberFocus, restoreFocus } from 'streamkit/core/pageFocus.ts';
 import { closePreview, getPreview, subscribePreview } from './services/previewService.ts';
-import { initDownloads, type DownloadRecord } from './services/downloadService.ts';
+import type { DownloadRecord } from './services/downloadService.ts';
 import { setStreamPlaying } from './providers/index.ts';
 import { GenreOnboarding } from 'streamkit/ui/GenreOnboarding.tsx';
 import { markOnboardingDone, onboardingDone, setPickedGenres } from 'streamkit/core/onboarding.ts';
 import { PICKED_GENRES_KEY } from './services/suggestionPrefs.ts';
 import { GENRES } from './services/categories.ts';
 import { OfflineBanner } from 'streamkit/ui/OfflineBanner.tsx';
+import { UndoToast } from 'streamkit/ui/UndoToast.tsx';
+import { commitRemoval } from 'streamkit/core/undo.ts';
+import { StorageAlert } from 'streamkit/ui/StorageAlert.tsx';
 import { Widget } from './plugins/widgetPlugin.ts';
 import { Capacitor } from '@capacitor/core';
 
@@ -38,6 +43,7 @@ const SettingsScreen = lazy(() => import('./pages/SettingsScreen.tsx').then(m =>
 const MediaDetailScreen = lazy(() => import('./pages/MediaDetailScreen.tsx').then(m => ({ default: m.MediaDetailScreen })));
 const BrowseScreen = lazy(() => import('./pages/BrowseScreen.tsx').then(m => ({ default: m.BrowseScreen })));
 const QuickPreview = lazy(() => import('./components/QuickPreview.tsx').then(m => ({ default: m.QuickPreview })));
+const UpdateBanner = lazy(() => import('streamkit/ui/UpdateBanner.tsx').then(m => ({ default: m.UpdateBanner })));
 const WhatsNewDialog = lazy(() => import('./components/WhatsNewDialog.tsx').then(m => ({ default: m.WhatsNewDialog })));
 const VideoPlayer = lazy(() => import('./components/VideoPlayer.tsx').then(m => ({ default: m.VideoPlayer })));
 
@@ -66,6 +72,8 @@ interface ActivePlayerState {
 
 // Matches --dur-leave in stage.css.
 const LEAVE_MS = 240;
+// How long playing a finished episode waits to learn which one follows it.
+const NEXT_EPISODE_WAIT_MS = 2500;
 let layerSeq = 0;
 
 export const App: React.FC = () => {
@@ -79,10 +87,14 @@ export const App: React.FC = () => {
   // While the player is open, progress saves don't re-render the screens beneath it.
   const playerOpen = activePlayer !== null;
   useEffect(() => { setPlaybackActive(playerOpen); setStreamPlaying(playerOpen); }, [playerOpen]);
+  // A downloaded app update waits for the video to close.
+  useEffect(() => (playerOpen ? holdUpdateInstall() : undefined), [playerOpen]);
 
   // Launch update check & What's new modal
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
   const [showUpdateBanner, setShowUpdateBanner] = useState(true);
+  // Counts requests to open Library on its Downloads section.
+  const [showDownloads, setShowDownloads] = useState(0);
   // A Continue watching widget row: open that title's page.
   const openDetailsRef = useRef<(m: MediaItem) => void>(() => undefined);
   useEffect(() => {
@@ -131,7 +143,8 @@ export const App: React.FC = () => {
   };
 
   // Load saved downloads so a downloaded episode is found the moment it is played.
-  useEffect(() => { void initDownloads(); }, []);
+  // Loaded as its own chunk, so the first screen does not wait for it. Also carries on a queue left from last time.
+  useEffect(() => { void import('./services/downloadService.ts').then(m => m.initDownloads()).catch(() => undefined); }, []);
 
   // Enable Android TV & Keyboard Remote D-Pad spatial navigation
   useTvNavigation(true);
@@ -180,14 +193,19 @@ export const App: React.FC = () => {
         dropLayers(depth);
         return;
       }
+      // Back from the first page on top of a tab returns to that tab (Search keeps its results).
+      // Going from a tab to Home is Android back's job (backStepRef), which needs no history entry.
       dropLayers(0);
-      if (tabRef.current !== 'home') setTab('home');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, [dropLayers]);
 
+  // Bumped by everything the viewer opens: a Play still working out its episode then gives way.
+  const resumeRef = useRef(0);
+
   const pushLayer = useCallback((layer: NewLayer, rect?: DOMRect) => {
+    resumeRef.current++;
     const next: Layer = { ...layer, id: `layer-${++layerSeq}`, shared: !!rect };
     if (rect && layer.kind === 'detail') startSharedTransition(rect, { poster: layer.media.poster, banner: layer.media.backdrop }, next.id);
     rememberFocus(next.id);
@@ -215,13 +233,20 @@ export const App: React.FC = () => {
     pushLayer({ kind: 'browse', source });
   }, [pushLayer]);
 
+  // A person's titles. From a title page it stacks on top, so Back returns to the title.
+  const openPerson = useCallback((person: { id: number; name: string }) => openSource(personSource(person)), [openSource]);
+
   const closeTopLayer = useCallback(() => {
     if (window.history.state?.screen === 'layer') window.history.back();
     else dropLayers(layersRef.current.length - 1);
   }, [dropLayers]);
 
   const switchTab = useCallback((next: Tab) => {
+    resumeRef.current++;
+    const open = layersRef.current.length;
     dropLayers(0);
+    // The pages that just closed leave no history behind: a leftover entry swallowed the next Back.
+    if (open > 0 && window.history.state?.screen === 'layer') window.history.go(-window.history.state.depth);
     // The new screen comes in from the side its tab is on.
     setTabDir(Math.sign(TABS.findIndex(t => t.id === next) - TABS.findIndex(t => t.id === tabRef.current)));
     setMounted(prev => (prev[next] ? prev : { ...prev, [next]: true }));
@@ -234,6 +259,8 @@ export const App: React.FC = () => {
     episode?: number,
     episodeList: EpisodeItem[] = []
   ) => {
+    resumeRef.current++;
+    commitRemoval();
     let resolvedSeason = season ?? 1;
     let resolvedEpisode = episode ?? 1;
     if (media.mediaType === 'tv' && season === undefined && episode === undefined) {
@@ -246,6 +273,24 @@ export const App: React.FC = () => {
     setActivePlayer({ media, season: resolvedSeason, episode: resolvedEpisode, episodeList });
     window.history.pushState({ screen: 'player', id: media.id }, '');
   }, []);
+
+  // Play from a list (Library, a preview, the big card on Home): carry on where the viewer was. After a
+  // finished episode that is the next one; the same one plays again only when nothing follows it.
+  const handleResumeMedia = useCallback(async (media: MediaItem, season?: number, episode?: number) => {
+    const request = ++resumeRef.current;
+    const saved = media.mediaType === 'tv' ? getMediaWatchHistory(media.id, 'tv') : undefined;
+    const s = season ?? saved?.season ?? 1;
+    const e = episode ?? saved?.episode ?? 1;
+    if (saved && (saved.season ?? 1) === s && (saved.episode ?? 1) === e && isEpisodeFinished(saved)) {
+      const next = await Promise.race([
+        nextEpisodeAfter(tmdbEpisodes(media.id), s, e).catch(() => null),
+        new Promise<null>(resolve => { window.setTimeout(() => resolve(null), NEXT_EPISODE_WAIT_MS); })
+      ]);
+      if (request !== resumeRef.current) return; // something else was opened meanwhile
+      if (next) { handlePlayMedia(media, next.season, next.episode, next.episodes); return; }
+    }
+    handlePlayMedia(media, season, episode);
+  }, [handlePlayMedia]);
 
   // Library > Downloads: play the saved copy (VideoPlayer finds it by title/season/episode).
   const handlePlayDownload = useCallback((rec: DownloadRecord) => {
@@ -260,6 +305,16 @@ export const App: React.FC = () => {
     if (window.history.state?.screen === 'player') window.history.back();
     else setActivePlayer(null);
   }, []);
+
+  // Library on its Downloads list: what still plays without a connection. From the player it opens once
+  // the player has closed, so the history entries come off in order.
+  const openDownloads = useCallback(() => { switchTab('library'); setShowDownloads(n => n + 1); }, [switchTab]);
+  const toDownloadsRef = useRef(false);
+  useEffect(() => {
+    if (activePlayer || !toDownloadsRef.current) return;
+    toDownloadsRef.current = false;
+    openDownloads();
+  }, [activePlayer, openDownloads]);
 
   const handleSelectEpisodeInPlayer = useCallback((ep: EpisodeItem) => {
     setActivePlayer(prev => prev ? { ...prev, episode: ep.episodeNumber, season: ep.seasonNumber ?? prev.season } : null);
@@ -298,6 +353,7 @@ export const App: React.FC = () => {
           onBack={leaving ? () => undefined : closeTopLayer}
           onPlay={leaving ? () => undefined : handlePlayMedia}
           onSelectMedia={leaving ? () => undefined : openDetails}
+          onOpenPerson={leaving ? () => undefined : openPerson}
         />
       ) : (
         <BrowseScreen
@@ -323,7 +379,9 @@ export const App: React.FC = () => {
     <ErrorBoundary appName="CineStream">
       <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-main)', overflow: 'hidden', position: 'relative' }}>
         {/* No connection: say so, and point at what still works. */}
-        {!playerOpen && <OfflineBanner onOpenDownloads={() => switchTab('library')} />}
+        {!playerOpen && <OfflineBanner onOpenDownloads={openDownloads} />}
+        {/* The phone is full: downloads are what takes the room. */}
+        {!playerOpen && <StorageAlert onFreeSpace={openDownloads} />}
 
         <GenreOnboarding
           open={askGenres}
@@ -339,37 +397,21 @@ export const App: React.FC = () => {
         {/* Update available: a slim card above the dock on Home only, as in AniStream. It used to float
             over the top of every screen, covering the Home bar and the back button of title pages. */}
         {availableUpdate && showUpdateBanner && tab === 'home' && !covered && (
-          <div className="update-banner animate-fade-in" role="status">
-            <DownloadCloud size={20} color="var(--accent-primary)" style={{ flexShrink: 0 }} aria-hidden="true" />
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Update available: v{availableUpdate.version}{availableUpdate.prerelease ? ' (beta)' : ''}
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                See what's new and install it from Settings
-              </div>
-            </div>
-            <button
-              onClick={() => { setShowUpdateBanner(false); switchTab('settings'); }}
-              className="interactive update-banner-cta"
-            >
-              Update
-            </button>
-            <button
-              onClick={() => setShowUpdateBanner(false)}
-              className="interactive update-banner-close"
-              aria-label="Dismiss update notice"
-            >
-              <X size={18} />
-            </button>
-          </div>
+          <Suspense fallback={null}>
+            <UpdateBanner
+              update={availableUpdate}
+              install={installUpdate}
+              onDetails={() => switchTab('settings')}
+              onDismiss={() => setShowUpdateBanner(false)}
+            />
+          </Suspense>
         )}
 
         <main data-covered={layers.length > 0} style={{ flex: 1, position: 'relative', minHeight: 0, '--tab-dir': tabDir } as React.CSSProperties}>
           {pane('home', (
             <HomeScreen
               onSelectMedia={openDetails}
-              onPlayMedia={handlePlayMedia}
+              onPlayMedia={handleResumeMedia}
               onOpenSource={openSource}
               paused={covered || tab !== 'home'}
             />
@@ -379,9 +421,10 @@ export const App: React.FC = () => {
               active={tab === 'search' && !covered}
               onBack={() => switchTab('home')}
               onSelectMedia={openDetails}
+              onOpenPerson={openPerson}
             />
           ))}
-          {pane('library', <LibraryScreen onPlayMedia={handlePlayMedia} onSelectMedia={openDetails} onPlayDownload={handlePlayDownload} onBrowse={() => switchTab('home')} />)}
+          {pane('library', <LibraryScreen showDownloads={showDownloads} onPlayMedia={handleResumeMedia} onSelectMedia={openDetails} onPlayDownload={handlePlayDownload} onBrowse={() => switchTab('home')} />)}
           {pane('settings', <SettingsScreen />)}
 
           <Suspense fallback={null}>
@@ -391,7 +434,7 @@ export const App: React.FC = () => {
           <PosterFlight />
           {preview && (
             <Suspense fallback={null}>
-            <QuickPreview media={preview} onClose={closePreview} onPlay={m => handlePlayMedia(m)} onOpenDetails={m => openDetails(m)} />
+            <QuickPreview media={preview} onClose={closePreview} onPlay={m => void handleResumeMedia(m)} onOpenDetails={m => openDetails(m)} />
             </Suspense>
           )}
         </main>
@@ -416,10 +459,13 @@ export const App: React.FC = () => {
               episodeList={activePlayer.episodeList}
               onBack={handleClosePlayer}
               onSelectEpisode={handleSelectEpisodeInPlayer}
+              onOpenDownloads={() => { toDownloadsRef.current = true; }}
             />
           </Suspense>
           </ScreenBoundary>
         )}
+
+        {!playerOpen && <UndoToast />}
 
         {/* What's new: once after an update. */}
         {showWhatsNew && <Suspense fallback={null}><WhatsNewDialog open={showWhatsNew} version={currentVersion} notes={whatsNewNotes} onClose={dismissWhatsNew} /></Suspense>}

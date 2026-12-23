@@ -1,12 +1,12 @@
-package com.cinehype.stream;
+package __APP_PACKAGE__;
 
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The player's pure decisions: no Android, no ExoPlayer, no state. Kept out of ExoPlayerActivity so
- * they can be unit tested on the JVM (android-overrides/test/java/PlayerRulesTest.java runs in CI).
+ * The player's pure decisions: no Android, no ExoPlayer, no state. Kept out of PlayerScreen so they
+ * can be unit tested on the JVM (PlayerRulesTest in CineStream, which runs in CI).
  */
 final class PlayerRules {
     private PlayerRules() { }

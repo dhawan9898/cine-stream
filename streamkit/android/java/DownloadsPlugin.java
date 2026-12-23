@@ -1,21 +1,27 @@
-package com.cinehype.stream;
+package __APP_PACKAGE__;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.hls.HlsManifest;
 import androidx.media3.exoplayer.offline.Download;
 import androidx.media3.exoplayer.offline.DownloadHelper;
 import androidx.media3.exoplayer.offline.DownloadRequest;
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -34,22 +40,35 @@ import org.json.JSONObject;
  * through "downloadChanged" events.
  */
 @UnstableApi
-@CapacitorPlugin(name = "DownloadsPlugin")
+@CapacitorPlugin(name = "DownloadsPlugin", permissions = {
+        @Permission(alias = "notifications", strings = { "android.permission.POST_NOTIFICATIONS" }) })
 public class DownloadsPlugin extends Plugin {
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private static final AtomicBoolean updating = new AtomicBoolean(false);
+    /** A checked update whose install screen has not been opened yet. */
+    private static File pendingInstall;
+    /** The screens ask to wait, e.g. while a video plays. */
+    private static boolean installHeld;
+    private boolean resumed;
     private MediaDownloads downloads;
-    private final MediaDownloads.Listener listener = (id, state, percent, bytes, error) -> {
-        JSObject e = new JSObject();
-        e.put("id", id);
-        e.put("state", state);
-        e.put("percent", Math.round(percent * 10f) / 10f);
-        e.put("bytes", bytes);
+    private final MediaDownloads.Listener listener = (id, state, reason, percent, bytes, error) -> {
+        JSObject e = describe(id, state, reason, percent, bytes);
         if (error != null)
             e.put("error", error);
         notifyListeners("downloadChanged", e);
     };
+
+    private static JSObject describe(String id, String state, String reason, float percent, long bytes) {
+        JSObject e = new JSObject();
+        e.put("id", id);
+        e.put("state", state);
+        if (reason != null)
+            e.put("reason", reason);
+        e.put("percent", Math.round(percent * 10f) / 10f);
+        e.put("bytes", bytes);
+        return e;
+    }
 
     @Override
     public void load() {
@@ -57,6 +76,19 @@ public class DownloadsPlugin extends Plugin {
         downloads.addListener(listener);
         // Not while an update downloads: this also runs when the screen is rebuilt.
         if (!updating.get()) io.execute(() -> AppUpdater.deleteLeftover(getContext()));
+    }
+
+    @Override
+    protected void handleOnResume() {
+        resumed = true;
+        openWaitingInstall();
+        // Space may have been freed, and a service Android refused to start can start now.
+        downloads.rebalance();
+    }
+
+    @Override
+    protected void handleOnPause() {
+        resumed = false;
     }
 
     @Override
@@ -80,6 +112,22 @@ public class DownloadsPlugin extends Plugin {
             call.reject("id and url are required");
             return;
         }
+        // Android 13+: the download's progress notification needs a yes. Asked once; downloads work either way.
+        if (Build.VERSION.SDK_INT >= 33 && resumed && getPermissionState("notifications") == PermissionState.PROMPT) {
+            requestPermissionForAlias("notifications", call, "notificationsAnswered");
+            return;
+        }
+        begin(call);
+    }
+
+    @PermissionCallback
+    private void notificationsAnswered(PluginCall call) {
+        begin(call);
+    }
+
+    private void begin(PluginCall call) {
+        final String id = call.getString("id");
+        final String url = call.getString("url");
         final String referer = call.getString("referer");
         final java.util.Map<String, String> headers = readHeaders(call.getObject("headers"));
         final int maxHeight = call.getInt("maxHeight", 720);
@@ -116,9 +164,15 @@ public class DownloadsPlugin extends Plugin {
                     MediaDownloads.buildHttp(streamHeaders));
             helper.prepare(new DownloadHelper.Callback() {
                 @Override
-                public void onPrepared(@NonNull DownloadHelper h) {
+                public void onPrepared(@NonNull DownloadHelper h, boolean tracksInfoAvailable) {
                     DownloadRequest request = h.getDownloadRequest(id, MediaDownloads.headersData(streamHeaders));
+                    long size = estimate(h);
                     h.release();
+                    if (!DownloadRules.fits(size, getContext().getFilesDir().getUsableSpace())) {
+                        deleteSubtitles(id);
+                        call.reject("Not enough free space on this device. Delete a download or free some storage.", "NO_SPACE");
+                        return;
+                    }
                     dl.manager().addDownload(request);
                     JSObject ret = new JSObject();
                     ret.put("subtitles", savedSubs);
@@ -135,6 +189,23 @@ public class DownloadsPlugin extends Plugin {
         } catch (RuntimeException e) {
             deleteSubtitles(id);
             call.reject("Couldn't start the download: " + e.getMessage());
+        }
+    }
+
+    /** Roughly how much the picked rendition takes (HLS only: its length and bitrate are known), else -1. */
+    private static long estimate(DownloadHelper helper) {
+        try {
+            Object manifest = helper.getManifest();
+            if (!(manifest instanceof HlsManifest))
+                return -1;
+            long bitrate = 0;
+            int renderers = helper.getMappedTrackInfo(0).getRendererCount();
+            for (int r = 0; r < renderers; r++)
+                for (ExoTrackSelection s : helper.getTrackSelections(0, r))
+                    bitrate += Math.max(0, s.getSelectedFormat().bitrate);
+            return DownloadRules.estimateBytes(bitrate, ((HlsManifest) manifest).mediaPlaylist.durationUs);
+        } catch (RuntimeException e) {
+            return -1;
         }
     }
 
@@ -155,13 +226,10 @@ public class DownloadsPlugin extends Plugin {
     public void list(PluginCall call) {
         io.execute(() -> {
             JSArray out = new JSArray();
-            for (Download d : MediaDownloads.get(getContext()).all()) {
-                JSObject o = new JSObject();
-                o.put("id", d.request.id);
-                o.put("state", MediaDownloads.stateName(d.state));
-                o.put("percent", d.state == Download.STATE_COMPLETED ? 100 : Math.max(0f, d.getPercentDownloaded()));
-                o.put("bytes", d.getBytesDownloaded());
-                out.put(o);
+            MediaDownloads dl = MediaDownloads.get(getContext());
+            for (Download d : dl.all()) {
+                String[] state = dl.describe(d);
+                out.put(describe(d.request.id, state[0], state[1], MediaDownloads.percentOf(d), d.getBytesDownloaded()));
             }
             JSObject ret = new JSObject();
             ret.put("downloads", out);
@@ -173,11 +241,42 @@ public class DownloadsPlugin extends Plugin {
     @PluginMethod
     public void setPaused(PluginCall call) {
         boolean paused = call.getBoolean("paused", false);
-        if (paused)
-            MediaDownloads.get(getContext()).manager().pauseDownloads();
-        else
-            MediaDownloads.get(getContext()).manager().resumeDownloads();
-        call.resolve();
+        onMain(call, () -> downloads.setPausedAll(paused));
+    }
+
+    @PluginMethod
+    public void pause(PluginCall call) {
+        String id = call.getString("id", "");
+        onMain(call, () -> downloads.pause(id));
+    }
+
+    @PluginMethod
+    public void resume(PluginCall call) {
+        String id = call.getString("id", "");
+        onMain(call, () -> downloads.resume(id));
+    }
+
+    /** Moves a download to the front of the queue. */
+    @PluginMethod
+    public void prioritize(PluginCall call) {
+        String id = call.getString("id", "");
+        onMain(call, () -> downloads.prioritize(id));
+    }
+
+    /** configure({ wifiOnly, maxBytes }): maxBytes 0 means no storage limit. */
+    @PluginMethod
+    public void configure(PluginCall call) {
+        boolean wifiOnly = call.getBoolean("wifiOnly", false);
+        // optLong: call.getLong answers null for a value that arrives as an Integer.
+        long maxBytes = call.getData().optLong("maxBytes", 0);
+        onMain(call, () -> downloads.configure(wifiOnly, maxBytes));
+    }
+
+    private void onMain(PluginCall call, Runnable action) {
+        getActivity().runOnUiThread(() -> {
+            action.run();
+            call.resolve();
+        });
     }
 
     // ---- captions -----------------------------------------------------------
@@ -255,7 +354,9 @@ public class DownloadsPlugin extends Plugin {
 
     /**
      * installUpdate({ url, expectedSize? }): downloads the release APK, checks it (see AppUpdater) and opens
-     * Android's installer. Reports "updateProgress" { percent } while it downloads.
+     * Android's installer. Reports "updateProgress" { percent } while it downloads. Resolves { opened }:
+     * false when the installer waits for the app to be on screen and no video playing; it then opens by
+     * itself and reports "updateInstallerOpened".
      */
     @PluginMethod
     public void installUpdate(PluginCall call) {
@@ -274,14 +375,55 @@ public class DownloadsPlugin extends Plugin {
                     progress.put("percent", total > 0 ? Math.min(100, bytes * 100 / total) : 0);
                     notifyListeners("updateProgress", progress);
                 });
-                AppUpdater.install(getContext(), apk);
-                call.resolve();
+                getActivity().runOnUiThread(() -> {
+                    pendingInstall = apk;
+                    try {
+                        JSObject ret = new JSObject();
+                        ret.put("opened", openPendingInstall());
+                        call.resolve(ret);
+                    } catch (RuntimeException e) {
+                        call.reject("Android could not open the installer.", e);
+                    }
+                });
             } catch (Exception e) {
                 call.reject(e.getMessage() != null ? e.getMessage() : "Unknown error", e);
             } finally {
                 updating.set(false);
             }
         }, "app-update").start();
+    }
+
+    /** setInstallHold({ hold }): true while a video plays, so the installer does not open over it. */
+    @PluginMethod
+    public void setInstallHold(PluginCall call) {
+        boolean hold = call.getBoolean("hold", false);
+        getActivity().runOnUiThread(() -> {
+            installHeld = hold;
+            openWaitingInstall();
+            call.resolve();
+        });
+    }
+
+    private void openWaitingInstall() {
+        try {
+            openPendingInstall();
+        } catch (RuntimeException e) {
+            android.util.Log.w("DownloadsPlugin", "installer not opened", e);
+        }
+    }
+
+    /**
+     * Opens the installer for a waiting update, if the app is on screen and nothing asks it to wait.
+     * Android blocks a screen opened from the background. Main thread.
+     */
+    private boolean openPendingInstall() {
+        File apk = pendingInstall;
+        if (apk == null || !resumed || installHeld || !apk.exists())
+            return false;
+        pendingInstall = null;
+        AppUpdater.install(getContext(), apk);
+        notifyListeners("updateInstallerOpened", new JSObject());
+        return true;
     }
 
     /** openUpdate({ url }): hands the release APK to the phone's browser, for when the in-app update fails. */

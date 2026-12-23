@@ -6,6 +6,9 @@ import { ChevronDown, RefreshCw } from 'lucide-react';
 import { clearPersistedCache } from '../services/persistentCache.ts';
 import { getTrending, getRecommendations, catalogErrorText, hasTmdbKey, getMediaDetails, discoverMedia, type MediaItem, imageSrcSet } from '../services/tmdb.ts';
 import { getWatchHistory, getBookmarks, removeWatchHistory, subscribeLibraryChanges, type WatchHistoryItem } from '../services/historyService.ts';
+import { removeWithUndo } from 'streamkit/core/undo.ts';
+import { usePendingRemovalKey } from 'streamkit/ui/UndoToast.tsx';
+import { useContinueWatching } from '../services/useContinueWatching.ts';
 import {
   ON_THE_AIR,
   POPULAR_MOVIES,
@@ -297,19 +300,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
     return () => { cancelled = true; };
   }, [tasteKey]);
 
+  const removing = usePendingRemovalKey();
+  // Only the latest 30: every finished show in the row costs a lookup, and history holds up to 1,000 titles.
+  const recent = useMemo(() => history.slice(0, 30), [history]);
+  const resumable = useContinueWatching(recent, paused).filter(r => removing !== `${r.item.type}-${r.item.id}`);
   // Get what you were watching ready first, so Continue Watching plays at once.
+  const warmKey = resumable.slice(0, 3).map(r => `${r.item.type}-${r.item.id}-${r.season}-${r.episode}`).join(',');
   useEffect(() => {
-    warmStreams(history.slice(0, 3).map(h => ({
+    warmStreams(resumable.slice(0, 3).map(({ item: h, season, episode }) => ({
       id: h.id,
       mediaType: h.type,
       title: h.title,
       language: h.language,
-      // A finished episode means the next one is what you'll press.
-      season: h.season,
-      episode: h.type === 'tv' && h.episode ? (h.progressPercent >= 92 ? h.episode + 1 : h.episode) : undefined
+      season,
+      episode
     })), 3, Priority.FOCUS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tasteKey]);
+  }, [warmKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -343,10 +350,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
   };
 
   const onTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    pullStart.current = e.currentTarget.scrollTop <= 0 && !refreshing ? e.touches[0].clientY : null;
+    // Two fingers, or a zoomed-in screen being moved around, are not a pull.
+    const zooming = e.touches.length > 1 || (window.visualViewport?.scale ?? 1) > 1.01;
+    pullStart.current = !zooming && e.currentTarget.scrollTop <= 0 && !refreshing ? e.touches[0].clientY : null;
   };
   const onTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     if (pullStart.current === null) return;
+    if (e.touches.length > 1) { pullStart.current = null; setPull(0); return; }
     const dy = e.touches[0].clientY - pullStart.current;
     if (dy <= 0 || e.currentTarget.scrollTop > 0) { if (pull) setPull(0); return; }
     setPull(Math.min(dy * 0.5, 96));
@@ -442,14 +452,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
         <HeroCarousel items={trending} onPlay={item => onPlayMedia(item)} onOpenDetails={onSelectMedia} paused={paused} rankLabel="Trending" />
       )}
 
-      {history.length > 0 && (
+      {resumable.length > 0 && (
         <RailSection title="Continue Watching">
-          {history.map(item => (
+          {resumable.map(({ item, season, episode, upNext }) => (
             <ResumeCard
               key={`${item.type}-${item.id}`}
               title={item.title}
-              meta={`${item.type === 'tv' && item.season ? `S${item.season} E${item.episode} · ` : ''}${Math.round(item.progressPercent)}% watched`}
-              percent={item.progressPercent}
+              meta={`${item.type === 'tv' && season ? `S${season} E${episode} · ` : ''}${upNext ? 'Up next' : `${Math.round(item.progressPercent)}% watched`}`}
+              percent={upNext ? 0 : item.progressPercent}
               image={imageSrcSet(item.backdrop || item.poster, '290px')}
               label={`Open ${item.title}`}
               // The title's page (with its Resume button and episode list), not straight into the player.
@@ -468,15 +478,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectMedia, onPlayMed
                   language: item.language
                 }, rect);
               }}
-              onRemove={() => { hapticLight(); removeWatchHistory(item.id, item.type); }}
+              onRemove={() => { hapticLight(); removeWithUndo({ key: `${item.type}-${item.id}`, label: item.title, commit: () => removeWatchHistory(item.id, item.type) }); }}
               onImageLoad={() => {
                 prefetchStream({
                   id: item.id,
                   type: item.type,
                   title: item.title,
                   language: item.language,
-                  season: item.season,
-                  episode: item.type === 'tv' && item.episode ? (item.progressPercent >= 92 ? item.episode + 1 : item.episode) : undefined
+                  season,
+                  episode
                 }, { priority: Priority.FOCUS });
               }}
             />

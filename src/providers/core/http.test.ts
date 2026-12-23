@@ -1,6 +1,6 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { HttpError, clearHttpMemo, http, isRateLimited } from './http.ts';
+import { HttpError, clearHttpMemo, http, isRateLimited, readLimit } from './http.ts';
 import { hostLimiter } from './hostLimiter.ts';
 
 const realFetch = globalThis.fetch;
@@ -61,4 +61,14 @@ test('bare requests send only the given headers; normal ones look like a browser
   assert.deepEqual(Object.keys(calls[0].headers), ['Accept']);
   await http.text('https://api4.test/t');
   assert.ok(calls[1].headers['User-Agent']?.includes('Mozilla'));
+});
+
+test('an answer is never read past what was asked for', () => {
+  assert.equal(readLimit({ Range: 'bytes=0-1023' }, 'bytes'), 1024);
+  assert.equal(readLimit({ range: 'bytes=0-1' }, 'text'), 2);
+  assert.equal(readLimit({}, 'bytes'), 16 * 1024 * 1024);
+  assert.equal(readLimit({ Range: 'bytes=0-999999999' }, 'bytes'), 16 * 1024 * 1024);
+  assert.equal(readLimit({}, 'text', 500), 500);
+  // Pages and API answers go the usual way.
+  assert.equal(readLimit({}, 'text'), undefined);
 });

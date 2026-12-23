@@ -14,7 +14,7 @@ Where to look:
 - CineStream stream lookup: `docs/provider-architecture.md` first, then `src/providers/` (service, engine, sources, core). `bench/README.md` explains the benchmark.
 - AniStream lookup: `src/providers/aniCliCore.ts`, `catalogService.ts`, `streamResolver.ts`, `serverSwitch.ts`.
 - Shared network, cache and health code: `streamkit/src/core/`, `streamkit/src/providers/`.
-- Native player: `ExoPlayerActivity.java` is about 4,000 lines in each app. Grep for the method, then read that range. Never read the whole file.
+- Native player: the shared `streamkit/android/java/PlayerScreen.java` is about 4,000 lines; each app adds its own part in `ExoPlayerActivity.java`. Grep for the method, then read that range. Never read the whole file.
 
 For each suspicion, read the callers and try to prove yourself wrong before you report it. Measure when you can (a test, a small timing script in `/tmp`). Mark anything you did not measure or trace as "unconfirmed".
 
