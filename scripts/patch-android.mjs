@@ -11,7 +11,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync
 import { join } from 'node:path';
 import { syncNative } from '../streamkit/android/sync-native.mjs';
 
-const MEDIA3 = '1.5.1';
+const MEDIA3 = '1.11.2';
 const PACKAGE_DIR = 'com/cinehype/stream';
 
 export function parseArgs(argv) {

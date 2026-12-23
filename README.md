@@ -28,7 +28,7 @@ Inspired by the native architecture and fluid UI of [Anistream](../Anistream), C
 
 ### 3. 📺 Full TV Series & Movie Playback
 - **Dual Native & Web Players**:
-  - **Android Native Player (`ExoPlayerActivity.java`)**: Built on Jetpack Media3 (`1.5.1`) with live keyframe scrubbing, WebVTT sprite sheet thumbnail previews (`ThumbnailSprites.java`), adaptive rendition selection, subtitle auto-recovery, and WebView stream sniffing.
+  - **Android Native Player (`PlayerScreen.java`, shared with AniStream)**: Built on Jetpack Media3 (`1.11.2`) with live keyframe scrubbing, WebVTT sprite sheet thumbnail previews (`ThumbnailSprites.java`), adaptive rendition selection, subtitle auto-recovery, and WebView stream sniffing.
   - **Browser Web Player (`WebPlayer.tsx`)**: Built on `hls.js` with Screen Wake Lock, automatic MSE/audio-codec recovery, double-tap seek, right-half vertical volume swipe, playback speed control, screen lock, and Netflix-style post-play countdown.
 - **Interactive Season & Episode Navigator**: Browse all seasons and episodes with thumbnails, runtimes, and plot synopses, or switch episodes directly inside the player.
 - **Free films on YouTube**: With the viewer's own YouTube API key (Settings > Sources > YouTube Films), title pages offer the full film when an official channel (Goldmines, Shemaroo and others) has it, played full screen in YouTube's own player with its ads.
