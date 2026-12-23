@@ -9,7 +9,12 @@ import { readPersistedAsync, writePersisted } from './persistentCache.ts';
 import { getYouTubeKey, YOUTUBE_KEY_EVENT } from './youtubeKey.ts';
 import { looksLikeFullFilm, matchScore, uploadLanguage, type Film, type Upload } from './youtubeMatch.ts';
 
-/** Channels run by a company that owns or licenses its films. Only add such a channel. `language`: when the title does not say. */
+/**
+ * Channels run by a company that owns or licenses its films. Only add such a channel. `language`: when the
+ * title does not say. Home's row comes from these, and they are listed first on a title page. A title page
+ * also takes an upload from any other channel when YouTube says that the channel's owner is the content
+ * partner who claimed it (`licensedContent`), which a copy uploaded by someone else is not.
+ */
 export const OFFICIAL_CHANNELS: Record<string, { name: string; language: string } | undefined> = {
   'UCyoXW-Dse7fURq30EWl_CUA': { name: 'Goldmines', language: 'hi' },
   'UCBOmfqgTZi7yDp4-3Lr_3lA': { name: 'Shemaroo Movies', language: 'hi' },
@@ -29,6 +34,16 @@ export const OFFICIAL_CHANNELS: Record<string, { name: string; language: string 
   'UCintIUOJEktQBfhEI9XXpuw': { name: 'Telugu Filmnagar', language: 'te' },
   'UCU0PnZqMDQ0uvwacGzCX3NA': { name: 'Suresh Productions', language: 'te' },
   'UCIeNlITYK46VkR7yIuTL8GQ': { name: 'Volga Video', language: 'te' },
+  'UC-ybzIsgchcx7PHqOSxn5OQ': { name: 'Sony LIV Telugu', language: 'te' },
+  'UCQmxcMxjYcBM5Pel4qUW2hA': { name: 'Sony LIV Tamil', language: 'ta' },
+  'UCHu48NlukyWGqjh3DUKcBmA': { name: 'Sony LIV Malayalam', language: 'ml' },
+  'UCOQNJjhXwvAScuELTT_i7cQ': { name: 'Sony LIV', language: 'hi' },
+  'UC5LRI8bTY8_CUY9jJWac0fQ': { name: 'Aditya Cinemalu', language: 'te' },
+  'UCUKw8_dn_bmxdfdFlv0Xnhw': { name: 'Shemaroo Telugu', language: 'te' },
+  'UCiJfiEg1FImWsVuEu0L8X6Q': { name: 'Geetha Arts', language: 'te' },
+  'UChtEvBpe2GQkVzzxvMLLUHA': { name: 'AP International', language: 'ta' },
+  'UC5TCLWjRRuk8fqDi_yg1qrg': { name: 'Mango Indian Films', language: 'hi' },
+  'UCgo7B-9h9MsXXV8B8oQKzgw': { name: 'Saregama Movies', language: 'hi' },
   'UCoy3dQzEdq1y2zMnT4pdj3Q': { name: 'SriBalajiMovies', language: 'te' },
   'UCx90XU2NsIhcc-XR3mlzv8A': { name: 'Rajshri Tamil', language: 'ta' },
   'UC8IHAQMuiJdY6ALuhG7iU8Q': { name: 'FilmRise Movies', language: 'en' },
@@ -44,7 +59,7 @@ export interface YouTubeFilm {
 }
 
 /** Their newest films make up Home's row. */
-const HOME_CHANNELS = ['Goldmines', 'Shemaroo Movies', 'Ultra Movie Parlour', 'Goldmines Bollywood', 'Pen Movies', 'NH Studioz', 'B4U Movies', 'Aditya Movies', 'Telugu Filmnagar', 'SriBalajiMovies', 'FilmRise Movies'];
+const HOME_CHANNELS = ['Goldmines', 'Shemaroo Movies', 'Ultra Movie Parlour', 'Goldmines Bollywood', 'Pen Movies', 'NH Studioz', 'B4U Movies', 'Aditya Movies', 'Telugu Filmnagar', 'Sony LIV Telugu', 'Aditya Cinemalu', 'SriBalajiMovies', 'AP International', 'FilmRise Movies'];
 const HOME_KEEP_MS = 12 * 60 * 60 * 1000;
 const HOME_FILMS = 24;
 
@@ -108,11 +123,11 @@ export async function testYouTubeKey(key = getYouTubeKey()): Promise<{ ok: boole
   } catch (e) { return { ok: false, message: (e as Error).message }; }
 }
 
-interface SearchItem { id?: { videoId?: string }; snippet?: { channelId?: string } }
+interface SearchItem { id?: { videoId?: string } }
 interface VideoItem {
   id: string;
-  snippet: { title: string; description?: string; channelId: string; publishedAt?: string; liveBroadcastContent?: string; thumbnails?: { medium?: { url?: string } } };
-  contentDetails?: { duration?: string; regionRestriction?: { allowed?: string[]; blocked?: string[] } };
+  snippet: { title: string; description?: string; channelId: string; channelTitle?: string; publishedAt?: string; liveBroadcastContent?: string; thumbnails?: { medium?: { url?: string } } };
+  contentDetails?: { duration?: string; licensedContent?: boolean; regionRestriction?: { allowed?: string[]; blocked?: string[] } };
   status?: { embeddable?: boolean; privacyStatus?: string };
 }
 
@@ -122,30 +137,39 @@ export function minutesOf(iso = ''): number {
   return m ? Math.round(Number(m[1] ?? 0) * 1440 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) + Number(m[4] ?? 0) / 60) : 0;
 }
 
-/** A full film on an official channel that may be embedded and plays in `region`; null for anything else. */
-function officialFilm(v: VideoItem, region: string): { upload: Upload; film: YouTubeFilm } | null {
-  const channel = OFFICIAL_CHANNELS[v.snippet.channelId];
+/** A full film uploaded by its rights holder that may be embedded and plays in `region`; null for anything else. `listed`: on one of the channels above. */
+function officialFilm(v: VideoItem, region: string, originalLanguage = ''): { upload: Upload; film: YouTubeFilm; listed: boolean } | null {
+  const known = OFFICIAL_CHANNELS[v.snippet.channelId];
+  const channel = known ?? (v.contentDetails?.licensedContent === true ? { name: v.snippet.channelTitle ?? 'Rights holder', language: originalLanguage } : undefined);
   const where = v.contentDetails?.regionRestriction;
   if (!channel || !v.status?.embeddable || v.status.privacyStatus !== 'public' || (v.snippet.liveBroadcastContent ?? 'none') !== 'none') return null;
   if ((where?.allowed && !where.allowed.includes(region)) || where?.blocked?.includes(region)) return null;
   const upload: Upload = { videoId: v.id, title: v.snippet.title, description: v.snippet.description ?? '', minutes: minutesOf(v.contentDetails?.duration) };
   if (!looksLikeFullFilm(upload)) return null;
-  return { upload, film: { videoId: v.id, language: uploadLanguage(upload.title, channel.language), minutes: upload.minutes, channel: channel.name } };
+  return { upload, listed: !!known, film: { videoId: v.id, language: uploadLanguage(upload.title, channel.language), minutes: upload.minutes, channel: channel.name } };
 }
 
-/** The uploads that are this film, on an official channel, and play here: its own language first, then one language after the other. */
+/** The uploads that are this film, from its rights holder, and play here: its own language first, then the listed channels. At most 2 per language. */
 export function filmsAmong(videos: VideoItem[], film: Film, region: string, originalLanguage?: string): YouTubeFilm[] {
-  return videos.flatMap((v): YouTubeFilm[] => {
-    const found = officialFilm(v, region);
-    return found && matchScore(found.upload, film) > 0 ? [found.film] : [];
-  }).sort((x, y) => Number(y.language === originalLanguage) - Number(x.language === originalLanguage) || x.language.localeCompare(y.language) || y.minutes - x.minutes);
+  const perLanguage = new Map<string, number>();
+  return videos.flatMap(v => {
+    const found = officialFilm(v, region, originalLanguage);
+    // On a channel we do not know, the name and length are not enough: the cast or the year must fit too.
+    return found && matchScore(found.upload, film) >= (found.listed ? 1 : 3) ? [found] : [];
+  }).sort(({ film: x, listed: a }, { film: y, listed: b }) =>
+    Number(y.language === originalLanguage) - Number(x.language === originalLanguage) || x.language.localeCompare(y.language) || Number(b) - Number(a) || y.minutes - x.minutes
+  ).map(f => f.film).filter(f => {
+    const count = (perLanguage.get(f.language) ?? 0) + 1;
+    perLanguage.set(f.language, count);
+    return count <= 2;
+  });
 }
 
 async function search(film: Film, region: string, originalLanguage: string | undefined, key: string): Promise<YouTubeFilm[]> {
   const found = await api<{ items?: SearchItem[] }>('search', {
-    part: 'snippet', type: 'video', q: `${film.titles[0]} full movie`, maxResults: '50', videoDuration: 'long', videoEmbeddable: 'true', regionCode: region
+    part: 'id', type: 'video', q: `${film.titles[0]} full movie`, maxResults: '50', videoDuration: 'long', videoEmbeddable: 'true', regionCode: region
   }, key);
-  const ids = (found.items ?? []).filter(i => i.id?.videoId && OFFICIAL_CHANNELS[i.snippet?.channelId ?? '']).map(i => i.id!.videoId!);
+  const ids = (found.items ?? []).flatMap(i => i.id?.videoId ?? []);
   if (!ids.length) return [];
   const videos = await api<{ items?: VideoItem[] }>('videos', { part: 'snippet,contentDetails,status', id: ids.join(',') }, key);
   return filmsAmong(videos.items ?? [], film, region, originalLanguage);

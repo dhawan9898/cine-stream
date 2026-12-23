@@ -317,7 +317,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
           <section className="detail-where" aria-label="Free on YouTube">
             <h2 className="detail-where-title">Free on YouTube</h2>
             <div className="detail-youtube">
-              {youTube.films.length === 0 && <p>{youTube.problem ?? 'No official channel we know has this full film.'}</p>}
+              {youTube.films.length === 0 && <p>{youTube.problem ?? 'Its rights holder has no full version that plays here.'}</p>}
               {youTube.films.slice(0, 6).map(f => (
                 <button key={f.videoId} onClick={() => { hapticMedium(); setYouTubeFilm(f); }} className="interactive glass-panel detail-youtube-btn">
                   <Play size={15} fill="currentColor" aria-hidden="true" />

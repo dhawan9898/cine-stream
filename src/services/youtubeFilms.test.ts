@@ -50,6 +50,22 @@ test('only official uploads of this film that play in the region, the original l
   assert.equal(minutesOf('PT2H31M5S'), 151);
 });
 
+// The search answer for this film on 2026-12-23, as far as the rules read it.
+test('Vivaha Bhojanambu (2021): Sony LIV Telugu first, licensed uploads after it, copies and namesakes never', () => {
+  const wedding = { id: 2, titles: ['Vivaha Bhojanambu', 'వివాహ భోజనంబు'], year: 2021, runtime: 122, people: ['Satya Akkala', 'Sundeep Kishan', 'Aarjavee Raaj'] };
+  const upload = (id: string, title: string, channelId: string, duration: string, licensedContent: boolean) => ({
+    id, snippet: { title, channelId, channelTitle: channelId }, contentDetails: { duration, licensedContent }, status: { embeddable: true, privacyStatus: 'public' }
+  });
+  const found = filmsAmong([
+    upload('32oe_cKPRYM', 'Vivaha Bhojanambu Full Length Telugu Movie || Rajendra Prasad, Ashwini', 'Telugu Movies', 'PT2H22M46S', true),
+    upload('YNALEtgSA3w', 'New Telugu Movie..Vivaha Bhojanambu.', 'Mohammed Salman', 'PT2H1M27S', false),
+    upload('copyofafilm', 'Vivaha Bhojanambu | Full Movie | Sundeep Kishan', 'Someone', 'PT2H1M27S', false),
+    upload('jcg3aqG1TJ4', 'Vivaha Bhojanambu Latest Full Movie 4K | Satya | Sundeep Kishan | Hindi Dubbed | Indian Video Guru', 'Indian Video Guru', 'PT2H6M32S', true),
+    upload('AwucEgasL64', 'Vivaha Bhojanambu | Full Movie | Satya Akkala, Sundeep Kishan, Dayanand Reddy, Harsha Chemudu', 'UC-ybzIsgchcx7PHqOSxn5OQ', 'PT2H1M32S', true)
+  ], wedding, 'IN', 'te');
+  assert.deepEqual(found.map(f => [f.videoId, f.language, f.channel]), [['AwucEgasL64', 'te', 'Sony LIV Telugu'], ['jcg3aqG1TJ4', 'hi', 'Indian Video Guru']]);
+});
+
 test('without a key nothing is asked', async () => {
   setYouTubeKey('');
   finds([video('hindidubbed')]);
