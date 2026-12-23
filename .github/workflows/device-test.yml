@@ -220,6 +220,11 @@ jobs:
             command -v ffmpeg >/dev/null && break
             sudo timeout 240 sh -c 'apt-get update -q && apt-get install -y -q ffmpeg' || sudo dpkg --configure -a
           done
+          # If the mirror stayed stalled, a ready-made build from the npm registry does the same job.
+          if ! command -v ffmpeg >/dev/null; then
+            npm install --no-save --prefix "$RUNNER_TEMP/ff" ffmpeg-static
+            sudo ln -sf "$RUNNER_TEMP/ff/node_modules/ffmpeg-static/ffmpeg" /usr/local/bin/ffmpeg
+          fi
           mkdir -p clip/720 clip/360
           for q in 720:1280x720:1500k 360:640x360:500k; do
             IFS=: read -r name size rate <<< "$q"
