@@ -173,6 +173,14 @@ export class Page {
     await this.find(selector, pattern, timeout);
     await sleep(350); // let a scroll or transition settle, then look again
     const at = await this.find(selector, pattern, timeout);
+    // The 2021 WebView on the Android 12 image never answers an injected touch: the click is made in the page.
+    if (Page.clickInPage) {
+      await this.eval(`(() => { const el = document.elementFromPoint(${at.x}, ${at.y}); if (!el) return false;
+        if (el.matches('input, textarea')) el.focus();
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, cancelable: true, clientX: ${at.x}, clientY: ${at.y} })); return true; })()`);
+      await sleep(600);
+      return at;
+    }
     await this.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
     await sleep(60);
     await this.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });

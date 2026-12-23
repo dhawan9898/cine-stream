@@ -1416,6 +1416,7 @@ sh('settings put secure immersive_mode_confirmations confirmed');
 sh('settings put global hide_error_dialogs 1');
 sh('logcat -c; logcat -G 16M');
 
+Page.clickInPage = Number(sh('getprop ro.build.version.sdk')) < 33;
 const device = `Android ${sh('getprop ro.build.version.release')} (API ${sh('getprop ro.build.version.sdk')}), ${sh('wm size').replace('Physical size: ', '')}, WebView ${(sh('dumpsys webviewupdate').match(/Current WebView package \(name, version\): \(([^)]*)\)/) || [])[1] || '?'}`;
 console.log(device);
 
