@@ -9,6 +9,7 @@
 // the memo that is one network fetch, not two. Concurrent memoised GETs of one address share a single
 // request; a caller that gives up only stops waiting, the shared request finishes for the others.
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { LimitedHttp } from '../../plugins/limitedHttpPlugin.ts';
 import { hostLimiter, isBackground, retryAfterMs } from './hostLimiter.ts';
 
 export const DEFAULT_TIMEOUT_MS = 5000;
@@ -61,6 +62,8 @@ export interface RequestOptions {
   /** Send only `headers` (no browser User-Agent / language): a cross-origin call on the web that
    *  must not trigger a CORS preflight. */
   bare?: boolean;
+  /** Android: stop reading after this many bytes. By default a Range header's end (see readLimit). */
+  maxBytes?: number;
 }
 
 type Body = { kind: 'text'; value: string } | { kind: 'bytes'; value: Uint8Array };
@@ -90,15 +93,34 @@ function withTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortS
   return c.signal;
 }
 
-async function transport(method: 'GET' | 'POST', url: string, headers: Record<string, string>, as: Body['kind'], timeoutMs: number, signal: AbortSignal | undefined, body?: unknown): Promise<Raw> {
+/** More than any video segment or playlist that gets read here. */
+const MAX_BYTES = 16 * 1024 * 1024;
+export const PLAYLIST_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * How much of an answer to read at most; undefined for no limit. A Range header is only a wish: a
+ * server that ignores it sends the whole film, which CapacitorHttp then holds in memory (and again
+ * as base64), enough to crash the app.
+ */
+export function readLimit(headers: Record<string, string>, as: Body['kind'], maxBytes?: number): number | undefined {
+  const end = headerOf(headers, 'range')?.match(/^bytes=\d+-(\d+)$/)?.[1];
+  if (end !== undefined) return Math.min(Number(end) + 1, maxBytes ?? MAX_BYTES);
+  return maxBytes ?? (as === 'bytes' ? MAX_BYTES : undefined);
+}
+
+const fromBase64 = (data: string) => Uint8Array.from(atob(data), c => c.charCodeAt(0));
+
+async function transport(method: 'GET' | 'POST', url: string, headers: Record<string, string>, as: Body['kind'], timeoutMs: number, signal: AbortSignal | undefined, body?: unknown, maxBytes?: number): Promise<Raw> {
   if (Capacitor.isNativePlatform()) {
-    const call = { url, headers, connectTimeout: timeoutMs, readTimeout: timeoutMs, ...(as === 'bytes' ? { responseType: 'arraybuffer' as const } : {}) };
+    const limit = method === 'GET' ? readLimit(headers, as, maxBytes) : undefined;
+    if (limit !== undefined) {
+      const r = await LimitedHttp.get({ url, headers, timeoutMs, maxBytes: limit, bytes: as === 'bytes' });
+      return { status: r.status, headers: r.headers, body: as === 'bytes' ? { kind: 'bytes', value: fromBase64(r.data) } : { kind: 'text', value: r.data.replace(/\r\n?/g, '\n') } };
+    }
+    const call = { url, headers, connectTimeout: timeoutMs, readTimeout: timeoutMs };
     const r = method === 'POST' ? await CapacitorHttp.post({ ...call, data: body }) : await CapacitorHttp.get(call);
     const data = r.data as unknown;
-    const value: Body = as === 'bytes'
-      ? { kind: 'bytes', value: typeof data === 'string' ? Uint8Array.from(atob(data), c => c.charCodeAt(0)) : new Uint8Array(0) }
-      : { kind: 'text', value: typeof data === 'string' ? data : JSON.stringify(data) };
-    return { status: r.status, headers: r.headers ?? {}, body: value };
+    return { status: r.status, headers: r.headers ?? {}, body: { kind: 'text', value: typeof data === 'string' ? data : JSON.stringify(data) } };
   }
   const res = await fetch(url, {
     method,
@@ -125,7 +147,7 @@ async function send(method: 'GET' | 'POST', url: string, as: Body['kind'], opts:
   };
   // One budget per host for every provider; throws at once when the host is closed or busy.
   await hostLimiter.acquire(url, { signal: opts.signal, background: opts.background ?? isBackground(opts.signal) });
-  const r = await transport(method, url, headers, as, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.signal, body);
+  const r = await transport(method, url, headers, as, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.signal, body, opts.maxBytes);
   if (r.status === 429) hostLimiter.penalize(url, retryAfterMs(headerOf(r.headers, 'retry-after')));
   if (r.status < 200 || r.status >= 300) throw new HttpError(r.status, isEdgeBlock(r.status, r.headers), /challenge/i.test(headerOf(r.headers, 'cf-mitigated') ?? ''));
   return r.body;
