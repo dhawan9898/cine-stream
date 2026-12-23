@@ -125,39 +125,17 @@ jobs:
       fail-fast: false
       matrix:
         app: [cine]
-        form: [phone, tv, atv]
+        form: [phone]
         build: [stable]
-        # The published CineStream beta: a short pass on a phone and two TVs. Also the released AniStream's
-        # small window, to compare with its beta's.
+        # The published CineStream beta, the updates only: my first try at the in-app update stopped on my
+        # own mistake.
         include:
           - form: phone
             api: 35
             target: google_apis
             arch: x86_64
             profile: pixel_6
-            only: install,launch,home,player,update,memory
-          # A TV-sized screen on an image whose WebView can be inspected: how the app behaves with a remote.
-          - form: tv
-            api: 35
-            target: google_apis
-            arch: x86_64
-            profile: tv_1080p
-            only: install,launch,tv,memory
-          # A real Android TV image: does it install, show on the home screen and take the remote.
-          - form: atv
-            api: 34
-            target: android-tv
-            arch: x86
-            profile: tv_1080p
-            only: atv,memory
-          - app: anistream
-            form: phone
-            build: released
-            api: 35
-            target: google_apis
-            arch: x86_64
-            profile: pixel_6
-            only: install,launch,home,player.4
+            only: install,launch,home,update,memory
     steps:
       - uses: actions/checkout@v7
 

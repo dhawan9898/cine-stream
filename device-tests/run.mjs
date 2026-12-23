@@ -945,6 +945,11 @@ async function updates() {
     await dismissFirstRun();
     await waitForHome();
     const had = await seed();
+    // Seeding leaves a title page open over the tabs.
+    await start({ fresh: true });
+    await dismissFirstRun();
+    await waitForHome();
+    oldOom += oomLines() - oomBefore;
     sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
     await goTab('Settings');
     await waitForSwitches();
@@ -953,7 +958,6 @@ async function updates() {
     const found = await settled();
     if (!/Download & update/.test(found)) throw new Error(`the update check said: ${found}`);
     shot('beta-offered');
-    oldOom += oomLines() - oomBefore;
     await page.tap('button', /^Download & update/);
     const confirm = await tapSystem(/^(update|install)$/i, 120_000);
     if (!confirm) throw new Error(`Android's installer never asked to confirm (on screen: ${screenText().slice(0, 200)})`);
