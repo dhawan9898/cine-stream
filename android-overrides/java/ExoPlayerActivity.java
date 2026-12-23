@@ -873,6 +873,18 @@ public class ExoPlayerActivity extends AppCompatActivity {
                 }
 
                 sniffingWebView.setWebViewClient(new WebViewClient() {
+                    // Every WebView must handle this, or Android closes the app (see RendererRecovery).
+                    @Override
+                    @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
+                    public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                        if (view == sniffingWebView) sniffingWebView = null;
+                        view.destroy();
+                        if (session == sniffSession && isSniffing.compareAndSet(true, false)) {
+                            showPlaybackError("Unable to load video stream.");
+                        }
+                        return true;
+                    }
+
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                         if (request != null && request.getUrl() != null) {
@@ -951,6 +963,16 @@ public class ExoPlayerActivity extends AppCompatActivity {
                     embedWebView.setWebChromeClient(new android.webkit.WebChromeClient());
 
                     embedWebView.setWebViewClient(new WebViewClient() {
+                        // Every WebView must handle this, or Android closes the app (see RendererRecovery).
+                        @Override
+                        @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
+                        public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                            if (view != embedWebView) return true; // already replaced and destroyed
+                            destroyEmbedWebView();
+                            if (!isDestroyed()) showPlaybackError("Unable to load video stream.");
+                            return true;
+                        }
+
                         @Override
                         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                             if (request != null && request.getUrl() != null) {

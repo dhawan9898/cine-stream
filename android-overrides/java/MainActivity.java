@@ -21,8 +21,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(WidgetPlugin.class);
         registerPlugin(SiteSessionPlugin.class);
         super.onCreate(savedInstanceState);
-        // Opened from a Continue watching widget row: show that title.
-        WidgetPlugin.handleIntent(getIntent());
+        RendererRecovery.install(this);
+        // Opened from a Continue watching widget row: show that title (not again when recreated).
+        if (savedInstanceState == null) WidgetPlugin.handleIntent(getIntent());
 
         // Keep the WebView's renderer at full priority (and, through KeepAliveWebView, its page
         // "visible"): the native player sits on top of it for a whole episode and still relies on
