@@ -22,6 +22,8 @@ export function parseArgs(argv) {
 
 const NETWORK_STATE_PERMISSION = '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />';
 
+const INSTALL_PACKAGES_PERMISSION = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />';
+
 export function patchManifest(xml) {
   if (xml.includes('android:name=".ExoPlayerActivity"')) return xml; // already patched
   const activity =
@@ -47,6 +49,10 @@ export function patchManifest(xml) {
     out = out.includes('</manifest>')
       ? out.replace('</manifest>', `    ${NETWORK_STATE_PERMISSION}\n</manifest>`)
       : out;
+  }
+  // In-app updates: lets the app open Android's installer (AppUpdater.java checks the file first).
+  if (!out.includes('android.permission.REQUEST_INSTALL_PACKAGES')) {
+    out = out.replace('</manifest>', `    ${INSTALL_PACKAGES_PERMISSION}\n</manifest>`);
   }
   // No Android backup: it would copy the cloud sign-in session and saved server logins off the phone.
   out = out.replace('android:allowBackup="true"', 'android:allowBackup="false"');
