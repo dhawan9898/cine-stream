@@ -1,7 +1,6 @@
 // useContinueWatching.ts - Looks up the next episode of finished ones for Home's Continue Watching.
 import { useEffect, useMemo, useState } from 'react';
-import { getTVSeasonEpisodes } from './tmdb.ts';
-import { episodeAfter } from './nextEpisode.ts';
+import { nextEpisodeAfter, tmdbEpisodes } from './nextEpisode.ts';
 import { isEpisodeFinished, type WatchHistoryItem } from './historyService.ts';
 import { continueEntries, continueKey, type ContinueEntry } from './continueWatching.ts';
 
@@ -14,13 +13,9 @@ export function useContinueWatching(history: WatchHistoryItem[], paused = false)
     if (paused) return;
     let cancelled = false;
     for (const h of finished) {
-      const season = h.season ?? 1;
-      getTVSeasonEpisodes(h.id, season)
-        .then(async list => {
-          // A missing list says nothing about the show having ended: leave the entry as it is.
-          if (list.length === 0) return;
-          const found = await episodeAfter(h.id, season, h.episode ?? 1);
-          if (!cancelled) setNext(prev => ({ ...prev, [continueKey(h)]: found ? { season: found.seasonNumber, episode: found.episodeNumber } : null }));
+      nextEpisodeAfter(tmdbEpisodes(h.id), h.season ?? 1, h.episode ?? 1)
+        .then(found => {
+          if (!cancelled) setNext(prev => ({ ...prev, [continueKey(h)]: found && { season: found.season, episode: found.episode } }));
         })
         .catch(() => undefined);
     }

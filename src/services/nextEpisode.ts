@@ -11,22 +11,41 @@ export function nextInSeason(list: EpisodeItem[], season: number, episode: numbe
 }
 
 /** The first season after `season` (specials, season 0, never follow anything). */
-export function seasonAfter(seasons: { seasonNumber: number }[] | undefined, season: number): number | undefined {
-  const later = (seasons ?? []).map(s => s.seasonNumber).filter(n => n > season && n > 0);
+export function seasonAfter(seasons: number[], season: number): number | undefined {
+  const later = seasons.filter(n => n > season && n > 0);
   return later.length > 0 ? Math.min(...later) : undefined;
 }
 
-/** Where the show goes on after a season: that season's released episodes, or none. */
-export async function nextSeasonEpisodes(tvId: number, season: number): Promise<EpisodeItem[]> {
-  const next = seasonAfter((await getMediaDetails(tvId, 'tv')).seasons, season);
-  if (next === undefined) return [];
-  return [...await getTVSeasonEpisodes(tvId, next)].sort((a, b) => a.episodeNumber - b.episodeNumber);
+/** The episode lists of a show: the released episodes of a season, and its released season numbers. */
+export interface EpisodeSource {
+  episodes: (season: number) => Promise<EpisodeItem[]>;
+  seasons: () => Promise<number[]>;
 }
 
-/** The released episode after this one: in the same season, else the first of the next. */
-export async function episodeAfter(tvId: number, season: number, episode: number): Promise<EpisodeItem | undefined> {
-  const list = await getTVSeasonEpisodes(tvId, season);
-  // A season whose list is missing says nothing about its end.
-  if (list.length === 0) return undefined;
-  return nextInSeason(list, season, episode) ?? (await nextSeasonEpisodes(tvId, season))[0];
+export const tmdbEpisodes = (tvId: number): EpisodeSource => ({
+  episodes: season => getTVSeasonEpisodes(tvId, season),
+  seasons: () => getMediaDetails(tvId, 'tv').then(d => (d.seasons ?? []).map(s => s.seasonNumber))
+});
+
+/** Where the show goes on after a season: that season's released episodes in order, or none. */
+export async function nextSeasonEpisodes(source: EpisodeSource, season: number): Promise<EpisodeItem[]> {
+  const next = seasonAfter(await source.seasons(), season);
+  if (next === undefined) return [];
+  return [...await source.episodes(next)].sort((a, b) => a.episodeNumber - b.episodeNumber);
+}
+
+export interface NextEpisode { season: number; episode: number; episodes: EpisodeItem[] }
+
+/**
+ * The released episode after this one, or null when the viewer is caught up. Continue Watching, the
+ * title page and the Library all ask here; the player uses the two functions it is made of.
+ */
+export async function nextEpisodeAfter(source: EpisodeSource, season: number, episode: number): Promise<NextEpisode | null> {
+  const current = await source.episodes(season);
+  // An empty list for a season that was just watched means the data is missing, not that the show ended.
+  if (current.length === 0) throw new Error(`No episode list for season ${season}`);
+  const following = nextInSeason(current, season, episode);
+  if (following) return { season, episode: following.episodeNumber, episodes: current };
+  const episodes = await nextSeasonEpisodes(source, season);
+  return episodes.length > 0 ? { season: episodes[0].seasonNumber, episode: episodes[0].episodeNumber, episodes } : null;
 }

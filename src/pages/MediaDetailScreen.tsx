@@ -26,7 +26,7 @@ import { DownloadButton } from '../components/DownloadButton.tsx';
 import { pressable } from '../components/pressable.ts';
 import { downloadsSupported, downloadId, startDownload, removeDownload, downloadEpisodes, episodesToDownload } from '../services/downloadService.ts';
 import { useDownloads } from '../services/useDownloads.ts';
-import { episodeAfter } from '../services/nextEpisode.ts';
+import { nextEpisodeAfter, tmdbEpisodes, type NextEpisode } from '../services/nextEpisode.ts';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '../services/hapticsService.ts';
 import { Priority, languageName, prefetchStream, resolveStream } from '../providers/index.ts';
 import { CalendarClock } from 'lucide-react';
@@ -89,15 +89,15 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   }), [media]);
 
   // What follows a finished episode: the next one, or the start of the next season.
-  const [following, setFollowing] = useState<{ after: string; episode?: EpisodeItem } | null>(null);
+  const [following, setFollowing] = useState<{ after: string; to: NextEpisode | null } | null>(null);
   const watchedSeason = history?.season ?? 1;
   const watchedEpisode = history?.episode ?? 1;
   const watchedToEnd = isSeries && !!history && isEpisodeFinished(history);
   useEffect(() => {
     if (!watchedToEnd) return;
     let cancelled = false;
-    episodeAfter(media.id, watchedSeason, watchedEpisode)
-      .then(ep => { if (!cancelled) setFollowing({ after: `${watchedSeason}|${watchedEpisode}`, episode: ep }); })
+    nextEpisodeAfter(tmdbEpisodes(media.id), watchedSeason, watchedEpisode)
+      .then(to => { if (!cancelled) setFollowing({ after: `${watchedSeason}|${watchedEpisode}`, to }); })
       .catch(() => { /* offline: Play offers the watched episode again */ });
     return () => { cancelled = true; };
   }, [media.id, watchedToEnd, watchedSeason, watchedEpisode]);
@@ -216,10 +216,10 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   // A finished last-watched episode means "up next" is the following one,
   // not a resume into its end credits.
   const finished = !!history && isEpisodeFinished(history);
-  const upNext = isSeries && finished && following?.after === `${watchedSeason}|${watchedEpisode}` ? following.episode : undefined;
+  const upNext = isSeries && finished && following?.after === `${watchedSeason}|${watchedEpisode}` ? following.to : null;
 
   const playLabel = upNext
-    ? `Play S${upNext.seasonNumber}:E${upNext.episodeNumber}`
+    ? `Play S${upNext.season}:E${upNext.episode}`
     : history
       ? (finished
         ? (isSeries && history.season ? `Rewatch S${history.season}:E${history.episode}` : 'Rewatch')
@@ -231,7 +231,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const handlePlay = () => {
     if (isSeries) {
       if (upNext) {
-        onPlay(media, upNext.seasonNumber, upNext.episodeNumber, upNext.seasonNumber === season ? episodes : []);
+        onPlay(media, upNext.season, upNext.episode, upNext.episodes);
         return;
       }
       const s = history?.season ?? 1;

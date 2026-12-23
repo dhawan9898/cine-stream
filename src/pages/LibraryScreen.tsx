@@ -6,6 +6,7 @@ import {
   clearWatchHistory,
   getBookmarks,
   getWatchHistory,
+  isEpisodeFinished,
   removeWatchHistory,
   subscribeLibraryChanges,
   type WatchHistoryItem
@@ -131,7 +132,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
                   <div className="media-row-text">
                     <h3>{item.title}</h3>
                     <p className="status">
-                      {item.type === 'tv' && item.season ? `S${item.season} E${item.episode} · ` : ''}{Math.round(item.progressPercent)}% watched
+                      {item.type === 'tv' && item.season ? `S${item.season} E${item.episode} · ` : ''}{item.type === 'tv' && isEpisodeFinished(item) ? 'Watched, plays the next one' : `${Math.round(item.progressPercent)}% watched`}
                     </p>
                   </div>
                   <button

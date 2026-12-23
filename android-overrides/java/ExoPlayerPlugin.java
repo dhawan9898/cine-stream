@@ -96,6 +96,19 @@ public class ExoPlayerPlugin extends Plugin {
         call.resolve();
     }
 
+    // What follows the last episode of a season, so Next Episode goes on into the next one.
+    @PluginMethod
+    public void setNextSeason(PluginCall call) {
+        final String after = call.getString("afterSeasonPrefix");
+        final String prefix = call.getString("seasonPrefix");
+        final String episode = call.getString("episode");
+        final String title = call.getString("title", "CineStream");
+        if (after != null && prefix != null && episode != null) {
+            getActivity().runOnUiThread(() -> ExoPlayerActivity.setNextSeason(title, after, prefix, episode));
+        }
+        call.resolve();
+    }
+
     // Servers found after playback started (the app keeps searching providers in the background):
     // the Servers tile shows them the next time it is opened.
     @PluginMethod
@@ -787,10 +800,11 @@ public class ExoPlayerPlugin extends Plugin {
     // The stream failed with an HTTP error (e.g. 404). JS resolves the same
     // episode again - what closing and reopening it does - and play()s it
     // at positionMs.
-    static boolean notifyReloadRequested(String title, String episode, String mode, long positionMs) {
+    static boolean notifyReloadRequested(String title, String seasonPrefix, String episode, String mode, long positionMs) {
         if (activeInstance == null) return false;
         JSObject data = new JSObject();
         data.put("title", title);
+        if (seasonPrefix != null) data.put("seasonPrefix", seasonPrefix);
         data.put("episode", episode);
         data.put("mode", mode);
         data.put("positionMs", positionMs);
@@ -801,10 +815,11 @@ public class ExoPlayerPlugin extends Plugin {
     // The player started the prefetched next episode on its own; JS records
     // it as the playing episode (for watch history) and prefetches the one
     // after it.
-    static void notifyNextEpisodeStarted(String title, String episode, String mode, String url) {
+    static void notifyNextEpisodeStarted(String title, String seasonPrefix, String episode, String mode, String url) {
         if (activeInstance == null) return;
         JSObject data = new JSObject();
         data.put("title", title);
+        if (seasonPrefix != null) data.put("seasonPrefix", seasonPrefix);
         data.put("episode", episode);
         data.put("mode", mode);
         data.put("url", url);
@@ -821,10 +836,11 @@ public class ExoPlayerPlugin extends Plugin {
         activeInstance.notifyListeners("modeSwitchRequested", data);
     }
 
-    static void notifyNextEpisodeRequested(String title, String episode) {
+    static void notifyNextEpisodeRequested(String title, String seasonPrefix, String episode) {
         if (activeInstance == null) return;
         JSObject data = new JSObject();
         data.put("title", title);
+        if (seasonPrefix != null) data.put("seasonPrefix", seasonPrefix);
         data.put("episode", episode);
         activeInstance.notifyListeners("nextEpisodeRequested", data);
     }
@@ -876,10 +892,11 @@ public class ExoPlayerPlugin extends Plugin {
         activeInstance.notifyListeners("serverSwitched", data);
     }
 
-    static void notifyProgressUpdate(String title, String episode, String mode, long positionMs, long durationMs) {
+    static void notifyProgressUpdate(String title, String seasonPrefix, String episode, String mode, long positionMs, long durationMs) {
         if (activeInstance == null) return;
         JSObject data = new JSObject();
         data.put("title", title);
+        if (seasonPrefix != null) data.put("seasonPrefix", seasonPrefix);
         data.put("episode", episode);
         data.put("mode", mode);
         data.put("positionMs", positionMs);

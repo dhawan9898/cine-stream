@@ -1,5 +1,5 @@
 // continueWatching.ts - What Continue Watching offers. A finished film leaves the row, and a finished
-// episode gives way to the next one (in the next season too). History itself is not changed.
+// episode gives way to the next one (nextEpisode.ts). History itself is not changed.
 import { isEpisodeFinished, type WatchHistoryItem } from './historyService.ts';
 
 export interface ContinueEntry {

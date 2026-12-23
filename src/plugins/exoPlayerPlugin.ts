@@ -32,6 +32,8 @@ export interface PlayEpisodeOption {
 export interface EpisodeEvent {
   title: string;
   episode: string;
+  // The season the event is about, as given to play() (missing on older native builds).
+  seasonPrefix?: string;
 }
 
 export interface EpisodeSelectedEvent extends EpisodeEvent {
@@ -147,6 +149,9 @@ export interface ExoPlayerPluginInterface {
   }): Promise<{ success: boolean }>;
 
   setNextEpisode(options: PlayOptions & { afterEpisode: string }): Promise<void>;
+
+  // What follows the last episode of a season (missing on older native builds).
+  setNextSeason(options: { title: string; afterSeasonPrefix: string; seasonPrefix: string; episode: string }): Promise<void>;
 
   // Opens the player in its loading state while the stream is resolved.
   open(options: { title?: string; episode?: string; seasonPrefix?: string; mode?: string }): Promise<void>;
