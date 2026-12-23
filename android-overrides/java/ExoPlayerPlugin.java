@@ -281,6 +281,7 @@ public class ExoPlayerPlugin extends Plugin {
         // True when NUDGE_JS runs in every frame from document start.
         boolean everyFrame;
         SniffJob job; // main thread only
+        boolean dead; // its renderer is gone: never reused
         SniffView(WebView web) { this.web = web; }
     }
 
@@ -387,6 +388,19 @@ public class ExoPlayerPlugin extends Plugin {
                 return job != null && job.blocksNavigation(request);
             }
 
+            // Every WebView must handle this, or Android closes the app (see RendererRecovery).
+            @Override
+            @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                sv.dead = true;
+                idleSniffers.remove(sv);
+                SniffJob job = sv.job;
+                sv.job = null;
+                view.destroy();
+                if (job != null) job.finishWithBestGuess();
+                return true;
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 SniffJob job = sv.job;
@@ -405,7 +419,7 @@ public class ExoPlayerPlugin extends Plugin {
 
     // Main thread only. Wipes the page and keeps the WebView for the next job.
     private void releaseSniffView(SniffView sv) {
-        if (sv == null) return;
+        if (sv == null || sv.dead) return;
         sniffLastUsed = System.currentTimeMillis();
         sv.job = null;
         try {

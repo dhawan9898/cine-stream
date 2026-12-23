@@ -11,6 +11,7 @@
 // checked (briefly) before it is handed out; a dead link falls over to the next saved one.
 import { Capacitor } from '@capacitor/core';
 import { getMediaDetails, type MediaType } from '../../services/tmdb.ts';
+import { getUserPreferences } from '../../services/historyService.ts';
 import {
   addLinks, dropLinksOfUnusedServers, dropRecordsWithout, getStreamRecord, markLinkChecked, markStreamDead, putStream, streamStoreReady, updateStreamValue,
   type StreamRecord
@@ -494,7 +495,7 @@ const scheduler = new StreamScheduler<StreamParams>(
     prefetch: true,
     speculative: Boolean(params.speculative) && speculationAllowed({ nextEpisode: params.nextEpisode })
   }),
-  { concurrency: 2 }
+  { concurrency: 2, quietStartMs: 4_000 }
 );
 
 /**
@@ -518,6 +519,9 @@ function isResolved(params: StreamParams): boolean {
  * asking again for a queued title with a better priority promotes it.
  */
 export function prefetchStream(params: StreamParams, options: { priority?: number } = {}): void {
+  // Faster Start off or Data Saver on: nothing is looked up until the viewer presses Play.
+  const prefs = getUserPreferences();
+  if (!prefs.preloadStreams || prefs.dataSaver) return;
   if (isResolved(params) || failed.has(storeKey(params))) return;
   const priority = options.priority ?? Priority.POSTER;
   if (priority <= Priority.PLAYBACK) {

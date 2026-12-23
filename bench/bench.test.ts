@@ -36,7 +36,8 @@ test('the catalog lists every provider once; the benchmark skips self-hosted one
   assert.equal(new Set(ids).size, ids.length);
   for (const s of SOURCES) assert.equal(s.create().id, s.id);
   assert.ok(!publicSources().some(s => s.id === 'jellyfin'));
-  assert.equal(publicSources().length, SOURCES.length - 1);
+  assert.ok(!publicSources().some(s => s.id === 'publicdomain'));
+  assert.equal(publicSources().length, SOURCES.length - 2);
 });
 
 test('TMDB hit: same original language and title beat a more popular namesake', () => {

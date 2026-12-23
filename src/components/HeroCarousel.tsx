@@ -32,9 +32,9 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ items, onPlay, onOpe
   useEffect(() => subscribeLibraryChanges(() => setSaved(new Set(getBookmarks().map(key)))), []);
 
   useEffect(() => {
-    titles.forEach((m, idx) => {
-      prefetchStream({ id: m.id, type: m.mediaType, title: m.title, language: m.language }, { priority: idx === 0 ? Priority.FOCUS : Priority.RAIL });
-    });
+    // Only the slide on screen: each lookup asks many sites, and opening a title starts its own.
+    const m = titles[0];
+    if (m) prefetchStream({ id: m.id, type: m.mediaType, title: m.title, language: m.language }, { priority: Priority.FOCUS });
   }, [titles]);
 
   const slides: HeroSlide[] = useMemo(() => titles.map(m => {

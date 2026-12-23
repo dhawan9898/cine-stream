@@ -100,3 +100,15 @@ test('the queue holds up to 100 jobs by default', async () => {
   for (let i = 0; i < 150; i++) s.enqueue(`k${i}`, `k${i}`, Priority.POSTER);
   assert.equal(s.queued, 100);
 });
+
+test('the first seconds are kept free, except for a title page the viewer opened', async () => {
+  const ran: string[] = [];
+  const s = new StreamScheduler<string>(async p => { ran.push(p); }, { quietStartMs: 60 });
+  s.enqueue('home', 'home', Priority.FOCUS);
+  await tick(10);
+  s.enqueue('page', 'page', Priority.DETAIL);
+  await tick(10);
+  assert.deepEqual(ran, ['page']);
+  await tick(80);
+  assert.deepEqual(ran, ['page', 'home']);
+});

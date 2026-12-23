@@ -77,6 +77,22 @@ page.on('pageerror', e => problems.push(`uncaught: ${e.message.split('\n')[0]}`)
 // Playwright tries the most recently added route first: the catch-all must be added first.
 await page.route(/^https?:\/\/(?!localhost)/, r => r.abort());
 await page.route(/api\.themoviedb\.org/, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(tmdb(new URL(r.request().url()).pathname)) }));
+// YouTube's API knows one upload on an official channel, named after whatever film is searched for.
+let ytTitle = '';
+await page.route(/www\.googleapis\.com\/youtube\/v3\//, r => {
+  const url = new URL(r.request().url());
+  const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+  const json = (status, body) => r.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body) });
+  if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 200, headers });
+  if (r.request().headers()['x-goog-api-key'] !== 'good-key') return json(400, { error: { message: 'API key not valid. Please pass a valid API key.' } });
+  const channelId = 'UCyoXW-Dse7fURq30EWl_CUA';
+  if (url.pathname.endsWith('/search')) { ytTitle = url.searchParams.get('q').replace(/ full movie$/, ''); return json(200, { items: [{ id: { videoId: 'aaaaaaaaaaa' }, snippet: { channelId } }] }); }
+  return json(200, { items: ytTitle ? [{ id: 'aaaaaaaaaaa', snippet: { channelId, title: `${ytTitle} | Hindi Dubbed Full Movie | ${list.slice(0, 4).map(c => `Actor ${c.id}`).join(', ')}` }, contentDetails: { duration: 'PT1H58M' }, status: { embeddable: true, privacyStatus: 'public' } }] : [] });
+});
+await page.route(/www\.youtube\.com\/embed\//, r => r.fulfill({ status: 200, contentType: 'text/html', body: '<body style="background:#222">YouTube player</body>' }));
+await page.route(/www\.youtube\.com\/iframe_api/, r => r.fulfill({ status: 200, contentType: 'text/javascript', body: `
+  window.YT = { Player: function (el, o) { window.__yt = o.events; this.getCurrentTime = () => 600; this.getDuration = () => 7000; this.pauseVideo = () => { window.__ytPaused = true; }; setTimeout(() => o.events.onReady({}), 0); } };
+  window.onYouTubeIframeAPIReady();` }));
 await page.route(/image\.tmdb\.org/, r => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
 await page.route(/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/tags\//, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ body: RELEASE_NOTES }) }));
 await page.route(/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/latest/, r => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
@@ -135,6 +151,18 @@ await step('Settings scrolls to the About section', async () => {
   await page.getByText('Check for updates').waitFor();
 });
 
+await step('Settings: a YouTube key is tested and kept', async () => {
+  await page.getByText('YouTube Films', { exact: true }).click();
+  const box = page.getByLabel('YouTube API key');
+  await box.fill('bad-key');
+  await page.getByRole('button', { name: 'Save and Test' }).click();
+  await page.getByText('does not know this key').waitFor();
+  await box.fill('good-key');
+  await page.getByRole('button', { name: 'Save and Test' }).click();
+  await page.getByText('The key works.').waitFor();
+  if (await page.evaluate(() => localStorage.getItem('cinestream_youtube_api_key')) !== 'good-key') throw new Error('key not kept');
+});
+
 await step('Settings: Get Beta Updates switches on and off', async () => {
   const row = page.getByText('Get Beta Updates', { exact: true }).first();
   await row.scrollIntoViewIfNeeded();
@@ -177,6 +205,23 @@ await step('hero Info opens a title page', async () => {
 await step('title page shows Where to watch with the official service', async () => {
   const where = page.locator('.overlay:not(.leaving)').last().getByRole('region', { name: 'Where to watch' });
   await where.getByText('Netflix', { exact: true }).waitFor();
+});
+
+await step('a film on an official YouTube channel plays in YouTube\'s player and resumes', async () => {
+  const button = page.locator('.overlay:not(.leaving)').last().getByRole('region', { name: 'Free on YouTube' }).getByRole('button', { name: /Hindi/ });
+  await button.click();
+  const frame = page.locator('.yt-player iframe');
+  await frame.waitFor();
+  await page.waitForFunction(() => window.__yt);
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: 'smoke-shots/youtube-player.png' });
+  await page.getByRole('button', { name: 'Close player' }).click();
+  await frame.waitFor({ state: 'detached' });
+  await button.click();
+  if (!(await frame.getAttribute('src')).includes('start=600')) throw new Error('did not resume');
+  await page.evaluate(() => window.__yt.onError({ data: 100 }));
+  await page.getByText('taken down from YouTube').waitFor();
+  await page.getByRole('button', { name: 'Close player' }).click();
 });
 
 await step('Play ends in a player or a clear error, never a blank page', async () => {

@@ -88,6 +88,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [langMode] = useState<string>('sub');
   // A server the viewer picked for this show earlier is asked first (see serverPicks.ts).
   const [selectedServerId, setSelectedServerId] = useState<string | undefined>(() => serverPickFor({ type: media.mediaType, id: media.id }));
+  // Bumped by every pick in the native Servers tile: picking a server again after it failed must ask again.
+  const [serverPicks, setServerPicks] = useState<number>(0);
   const show = { type: media.mediaType, id: media.id };
   // Where the stream now loaded should start (the web player reads it; native gets it with play()).
   const [startMs, setStartMs] = useState<number>(0);
@@ -333,6 +335,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           const L = latestRef.current;
           rememberServerPick({ type: L.media.mediaType, id: L.media.id }, e.serverId);
           setSelectedServerId(e.serverId);
+          setServerPicks(n => n + 1);
         });
         // Audio / subtitle picks are the viewer's preference from now on (next server, episode, title).
         const h9 = await ExoPlayerPlugin.addListener('trackChoice', (e) => {
@@ -573,6 +576,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     episodeListForHandOff,
     langMode,
     selectedServerId,
+    serverPicks,
     searchKeys
   ]);
 

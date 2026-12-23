@@ -151,6 +151,16 @@ test('backup round trip restores history, My List, preferences and episode progr
   assert.deepEqual(Object.keys(H.getEpisodeProgress(5)), ['1|2']);
 });
 
+test('the Jellyfin key never leaves the device, and a restore keeps the one it has', () => {
+  H.saveUserPreferences({ jellyfinUrl: 'https://jf.test', jellyfinApiKey: 'secret-key' });
+  const file = H.exportBackup();
+  assert.ok(!file.includes('secret-key'));
+  assert.equal(JSON.parse(file).preferences.jellyfinUrl, 'https://jf.test');
+  H.importBackup(file);
+  assert.equal(H.getUserPreferences().jellyfinApiKey, 'secret-key');
+  H.saveUserPreferences({ jellyfinUrl: '', jellyfinApiKey: '' });
+});
+
 test('import rejects other apps, junk and non-objects without touching saved data', () => {
   H.toggleBookmark(mk(1));
   assert.throws(() => H.importBackup(JSON.stringify({ app: 'Other', bookmarks: [] })));

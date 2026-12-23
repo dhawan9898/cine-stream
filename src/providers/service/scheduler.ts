@@ -34,6 +34,8 @@ export interface SchedulerOptions {
   staleFromPriority?: number;
   /** While an urgent lookup (priority <= this) runs, jobs below it wait. */
   urgentPriority?: number;
+  /** After creation, jobs from FOCUS down wait this long: the app's first seconds are for its own screen. */
+  quietStartMs?: number;
   now?: () => number;
 }
 
@@ -42,6 +44,8 @@ export class StreamScheduler<P> {
   private running = 0;
   private urgent = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private quietTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly quietUntil: number;
   private readonly opts: Required<SchedulerOptions>;
   private run: (payload: P, key: string) => Promise<unknown>;
 
@@ -53,9 +57,11 @@ export class StreamScheduler<P> {
       staleAfterMs: 45_000,
       staleFromPriority: Priority.RAIL,
       urgentPriority: Priority.NEXT_EPISODE,
+      quietStartMs: 0,
       now: Date.now,
       ...options
     };
+    this.quietUntil = this.opts.now() + this.opts.quietStartMs;
     // What the user just scrolled to is the most likely tap: newest first for the
     // low priorities. Episodes keep their order.
     this.queue = new KeyedPriorityQueue<P>(p => (p >= Priority.FOCUS ? 'lifo' : 'fifo'), this.opts.now);
@@ -95,6 +101,12 @@ export class StreamScheduler<P> {
       if (!next) return;
       // Hold everything that is not itself urgent while an urgent lookup runs.
       if (this.urgent > 0 && next.priority > this.opts.urgentPriority) return;
+      // The queue is in priority order: a title page opened meanwhile is served, the rest waits.
+      const quiet = this.quietUntil - this.opts.now();
+      if (quiet > 0 && next.priority >= Priority.FOCUS) {
+        this.quietTimer ??= setTimeout(() => { this.quietTimer = undefined; this.pump(); }, quiet);
+        return;
+      }
       this.queue.pop();
       if (next.priority >= this.opts.staleFromPriority && this.opts.now() - next.enqueuedAt > this.opts.staleAfterMs) continue;
       this.running++;

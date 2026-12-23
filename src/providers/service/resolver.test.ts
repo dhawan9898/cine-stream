@@ -13,8 +13,9 @@ const { RivestreamExtractor } = await import('../sources/rivestream.ts');
 const { MovyExtractor } = await import('../sources/movy.ts');
 const { MovierulzExtractor } = await import('../sources/movierulz.ts');
 const { FlixeoExtractor } = await import('../sources/flixeo.ts');
-const { resolveStream, forgetStream } = await import('./resolver.ts');
+const { resolveStream, forgetStream, prefetchStream } = await import('./resolver.ts');
 const { DEFAULT_PROVIDER_CONFIG, setProviderConfig } = await import('../core/providerConfig.ts');
+const { saveUserPreferences } = await import('../../services/historyService.ts');
 const { rememberServerPick, serverPickFor } = await import('./serverPicks.ts');
 const { allStreamRecords, dropRecordsWithout, getStreamRecord, putStream, streamStoreReady } = await import('./streamStore.ts');
 
@@ -103,4 +104,18 @@ test('a provider that is removed or switched off stops playing for titles saved 
   } finally {
     setProviderConfig(DEFAULT_PROVIDER_CONFIG);
   }
+});
+
+test('nothing is prepared in the background with Data Saver on or Faster Start off', async () => {
+  asked.length = 0;
+  // Priority 0 skips the queue, so an allowed one starts at once.
+  const prepare = async (id: number) => { prefetchStream({ id, type: 'movie', title: 'Film' }, { priority: 0 }); await new Promise(r => setTimeout(r, 20)); };
+  saveUserPreferences({ dataSaver: true });
+  await prepare(951);
+  saveUserPreferences({ dataSaver: false, preloadStreams: false });
+  await prepare(952);
+  assert.deepEqual(asked, []);
+  saveUserPreferences({ preloadStreams: true });
+  await prepare(953);
+  assert.ok(asked.length > 0);
 });

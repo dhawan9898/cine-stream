@@ -112,6 +112,14 @@ public class SiteSessionPlugin extends Plugin {
         s.setSupportMultipleWindows(false);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         web.setWebViewClient(new WebViewClient() {
+            // Every WebView must handle this, or Android closes the app (see RendererRecovery).
+            @Override
+            @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                finish(cancelled("cancelled"));
+                return true;
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 // Only web pages: no intent:// or market:// hand-offs to other apps.
