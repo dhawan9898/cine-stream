@@ -24,8 +24,10 @@ test('manifest gets the network-state permission once (downloads pause offline)'
   assert.equal(patchManifest(out).match(/ACCESS_NETWORK_STATE/g)?.length, 1);
 });
 
-test('manifest never asks to install other apps (Play policy; updates go through the browser)', () => {
-  assert.ok(!patchManifest(manifest).includes('REQUEST_INSTALL_PACKAGES'));
+test('manifest gets the install permission once (in-app updates)', () => {
+  const out = patchManifest(manifest);
+  assert.equal(out.match(/REQUEST_INSTALL_PACKAGES/g)?.length, 1);
+  assert.equal(patchManifest(out).match(/REQUEST_INSTALL_PACKAGES/g)?.length, 1);
 });
 
 test('manifest restricts cleartext traffic to network_security_config', () => {
