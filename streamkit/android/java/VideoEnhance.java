@@ -33,7 +33,8 @@ import java.util.List;
  *       blur source is rendered first).</li>
  * </ul>
  *
- * Everything here is off until the viewer turns "Video enhance" on, and then only what they picked
+ * In CineStream everything here is off until the viewer turns "Video enhance" on; AniStream starts
+ * with it on (onByDefault). Only what the viewer picked
  * runs, at the strength they picked (Light / Medium / Strong). Nothing crops or re-frames the picture
  * by itself.
  *
@@ -88,6 +89,8 @@ public final class VideoEnhance {
     // Master switch for the picture effects. Off until the viewer turns it on: with it off the
     // player shows the stream exactly as decoded (no upscale, no fill, no bar cropping).
     private static final String KEY_ENABLED = "videoEnhanceOn";
+    /** Set by the player when it opens: whether this app starts with enhancement on. */
+    static boolean onByDefault = false;
     private static final String KEY_SHARPEN = "sharpen";
     private static final String KEY_AMBIENT = "ambient";
     private static final String KEY_VIVID = "vivid";
@@ -164,9 +167,9 @@ public final class VideoEnhance {
         return SHARP_MEDIUM;
     }
 
-    /** Is video enhancement switched on at all? Off by default. */
+    /** Is video enhancement switched on at all? */
     public static boolean isEnabled(Context c) {
-        return prefs(c).getBoolean(KEY_ENABLED, false);
+        return prefs(c).getBoolean(KEY_ENABLED, onByDefault);
     }
 
     public static void setEnabled(Context c, boolean on) {
@@ -181,7 +184,7 @@ public final class VideoEnhance {
 
     public static boolean getAmbient(Context c, String title) {
         SharedPreferences p = prefs(c);
-        boolean global = p.getBoolean(KEY_AMBIENT, false);
+        boolean global = p.getBoolean(KEY_AMBIENT, onByDefault);
         return hasShow(title) ? p.getBoolean(showKey(title, KEY_AMBIENT), global) : global;
     }
 
