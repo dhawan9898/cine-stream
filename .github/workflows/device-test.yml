@@ -213,6 +213,9 @@ jobs:
           done
           printf '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1700000,RESOLUTION=1280x720\n720/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=650000,RESOLUTION=640x360\n360/index.m3u8\n' > clip/master.m3u8
           ffmpeg -hide_banner -loglevel error -i clip/360/index.m3u8 -c copy -movflags +faststart clip/clip.mp4
+          # A seek preview list as video sites publish one: a sheet of small frames, one every 4 seconds.
+          ffmpeg -hide_banner -loglevel error -i clip/clip.mp4 -vf 'fps=1/4,scale=160:90,tile=10x5' -frames:v 1 clip/thumbs.jpg
+          node -e "const t=s=>new Date(s*1000).toISOString().slice(11,23); console.log('WEBVTT\n\n'+Array.from({length:45},(_,i)=>t(i*4)+' --> '+t(i*4+4)+'\nthumbs.jpg#xywh='+(i%10*160)+','+(Math.floor(i/10)*90)+',160,90\n').join('\n'))" > clip/thumbs.vtt
 
       - name: Allow the emulator to use hardware acceleration
         run: |

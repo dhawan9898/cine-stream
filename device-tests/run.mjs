@@ -9,6 +9,8 @@
 // Expects apks/current.apk and apks/previous.apk, clip/ (a test stream made by the workflow) and writes
 // results/. It never stops at the first failure: every step runs and is recorded.
 import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { Readable } from 'node:stream';
 import { createReadStream, existsSync, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, normalize, extname } from 'node:path';
 import { adb, sh, sleep, screencap, key, pid, resumedActivity, installedVersion, launch, mediaSession, tapSystem, screenText } from './lib/device.mjs';
@@ -217,9 +219,19 @@ async function closePlayer() {
   if (playerUp()) throw new Error('Back does not leave the player');
 }
 
+const served = [];
+
 function serveClips() {
-  const types = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4' };
+  const types = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4', '.vtt': 'text/vtt', '.jpg': 'image/jpeg' };
   return createServer((req, res) => {
+    served.push(req.url);
+    // A server that ignores Range and sends a whole large video: what a size-limited request is for.
+    if (req.url.startsWith('/norange')) {
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': 150 * 1024 * 1024 });
+      const block = Buffer.alloc(1024 * 1024);
+      Readable.from((function* () { for (let i = 0; i < 150; i++) yield block; })()).on('error', () => undefined).pipe(res);
+      return;
+    }
     const file = join('clip', normalize(new URL(req.url, 'http://x').pathname).replace(/^(\.\.[/\\])+/, ''));
     let size;
     try { size = statSync(file).size; } catch { res.writeHead(404).end(); return; }
@@ -414,6 +426,19 @@ async function phone() {
 
   if (NEXT && CINE) await downloads();
 
+  if (CINE) await step('memory.1', 'a server that sends a whole 150 MB video for a 1 KB question does not fill the memory', async () => {
+    await reset();
+    if (!(await page.eval(`!!window.Capacitor.Plugins.LimitedHttp && !!window.Capacitor.PluginHeaders?.some(p => p.name === 'LimitedHttp')`))) return { skip: 'this build has no size-limited request' };
+    const ask = url => page.eval(`window.Capacitor.Plugins.LimitedHttp.get({ url: '${url}', headers: { Range: 'bytes=0-1023' }, timeoutMs: 20000, maxBytes: 1024, bytes: true }).then(r => ({ status: r.status, chars: r.data.length }))`, 60_000);
+    const before = sh('logcat -d').split('\n').filter(l => /Throwing OutOfMemoryError/.test(l)).length;
+    const small = await ask('http://10.0.2.2:8000/clip.mp4');
+    const big = await ask('http://10.0.2.2:8000/norange.mp4');
+    const oom = sh('logcat -d').split('\n').filter(l => /Throwing OutOfMemoryError/.test(l)).length - before;
+    const report = `range honoured: status ${small.status}, ${small.chars} characters; range ignored: status ${big.status}, ${big.chars} characters; new memory errors: ${oom}`;
+    if (small.status !== 206 || big.chars > 3000 || oom || !pid(PKG)) throw new Error(report);
+    return report;
+  });
+
   if (CINE) {
     await step('film.1', 'public domain film: search, title page, Play, video runs', async () => {
       await reset();
@@ -432,6 +457,15 @@ async function phone() {
       await closePlayer();
       await attach();
       await page.find('.overlay:not(.leaving) button', /^Resume/, 15_000);
+    });
+    await step('film.3', 'Resume plays the film again from its remembered link', async () => {
+      const t = Date.now();
+      await page.tap('.overlay:not(.leaving) button', /^Resume/);
+      await waitForPlayback(90_000);
+      const wait = Math.round((Date.now() - t) / 1000);
+      const moved = await positionAdvances(5);
+      await closePlayer();
+      return `playing about ${wait} s after Resume; ${moved}`;
     });
   }
 
@@ -581,6 +615,38 @@ async function player() {
     await closePlayer();
     return `picked "${picked}"; ${before} -> ${after} ms; ${moved}`;
   });
+  for (const [n, what, extra] of [[11, 'from the video itself', {}], [12, 'from a preview list', { spriteVtt: 'http://10.0.2.2:8000/thumbs.vtt' }]]) {
+    await step(`player.${n}`, `dragging the seek bar shows a preview ${what} (see the screenshot)`, async () => {
+      await reset();
+      served.length = 0;
+      await playClip('master.m3u8', extra);
+      await waitForPlayback();
+      await sleep(3000);
+      key('KEYCODE_MEDIA_PAUSE');
+      await sleep(1000);
+      const bar = () => {
+        sh('uiautomator dump /sdcard/ui.xml');
+        const node = (sh('cat /sdcard/ui.xml').match(/<node [^>]*>/g) || []).find(x => /resource-id="[^"]*(exo_progress|seek_?bar|time_?bar)"|class="android.widget.SeekBar"/i.test(x));
+        return node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number);
+      };
+      let b = bar();
+      if (!b) { sh('input tap 300 300'); await sleep(700); b = bar(); }
+      if (!b) throw new Error(`no seek bar on screen: ${screenText().slice(0, 200)}`);
+      const y = (b[1] + b[3]) / 2;
+      const before = mediaSession(PKG)?.position ?? 0;
+      const drag = spawn('adb', ['shell', `input swipe ${b[0] + 40} ${y} ${b[0] + (b[2] - b[0]) * 0.7} ${y} 8000`]);
+      await sleep(5000);
+      shot(`seek-preview-${n}`);
+      await new Promise(done => drag.exitCode === null ? drag.on('close', done) : done());
+      await sleep(2000);
+      const after = mediaSession(PKG)?.position ?? 0;
+      const asked = [...new Set(served.filter(u => u.includes('thumbs')))];
+      await closePlayer();
+      if (after - before < 20_000) throw new Error(`dragging did not seek: ${before} -> ${after} ms`);
+      if (extra.spriteVtt && asked.length < 2) throw new Error(`the preview list or its pictures were not fetched (asked for: ${asked.join(', ') || 'nothing'})`);
+      return `seeked ${before} -> ${after} ms${extra.spriteVtt ? `; fetched ${asked.join(', ')}` : ''}`;
+    });
+  }
   if (NEXT) await step('player.8', 'a tap shows the player controls', async () => {
     await reset();
     await playClip('master.m3u8');
