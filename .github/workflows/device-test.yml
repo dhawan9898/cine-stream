@@ -31,7 +31,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-offline-bar
+  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-harness
   cancel-in-progress: true
 
 jobs:
@@ -45,7 +45,7 @@ jobs:
           CINE_RUN: ${{ inputs.cine_run || '51430917071' }}
           ANISTREAM_RUN: ${{ inputs.anistream_run || '51430948654' }}
           SUITE: ${{ inputs.suite || 'short' }}
-          PHONE_CHECKS: ${{ inputs.phone_checks || 'install,launch,offline,update.1,player.1,player.9,player.11,player.12,film,sync' }}
+          PHONE_CHECKS: ${{ inputs.phone_checks || 'install,launch,film,download,widget,bars' }}
         run: |
           node <<'JS'
           const { CINE_RUN, ANISTREAM_RUN, SUITE, PHONE_CHECKS } = process.env;

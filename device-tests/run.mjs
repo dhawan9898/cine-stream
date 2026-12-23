@@ -443,7 +443,12 @@ async function phone() {
     await page.waitFor(`[...document.images].filter(i => i.complete && i.naturalWidth > 1).length >= 4`, 30_000, 'Home after the player');
   });
 
-  if (CINE) await downloads();
+  if (CINE) {
+    // Slowed to 8 Mbit/s, so that the film is still downloading when the checks look at it.
+    try { adb(['emu', 'network', 'speed', '8000']); } catch (e) { notes.push(`could not slow the network: ${e.message}`); }
+    await downloads();
+    try { adb(['emu', 'network', 'speed', 'full']); } catch { /* left slow: only the speed of what follows */ }
+  }
 
   if (CINE) await step('memory.1', 'a server that sends a whole 150 MB video for a 1 KB question does not fill the memory', async () => {
     await reset();
@@ -488,8 +493,8 @@ async function phone() {
     });
     await step('film.4', 'a second public domain film is found and plays', async () => {
       await reset();
-      await searchFor('night of the living dead');
-      await openResult('/night of the living dead/i');
+      await searchFor('battleship potemkin');
+      await openResult('/potemkin/i');
       const t = Date.now();
       await page.tap('.overlay:not(.leaving) button', /^(Play|Resume|Rewatch)/);
       await waitForPlayback(90_000);
@@ -761,16 +766,23 @@ async function deviceChecks() {
   await step('widget.1', 'the home-screen widget can be placed, lists what was watched and opens it', async () => {
     if (!sh(`dumpsys package ${PKG}`).includes('ContinueWatchingWidget')) return { skip: 'this app has no widget' };
     await reset();
-    const entries = [1, 2, 3].map(i => ({ animeId: `devicetest-${i}`, animeTitle: seededTitle(i), poster: '', episodeId: String(i), episodeNumber: String(i), currentTime: 600, duration: 1400, updatedAt: Date.now() - i * 60_000, mode: 'sub' }));
-    await page.eval(`window.Capacitor.Plugins.Preferences.set({ key: 'anistream_watch_history', value: ${JSON.stringify(JSON.stringify(entries))} }).then(() => true)`);
+    // What the widget should list, handed over the way each app does it. CineStream's page passes its history
+    // on as it goes to the background, so ours is given after that.
+    const app = CINE ? 'CineStream' : 'AniStream';
+    const shows = CINE ? 'His Girl Friday' : seededTitle(1);
+    if (!CINE) {
+      const entries = [1, 2, 3].map(i => ({ animeId: `devicetest-${i}`, animeTitle: seededTitle(i), poster: '', episodeId: String(i), episodeNumber: String(i), currentTime: 600, duration: 1400, updatedAt: Date.now() - i * 60_000, mode: 'sub' }));
+      await page.eval(`window.Capacitor.Plugins.Preferences.set({ key: 'anistream_watch_history', value: ${JSON.stringify(JSON.stringify(entries))} }).then(() => true)`);
+    }
     key('KEYCODE_HOME');
     await sleep(3000);
+    if (CINE) await page.eval(`window.Capacitor.Plugins.Widget.setHistory({ items: [{ id: 3085, type: 'movie', title: '${shows}', poster: '', at: Date.now() }] }).then(() => true)`);
     sh('input swipe 540 900 540 900 1500');
     if (!(await tapSystem(/^Widgets$/i, 15_000))) throw new Error(`no Widgets entry after a long press: ${screenText().slice(0, 200)}`);
     await sleep(3000);
     let found = false;
-    for (let i = 0; i < 15 && !(found = !!(await tapSystem(/^AniStream$/i, 1000))); i++) { sh('input swipe 540 1900 540 900 400'); await sleep(1000); }
-    if (!found) throw new Error(`AniStream is not in the widget list: ${screenText().slice(0, 300)}`);
+    for (let i = 0; i < 15 && !(found = !!(await tapSystem(new RegExp(`^${app}$`, 'i'), 1000))); i++) { sh('input swipe 540 1900 540 900 400'); await sleep(1000); }
+    if (!found) throw new Error(`${app} is not in the widget list: ${screenText().slice(0, 300)}`);
     await sleep(3000);
     const cell = () => {
       sh('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml');
@@ -781,19 +793,19 @@ async function deviceChecks() {
     let at = cell();
     if (!at || at.top > 2100) { sh('input swipe 540 1800 540 1100 600'); await sleep(2000); at = cell(); }
     shot('widget-list');
-    if (!at) throw new Error(`no "Continue watching" widget under AniStream: ${screenText().slice(0, 300)}`);
+    if (!at) throw new Error(`no "Continue watching" widget under ${app}: ${screenText().slice(0, 300)}`);
     sh(`input draganddrop ${at.x} ${Math.max(200, at.top - 120)} 540 700 2000`);
     await sleep(6000);
     shot('widget-placed');
     const placed = (sh('dumpsys appwidget').split(/\nWidgets:/)[1] || '').split(/\nHosts:/)[0].includes(`${PKG}/`);
     if (!placed) throw new Error(`the widget was not placed: ${screenText().slice(0, 300)}`);
-    if (!(await tapSystem(new RegExp(seededTitle(1)), 15_000))) throw new Error(`the widget does not list the history: ${screenText().slice(0, 300)}`);
+    if (!(await tapSystem(new RegExp(shows), 15_000))) throw new Error(`the widget does not list the history: ${screenText().slice(0, 300)}`);
     await sleep(8000);
     shot('widget-opened');
     if (!resumedActivity().startsWith(PKG)) throw new Error('tapping the widget did not open the app');
     await attach();
     const opened = await page.eval(`(document.querySelector('.overlay:not(.leaving)')?.innerText || '').replace(/\\s+/g, ' ').slice(0, 120)`);
-    if (!opened.includes(seededTitle(1))) throw new Error(`the app opened but not the show's page: "${opened}"`);
+    if (!opened.includes(shows)) throw new Error(`the app opened but not the show's page: "${opened}"`);
     return 'placed from the widget list, showed the history, and opened the show';
   });
 }
