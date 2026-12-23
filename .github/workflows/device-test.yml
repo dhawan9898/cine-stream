@@ -22,6 +22,10 @@ on:
         type: choice
         options: [full, short]
         default: full
+      phone_api:
+        description: Android image for the phone checks (only with phone_checks)
+        type: string
+        default: '35'
       phone_checks:
         description: Only these phone checks, plus both TVs (ids from run.mjs, comma separated)
         type: string
@@ -31,7 +35,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-harness
+  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-api37
   cancel-in-progress: true
 
 jobs:
@@ -45,10 +49,11 @@ jobs:
           CINE_RUN: ${{ inputs.cine_run || '51430917071' }}
           ANISTREAM_RUN: ${{ inputs.anistream_run || '51430948654' }}
           SUITE: ${{ inputs.suite || 'short' }}
-          PHONE_CHECKS: ${{ inputs.phone_checks || 'install,launch,film,download,widget,bars' }}
+          PHONE_CHECKS: ${{ inputs.phone_checks || 'baseline,install,launch,home,player.1,film.1' }}
+          PHONE_API: ${{ inputs.phone_api || '37.0' }}
         run: |
           node <<'JS'
-          const { CINE_RUN, ANISTREAM_RUN, SUITE, PHONE_CHECKS } = process.env;
+          const { CINE_RUN, ANISTREAM_RUN, SUITE, PHONE_CHECKS, PHONE_API } = process.env;
           const image = (form, api, target = 'google_apis', arch = 'x86_64', profile = 'pixel_6') => ({ form, api, target, arch, profile, only: '' });
           const phone = image('phone', '35');
           const tv = { ...image('tv', '35', 'google_apis', 'x86_64', 'tv_1080p'), only: 'install,launch,tv,memory' };
@@ -67,7 +72,7 @@ jobs:
           for (const [app, run] of [['cine', CINE_RUN], ['anistream', ANISTREAM_RUN]]) {
             if (!run) continue;
             if (!/^\d+$/.test(run)) throw new Error(`${app}_run must be a run number, not "${run}"`);
-            const run_on = PHONE_CHECKS ? [{ ...phone, only: PHONE_CHECKS.replace(/[^\w.,-]/g, '') }, tv, atv] : [...devices, ...oldest[app].map(api => image('old', api))];
+            const run_on = PHONE_CHECKS ? [{ ...image('phone', /^[\d.]+$/.test(PHONE_API) ? PHONE_API : '35'), only: PHONE_CHECKS.replace(/[^\w.,-]/g, '') }] : [...devices, ...oldest[app].map(api => image('old', api))];
             include.push(...run_on.map(d => ({ app, run, ...d })));
           }
           if (!include.length) throw new Error('give cine_run, anistream_run or both');

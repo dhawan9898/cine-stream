@@ -70,7 +70,12 @@ async function step(id, name, fn) {
   }
   const crashes = crashLines().length;
   const anrs = anrLines().length;
-  if (crashes > seenCrashes) { status = 'fail'; detail += ' [the app CRASHED during this step]'; }
+  if (crashes > seenCrashes) {
+    status = 'fail';
+    detail += ' [the app CRASHED during this step]';
+    // Into the job log, for whoever reads it: the last crash the system recorded.
+    console.log(sh('logcat -d -b crash -v time').split('\n').slice(-40).map(l => `CRASH ${l.slice(0, 260)}`).join('\n'));
+  }
   if (anrs > seenAnrs) { status = 'fail'; detail += ' [ANR: the app stopped responding]'; }
   seenCrashes = crashes;
   seenAnrs = anrs;
@@ -285,6 +290,18 @@ const settled = () => page.waitFor(
 // ---- scenarios -------------------------------------------------------------------------------------
 
 async function common() {
+  // The published version on the same device, so that a fault can be told apart from the emulator's own.
+  await step('baseline.1', `the published ${target.previous} starts and stays up`, async () => {
+    adb(['install', 'apks/previous.apk']);
+    launch(PKG);
+    await sleep(20_000);
+    const up = !!pid(PKG);
+    const front = resumedActivity();
+    adb(['uninstall', PKG]);
+    if (!up) throw new Error(`no process 20 s after launch; in front: ${front || 'unknown'}`);
+    return `process up after 20 s; in front: ${front}`;
+  });
+
   await step('install.1', `install ${target.version} (signed release APK)`, async () => {
     adb(['install', 'apks/current.apk']);
     const v = installedVersion(PKG);
@@ -1612,6 +1629,7 @@ for (let i = 0; i < 6; i++) {
 }
 adb(['wait-for-device']);
 await sleep(3000);
+if (Number(sh('getprop ro.build.version.sdk')) >= 37) await sleep(120_000);
 sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard');
 sh('settings put secure immersive_mode_confirmations confirmed');
 // A slow virtual device raises "isn't responding" boxes for the launcher; they would block the test.
@@ -1637,7 +1655,8 @@ try {
 } finally {
   page?.close();
   server.close();
-  const log = adb(['logcat', '-d', '-v', 'time']);
+  let log = '';
+  try { log = adb(['logcat', '-d', '-v', 'time']); } catch (e) { notes.push(`could not read the whole system log: ${e.message.slice(0, 200)}`); }
   const redact = s => s.replace(/((?:api_?key|key|token|access_token|sig|signature|auth)=)[^&"'\s\\]+/gi, '$1***').replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '***');
   writeFileSync('results/logcat.txt', redact(log));
   const lines = log.split('\n');
