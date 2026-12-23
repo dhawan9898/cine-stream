@@ -3,7 +3,6 @@
 // glass dock, and the player.
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, lazy, Suspense } from 'react';
 import { Home, Search, Library, Settings, DownloadCloud, X } from 'lucide-react';
-import { WhatsNewDialog } from './components/WhatsNewDialog.tsx';
 import { HomeScreen } from './pages/HomeScreen.tsx';
 import { checkForUpdate, fetchReleaseNotes, type UpdateInfo } from './services/updateService.ts';
 import { ErrorBoundary, ScreenBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
@@ -14,9 +13,9 @@ import { getMediaWatchHistory, getWatchHistory, setPlaybackActive } from './serv
 import { getSavedTheme, applyTheme } from './services/themeService.ts';
 import { handleLayerBack } from 'streamkit/core/backStack.ts';
 import { useTvNavigation } from './services/tvNavigationService.ts';
-import { SharedElementTransitionOverlay } from './components/SharedElementTransitionOverlay.tsx';
-import { startSharedTransition } from './services/sharedTransitionService.ts';
-import { QuickPreview } from './components/QuickPreview.tsx';
+import { PosterFlight } from 'streamkit/ui/PosterFlight.tsx';
+import { forgetSharedOrigins, returnSharedTransition, startSharedTransition } from 'streamkit/core/sharedTransition.ts';
+import { rememberFocus, restoreFocus } from 'streamkit/core/pageFocus.ts';
 import { closePreview, getPreview, subscribePreview } from './services/previewService.ts';
 import { initDownloads, type DownloadRecord } from './services/downloadService.ts';
 import { setStreamPlaying } from './providers/index.ts';
@@ -38,6 +37,8 @@ const LibraryScreen = lazy(() => import('./pages/LibraryScreen.tsx').then(m => (
 const SettingsScreen = lazy(() => import('./pages/SettingsScreen.tsx').then(m => ({ default: m.SettingsScreen })));
 const MediaDetailScreen = lazy(() => import('./pages/MediaDetailScreen.tsx').then(m => ({ default: m.MediaDetailScreen })));
 const BrowseScreen = lazy(() => import('./pages/BrowseScreen.tsx').then(m => ({ default: m.BrowseScreen })));
+const QuickPreview = lazy(() => import('./components/QuickPreview.tsx').then(m => ({ default: m.QuickPreview })));
+const WhatsNewDialog = lazy(() => import('./components/WhatsNewDialog.tsx').then(m => ({ default: m.WhatsNewDialog })));
 const VideoPlayer = lazy(() => import('./components/VideoPlayer.tsx').then(m => ({ default: m.VideoPlayer })));
 
 type Tab = 'home' | 'search' | 'library' | 'settings';
@@ -52,8 +53,9 @@ const TABS: DockTab<Tab>[] = [
 type NewLayer =
   | { kind: 'detail'; media: MediaItem }
   | { kind: 'browse'; source: BrowseSource };
-// `shared`: opened by flying a poster to it (the page then only fades in; see index.css).
-type Layer = NewLayer & { id: string; shared?: boolean };
+// `shared`: opened by flying a poster to it (the page then only fades in; see stage.css).
+// `flownBack`: closing while its poster flies home to the card (the page then only fades out).
+type Layer = NewLayer & { id: string; shared?: boolean; flownBack?: boolean };
 
 interface ActivePlayerState {
   media: MediaItem;
@@ -62,11 +64,13 @@ interface ActivePlayerState {
   episodeList?: EpisodeItem[];
 }
 
-const SLIDE_OUT_MS = 240;
+// Matches --dur-leave in stage.css.
+const LEAVE_MS = 240;
 let layerSeq = 0;
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<Tab>('home');
+  const [tabDir, setTabDir] = useState(0);
   const [mounted, setMounted] = useState<Record<Tab, boolean>>({ home: true, search: false, library: false, settings: false });
   const [layers, setLayers] = useState<Layer[]>([]);
   const [closing, setClosing] = useState<Layer[]>([]);
@@ -150,11 +154,16 @@ export const App: React.FC = () => {
   const dropLayers = useCallback((keep: number) => {
     const removed = layersRef.current.slice(keep);
     if (removed.length === 0) return;
+    // One page closing: its poster flies back to where it was tapped.
+    const top = removed[0];
+    if (removed.length === 1 && top.shared && returnSharedTransition(top.id)) removed[0] = { ...top, flownBack: true };
+    if (keep === 0 && removed.length > 1) forgetSharedOrigins();
+    restoreFocus(top.id);
     setLayers(layersRef.current.slice(0, keep));
     setClosing(prev => [...prev, ...removed]);
     window.setTimeout(() => {
       setClosing(prev => prev.filter(l => !removed.includes(l)));
-    }, SLIDE_OUT_MS);
+    }, LEAVE_MS);
   }, []);
 
   useEffect(() => {
@@ -178,16 +187,17 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('popstate', onPopState);
   }, [dropLayers]);
 
-  const pushLayer = useCallback((layer: NewLayer, shared = false) => {
-    const next: Layer = { ...layer, id: `layer-${++layerSeq}`, shared };
+  const pushLayer = useCallback((layer: NewLayer, rect?: DOMRect) => {
+    const next: Layer = { ...layer, id: `layer-${++layerSeq}`, shared: !!rect };
+    if (rect && layer.kind === 'detail') startSharedTransition(rect, { poster: layer.media.poster, banner: layer.media.backdrop }, next.id);
+    rememberFocus(next.id);
     const stack = [...layersRef.current, next];
     setLayers(stack);
     window.history.pushState({ screen: 'layer', depth: stack.length }, '');
   }, []);
 
   const openDetails = useCallback((media: MediaItem, rect?: DOMRect) => {
-    if (rect) startSharedTransition(rect, { poster: media.poster, banner: media.backdrop });
-    pushLayer({ kind: 'detail', media }, !!rect);
+    pushLayer({ kind: 'detail', media }, rect);
   }, [pushLayer]);
   useEffect(() => { openDetailsRef.current = openDetails; });
 
@@ -212,6 +222,8 @@ export const App: React.FC = () => {
 
   const switchTab = useCallback((next: Tab) => {
     dropLayers(0);
+    // The new screen comes in from the side its tab is on.
+    setTabDir(Math.sign(TABS.findIndex(t => t.id === next) - TABS.findIndex(t => t.id === tabRef.current)));
     setMounted(prev => (prev[next] ? prev : { ...prev, [next]: true }));
     setTab(next);
   }, [dropLayers]);
@@ -278,7 +290,7 @@ export const App: React.FC = () => {
   const dockHidden = activePlayer !== null || layers.some(l => l.kind === 'detail');
 
   const renderLayer = (layer: Layer, leaving: boolean) => (
-    <div key={layer.id} className={`overlay${leaving ? ' leaving' : ''}${layer.shared ? ' shared-open' : ''}`}>
+    <div key={layer.id} className={`overlay${leaving ? ' leaving' : ''}${layer.shared ? ' shared-open' : ''}${layer.flownBack ? ' shared-back' : ''}`}>
       <ScreenBoundary onBack={leaving ? undefined : closeTopLayer}>
       {layer.kind === 'detail' ? (
         <MediaDetailScreen
@@ -353,7 +365,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <main style={{ flex: 1, position: 'relative', minHeight: 0 }}>
+        <main data-covered={layers.length > 0} style={{ flex: 1, position: 'relative', minHeight: 0, '--tab-dir': tabDir } as React.CSSProperties}>
           {pane('home', (
             <HomeScreen
               onSelectMedia={openDetails}
@@ -373,11 +385,15 @@ export const App: React.FC = () => {
           {pane('settings', <SettingsScreen />)}
 
           <Suspense fallback={null}>
-            {layers.map(l => renderLayer(l, false))}
-            {closing.map(l => renderLayer(l, true))}
+            {/* One list: a page keeps its state (scroll, tab, images) while it closes. */}
+            {[...layers.map(l => renderLayer(l, false)), ...closing.map(l => renderLayer(l, true))]}
           </Suspense>
-          <SharedElementTransitionOverlay />
-          <QuickPreview media={preview} onClose={closePreview} onPlay={m => handlePlayMedia(m)} onOpenDetails={m => openDetails(m)} />
+          <PosterFlight />
+          {preview && (
+            <Suspense fallback={null}>
+            <QuickPreview media={preview} onClose={closePreview} onPlay={m => handlePlayMedia(m)} onOpenDetails={m => openDetails(m)} />
+            </Suspense>
+          )}
         </main>
 
         {/* Floating glass dock: slides away over a title page or the player. */}
@@ -406,7 +422,7 @@ export const App: React.FC = () => {
         )}
 
         {/* What's new: once after an update. */}
-        <WhatsNewDialog open={showWhatsNew} version={currentVersion} notes={whatsNewNotes} onClose={dismissWhatsNew} />
+        {showWhatsNew && <Suspense fallback={null}><WhatsNewDialog open={showWhatsNew} version={currentVersion} notes={whatsNewNotes} onClose={dismissWhatsNew} /></Suspense>}
       </div>
     </ErrorBoundary>
   );

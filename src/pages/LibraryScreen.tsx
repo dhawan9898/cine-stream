@@ -55,18 +55,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
 
   return (
     <div className="screen-scroll" style={{ paddingBottom: '110px' }}>
-      <div style={{
-        position: 'sticky',
-        top: 0,
-        zIndex: 30,
-        backgroundColor: 'var(--bg-main)',
-        padding: 'calc(var(--safe-top) + 16px) 20px 14px 20px',
-        borderBottom: '1px solid var(--border-subtle)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between'
-      }}>
-        <h1 style={{ fontSize: '22px', fontWeight: 800, color: 'var(--text-primary)' }}>My Library</h1>
+      <div className="screen-bar" style={{ justifyContent: 'space-between' }}>
+        <h1 className="screen-title">My Library</h1>
         {tab === 'history' && history.length > 0 && (
           <button
             onClick={() => { hapticWarning(); setConfirming(true); }}
@@ -118,7 +108,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
           history.length === 0 ? (
             <EmptyState icon={<Clock size={40} color="var(--accent-primary)" />} title="No watch history" text="Movies and episodes you stream will appear here so you can easily resume." action={onBrowse ? { label: 'Find something to watch', onClick: onBrowse } : undefined} />
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div className="tab-panel" style={{ display: 'flex', flexDirection: 'column' }}>
               {history.map(item => (
                 <div
                   key={`${item.type}-${item.id}`}
@@ -127,24 +117,17 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
                   aria-label={`Resume ${item.title}${item.type === 'tv' && item.season ? `, season ${item.season} episode ${item.episode}` : ''}, ${Math.round(item.progressPercent)}% watched`}
                   onClick={() => { hapticMedium(); onPlayMedia(historyToMedia(item), item.season, item.episode); }}
                   onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); hapticMedium(); onPlayMedia(historyToMedia(item), item.season, item.episode); } }}
-                  className="interactive glass-panel history-row"
-                  style={{ borderRadius: 'var(--radius-md)', overflow: 'hidden', display: 'flex', gap: '14px', padding: '12px', alignItems: 'center' }}
+                  className="interactive media-row history-row"
                 >
-                  <div style={{ position: 'relative', width: '96px', height: '62px', borderRadius: 'var(--radius-sm)', overflow: 'hidden', flexShrink: 0 }}>
-                    <FadeImage {...imageSrcSet(item.backdrop || item.poster, '96px')} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <div style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <Play size={13} fill="#fff" color="#fff" style={{ marginLeft: '1px' }} />
-                      </div>
-                    </div>
-                    <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '3px', backgroundColor: 'rgba(255,255,255,0.2)' }}>
-                      <div style={{ width: `${Math.min(100, item.progressPercent)}%`, height: '100%', background: 'var(--accent-primary)' }} />
-                    </div>
+                  <div className="media-row-thumb">
+                    <FadeImage {...imageSrcSet(item.backdrop || item.poster, '132px')} alt="" loading="lazy" />
+                    <span className="play-mark"><Play size={14} fill="currentColor" /></span>
+                    <span className="bar"><i style={{ transform: `scaleX(${Math.min(100, item.progressPercent) / 100})` }} /></span>
                   </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', letterSpacing: '-0.2px' }}>{item.title}</h3>
-                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                      {item.type === 'tv' && item.season ? `S${item.season} E${item.episode} • ` : ''}{Math.round(item.progressPercent)}% watched
+                  <div className="media-row-text">
+                    <h3>{item.title}</h3>
+                    <p className="status">
+                      {item.type === 'tv' && item.season ? `S${item.season} E${item.episode} · ` : ''}{Math.round(item.progressPercent)}% watched
                     </p>
                   </div>
                   <button
@@ -162,7 +145,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
         ) : list.length === 0 ? (
           <EmptyState icon={<Bookmark size={40} color="var(--accent-primary)" />} title="Your list is empty" text="Tap + on a movie or show to save it here." action={onBrowse ? { label: 'Browse movies and shows', onClick: onBrowse } : undefined} />
         ) : (
-          <div className="grid-collection">
+          <div className="grid-collection tab-panel">
             {list.map(media => (
               <PosterCard key={`${media.mediaType}-${media.id}`} media={media} onSelect={onSelectMedia} />
             ))}

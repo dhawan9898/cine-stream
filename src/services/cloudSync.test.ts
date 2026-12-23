@@ -196,3 +196,63 @@ test('no connection while refreshing keeps the device signed in for the next try
   assert.equal(sync.getStatus().user?.id, 'u1');
   assert.ok(store.get('cinestream_cloud_session'));
 });
+
+test('signing out while the token is being renewed stays signed out', async () => {
+  const server = fakeSupabase();
+  let answer: () => void = () => undefined;
+  const slowRefresh = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('grant_type=refresh_token')) await new Promise<void>(resolve => { answer = resolve; });
+    return server.fetchImpl(input, init);
+  }) as typeof fetch;
+  const { sync, store } = expiredDevice(slowRefresh);
+  const running = sync.syncNow();
+  await sync.signOut();
+  answer();
+  await running;
+  assert.equal(sync.getStatus().user, null);
+  assert.equal(sync.getStatus().error, null);
+  assert.equal(store.has('cinestream_cloud_session'), false);
+});
+
+test('signing out during a sync: the account data is not written here and nothing is remembered', async () => {
+  const server = fakeSupabase();
+  server.rows.set('history', [{ id: 9, at: 99 }]);
+  let answer: () => void = () => undefined;
+  let hold = false;
+  const slowRead = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (hold && String(input).includes('/rest/v1/')) await new Promise<void>(resolve => { answer = resolve; });
+    return server.fetchImpl(input, init);
+  }) as typeof fetch;
+  const { sync, state, store } = expiredDevice(slowRead);
+  hold = true;
+  const running = sync.syncNow();
+  while (!server.calls.includes('POST /auth/v1/token')) await new Promise(r => setTimeout(r, 1));
+  await new Promise(r => setTimeout(r, 5));
+  await sync.signOut();
+  answer();
+  await running;
+  assert.deepEqual(state.history, [{ id: 1, at: 5 }]);
+  assert.equal(store.size, 0);
+  assert.equal(sync.getStatus().lastSyncedAt, null);
+});
+
+test('a token the server no longer accepts is renewed once and the sync goes through', async () => {
+  const server = fakeSupabase();
+  let refused = 0;
+  const strict = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const auth = new Headers(init?.headers).get('Authorization');
+    if (String(input).includes('/rest/v1/') && auth === 'Bearer stale') { refused++; return new Response('{"message":"JWT expired"}', { status: 401 }); }
+    return server.fetchImpl(input, init);
+  }) as typeof fetch;
+  const { store } = expiredDevice(strict);
+  store.set('cinestream_cloud_session', JSON.stringify({ accessToken: 'stale', refreshToken: 'ref', expiresAt: Date.now() + 3_600_000, user: { id: 'u1', email: 'a@b.c' } }));
+  const sync = createCloudSync({
+    app: 'cinestream', url: 'https://project.supabase.test', anonKey: 'k'.repeat(40),
+    collections: { history }, read: async () => ({ history: [{ id: 1, at: 5 }] }), write: async () => {}, fetchImpl: strict,
+    storage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); }, removeItem: k => { store.delete(k); } }
+  });
+  await sync.syncNow();
+  assert.equal(refused, 1);
+  assert.equal(sync.getStatus().error, null);
+  assert.deepEqual(server.rows.get('history'), [{ id: 1, at: 5 }]);
+});

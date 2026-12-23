@@ -13,7 +13,7 @@ import { clearAllCaches } from '../services/cacheService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
 import { getGlassStyle, setGlassStyle } from '../services/glassService.ts';
 import { getHapticSettings, saveHapticSettings, hapticLight, hapticMedium, hapticSelection, hapticToggle, type HapticIntensity } from '../services/hapticsService.ts';
-import { checkForUpdate, getUpdateChannel, installUpdate, setUpdateChannel } from '../services/updateService.ts';
+import { checkForUpdate, getUpdateChannel, openUpdate, setUpdateChannel } from '../services/updateService.ts';
 import { testJellyfinConnection, streamStoreSize, clearTimings, formatTimingReport, summarize, getNetMirrorSession, sessionExpiresAt, verifyNetMirror, forgetNetMirrorSession } from '../providers/index.ts';
 import { getReduceMotion, setReduceMotion } from 'streamkit/core/motion.ts';
 import { clearDismissed, getDismissed } from 'streamkit/core/dismissed.ts';
@@ -231,12 +231,8 @@ export const SettingsScreen: React.FC = () => {
 
   return (
     <div className="screen-scroll" style={{ paddingBottom: '110px' }}>
-      <div style={{
-        position: 'sticky', top: 0, zIndex: 30, backgroundColor: 'var(--bg-main)',
-        padding: 'calc(var(--safe-top) + 16px) 20px 14px 20px', borderBottom: '1px solid var(--border-subtle)',
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between'
-      }}>
-        <h1 style={{ fontSize: '22px', fontWeight: 800, color: 'var(--text-primary)' }}>Settings</h1>
+      <div className="screen-bar" style={{ justifyContent: 'space-between' }}>
+        <h1 className="screen-title">Settings</h1>
         <AccountAvatarButton />
       </div>
 
@@ -496,7 +492,7 @@ export const SettingsScreen: React.FC = () => {
             icon={<RefreshCw size={18} />}
             installIcon={<DownloadCloud size={16} />}
             check={() => checkForUpdate('dhawan9898/cine-stream')}
-            install={installUpdate}
+            download={openUpdate}
             onTap={hapticLight}
           />
           <SettingsRow

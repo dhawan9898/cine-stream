@@ -15,6 +15,7 @@ import {
 import { episodeWatchState, getEpisodeProgress, getWatchHistory, isBookmarked, isEpisodeFinished, subscribeLibraryChanges, toggleBookmark, type EpisodeProgress, type WatchHistoryItem } from '../services/historyService.ts';
 import { Capacitor } from '@capacitor/core';
 import { getUserPreferences } from '../services/historyService.ts';
+import { Ambient } from 'streamkit/ui/Ambient.tsx';
 import { FadeImage } from 'streamkit/ui/FadeImage.tsx';
 import { PosterCard } from '../components/PosterCard.tsx';
 import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
@@ -199,37 +200,29 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
 
   return (
     <div className="screen-scroll detail-screen">
+      <Ambient image={shown.backdrop || shown.poster} />
+      <div className="detail-topbar">
+        <button onClick={() => { hapticLight(); onBack(); }} className="interactive detail-icon-btn" aria-label="Back">
+          <ArrowLeft size={20} />
+        </button>
+        {/* Appears once the big title has scrolled away. */}
+        <span className="detail-topbar-title" aria-hidden="true" data-title={shown.title} />
+        {trailer && (
+          <button onClick={() => { hapticLight(); setTrailerOpen(true); }} className="interactive detail-icon-btn" aria-label="Watch trailer">
+            <Clapperboard size={20} />
+          </button>
+        )}
+        <button
+          onClick={() => { if (!saved) hapticSuccess(); else hapticLight(); toggleBookmark(media); }}
+          className={`interactive detail-icon-btn${saved ? ' saved' : ''}`}
+          aria-label={saved ? 'In My List' : 'Add to My List'}
+        >
+          {saved ? <Check size={20} /> : <Plus size={20} />}
+        </button>
+      </div>
       <div className="detail-backdrop">
         <FadeImage src={shown.backdrop || shown.poster} alt="" className="detail-backdrop-img" />
         <div className="detail-backdrop-shade" />
-        <div className="detail-topbar">
-          <button
-            onClick={() => { hapticLight(); onBack(); }}
-            className="interactive glass-pill-dark detail-icon-btn"
-            aria-label="Back"
-          >
-            <ArrowLeft size={20} />
-          </button>
-
-          <div className="detail-topbar-actions">
-            {trailer && (
-              <button
-                onClick={() => { hapticLight(); setTrailerOpen(true); }}
-                className="interactive glass-pill-dark detail-icon-btn"
-                aria-label="Watch trailer"
-              >
-                <Clapperboard size={20} />
-              </button>
-            )}
-            <button
-              onClick={() => { if (!saved) hapticSuccess(); else hapticLight(); toggleBookmark(media); }}
-              className={`interactive glass-pill-dark detail-icon-btn detail-list-btn${saved ? ' saved' : ''}`}
-              aria-label={saved ? 'In My List' : 'Add to My List'}
-            >
-              {saved ? <Check size={20} /> : <Plus size={20} />}
-            </button>
-          </div>
-        </div>
       </div>
 
       <div className="detail-body">
@@ -240,7 +233,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
           <div className="detail-heading-text">
             <h1 className="detail-title">{shown.title}</h1>
             <div className="detail-meta">
-              {metaParts.join('  •  ')}
+              {metaParts.join(' · ')}
             </div>
           </div>
         </div>
@@ -249,7 +242,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
           // Announced, not out yet (Coming Soon): nothing can play; My List keeps it at hand.
           <div
             role="status"
-            className="glass-panel detail-coming-soon"
+            className="btn-ghost detail-coming-soon"
           >
             <CalendarClock size={20} color="var(--accent-primary)" aria-hidden="true" />
             <span>Coming {shortDate(shown.releaseDate) || 'soon'}</span>
@@ -257,9 +250,9 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         ) : (
           <button
             onClick={() => { hapticMedium(); handlePlay(); }}
-            className="interactive detail-play"
+            className="interactive btn-light detail-play"
           >
-            <Play size={20} fill="#000" />
+            <Play size={20} fill="currentColor" />
             <span>{playLabel}</span>
           </button>
         )}
@@ -277,7 +270,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                 if (!rec || failed) startDownload(media).catch(err => console.warn('[downloads] start failed:', err));
                 else void removeDownload(rec.id);
               }}
-              className="interactive glass-panel detail-download"
+              className="interactive btn-ghost detail-download"
             >
               {done ? <Check size={18} /> : failed ? <RotateCw size={17} /> : <Download size={18} />}
               <span>{label}</span>
@@ -289,8 +282,9 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         })()}
 
         {history && history.progressPercent > 0 && history.progressPercent < 98 && (
-          <div style={{ height: '3px', backgroundColor: 'rgba(127,127,127,0.35)', borderRadius: '2px', marginBottom: '12px' }}>
-            <div style={{ width: `${history.progressPercent}%`, height: '100%', backgroundColor: 'var(--accent-primary)', borderRadius: '2px' }} />
+          <div className="detail-progress">
+            <div><i style={{ transform: `scaleX(${history.progressPercent / 100})` }} /></div>
+            <span>{Math.round(history.progressPercent)}% watched</span>
           </div>
         )}
 
@@ -322,30 +316,16 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         )}
 
         {shown.overview && (
-          <p
-            onClick={() => { hapticLight(); setExpanded(e => !e); }}
-            style={{
-              fontSize: '13px',
-              color: 'var(--text-primary)',
-              opacity: 0.85,
-              lineHeight: '1.5',
-              marginBottom: '8px',
-              display: expanded ? 'block' : '-webkit-box',
-              WebkitLineClamp: expanded ? undefined : 3,
-              WebkitBoxOrient: 'vertical',
-              overflow: 'hidden'
-            }}
-          >
+          <p onClick={() => { hapticLight(); setExpanded(e => !e); }} className={`detail-about${expanded ? ' open' : ''}`}>
             {shown.overview}
           </p>
         )}
         {genres.length > 0 && (
-          <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '14px' }}>
-            <span style={{ fontWeight: 700 }}>Genres: </span>{genres.join(', ')}
+          <p className="detail-genres">{genres.join(', ')}
           </p>
         )}
 
-        <div className="seg-track" style={{ marginBottom: '18px' }}>
+        <div className="seg-track">
           {tabs.map(t => {
             const active = activeTab === t.id;
             return (
@@ -353,7 +333,6 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                 key={t.id}
                 onClick={() => { hapticLight(); setTab(t.id); }}
                 className={`interactive seg-pill ${active ? 'active' : ''}`}
-                style={{ padding: '8px 14px', fontSize: '13px' }}
               >
                 <span>{t.label}</span>
               </button>
@@ -367,9 +346,8 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
               <>
                 <button
                   onClick={() => { hapticLight(); setSeasonPickerOpen(true); }}
-                  className="interactive"
+                  className="interactive picker-btn"
                   aria-haspopup="dialog"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '12px', padding: '10px 14px', marginBottom: '14px', background: 'var(--track-bg)', border: '1px solid var(--border-subtle)', borderRadius: '4px', color: 'var(--text-primary)', fontSize: '15px', fontWeight: 700 }}
                 >
                   <span>{seasonLabel(season)}</span>
                   <ChevronDown size={18} />
@@ -391,7 +369,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
             ) : loadingEpisodes ? (
               <EpisodeSkeleton />
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div className="tab-panel" style={{ display: 'flex', flexDirection: 'column' }}>
                 {/* Download the whole season, one episode after another. */}
                 {canDownload && episodes.length > 1 && (() => {
                   const left = episodesToDownload(media.id, episodes);
@@ -406,7 +384,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                       }}
                       disabled={!!bulk}
                       className="interactive glass-pill"
-                      style={{ alignSelf: 'flex-start', padding: '8px 14px', borderRadius: 'var(--radius-pill)', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                      style={{ alignSelf: 'flex-start', marginBottom: '8px', padding: '8px 14px', borderRadius: 'var(--radius-pill)', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                     >
                       <DownloadIcon size={15} aria-hidden="true" />
                       {bulk ? `Starting downloads ${bulk.done}/${bulk.total}…` : `Download season (${left} episode${left === 1 ? '' : 's'})`}
@@ -439,9 +417,8 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                           setExpandedEp(expanded ? null : ep.id);
                         }
                       }}
-                      className="interactive glass-panel"
+                      className={`media-row${expanded ? ' open' : ''}${watchState === 'finished' && !current ? ' done' : ''}`}
                       aria-label={`Episode ${ep.episodeNumber}, ${ep.name}`}
-                      style={{ borderRadius: 'var(--radius-md)', overflow: 'hidden', display: 'flex', gap: '14px', padding: '12px', alignItems: expanded ? 'flex-start' : 'center', opacity: watchState === 'finished' && !current ? 0.7 : 1 }}
                     >
                       <div
                         role="button"
@@ -449,34 +426,16 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                         aria-label={`Play episode ${ep.episodeNumber}`}
                         onClick={e => { e.stopPropagation(); play(); }}
                         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); play(); } }}
-                        style={{ position: 'relative', width: '124px', height: '70px', borderRadius: 'var(--radius-sm)', overflow: 'hidden', flexShrink: 0, background: 'var(--track-bg)', cursor: 'pointer' }}
+                        className="interactive media-row-thumb"
                       >
-                        {ep.still && <FadeImage src={ep.still} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
-                        <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          <div style={{ width: '30px', height: '30px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            <Play size={14} fill="#fff" color="#fff" style={{ marginLeft: '1px' }} />
-                          </div>
-                        </div>
+                        {ep.still && <FadeImage src={ep.still} alt="" loading="lazy" />}
+                        <span className="play-mark"><Play size={14} fill="currentColor" /></span>
+                        {watchState === 'partial' && <span className="bar"><i style={{ transform: `scaleX(${pct / 100})` }} /></span>}
                       </div>
-
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <h3 style={{
-                          fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.2px',
-                          ...(expanded ? {} : { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' as const, overflow: 'hidden' })
-                        }}>
-                          {ep.episodeNumber}. {ep.name}
-                        </h3>
-                        {status && (
-                          <p style={{ fontSize: '12px', color: current || watchState === 'partial' ? 'var(--accent-primary)' : 'var(--text-muted)', marginTop: '3px', fontWeight: 600 }}>{status}</p>
-                        )}
-                        {(ep.overview || expanded) && (
-                          <p style={{
-                            fontSize: '12px', lineHeight: 1.45, color: 'var(--text-secondary)', marginTop: '4px',
-                            ...(expanded ? {} : { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' as const, overflow: 'hidden' })
-                          }}>
-                            {ep.overview || 'No description available for this episode.'}
-                          </p>
-                        )}
+                      <div className="media-row-text">
+                        <h3>{ep.episodeNumber}. {ep.name}</h3>
+                        {status && <p className={`status${current || watchState === 'partial' ? ' live' : ''}`}>{status}</p>}
+                        {(ep.overview || expanded) && <p className="about">{ep.overview || 'No description available for this episode.'}</p>}
                       </div>
 
                       {canDownload && (
@@ -498,13 +457,13 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
           details === null && !detailsError ? (
             <div className="grid-collection">
               {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="skeleton" style={{ borderRadius: 'var(--radius-md)', paddingTop: '145%' }} />
+                <div key={i} className="skeleton tile-skeleton" />
               ))}
             </div>
           ) : similar.length === 0 ? (
             <p style={{ textAlign: 'center', padding: '30px 0', color: 'var(--text-secondary)', fontSize: '13px' }}>No suggestions found for this title.</p>
           ) : (
-            <div className="grid-collection">
+            <div className="grid-collection tab-panel">
               {similar.map(item => (
                 <PosterCard key={`${item.mediaType}-${item.id}`} media={item} onSelect={onSelectMedia} />
               ))}
@@ -513,7 +472,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         )}
 
         {activeTab === 'cast' && (
-          <div className="grid-collection">
+          <div className="grid-collection tab-panel">
             {cast.map(c => (
               <div key={c.id} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <div style={{ position: 'relative', width: '100%', paddingTop: '100%', borderRadius: '50%', overflow: 'hidden', backgroundColor: 'rgba(127,127,127,0.15)' }}>
