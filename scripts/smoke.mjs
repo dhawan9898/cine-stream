@@ -156,6 +156,31 @@ await step('Library sections: History, My List, Downloads', async () => {
   }
 });
 
+// Offline, a bar floats over every screen: each control must still be able to scroll clear of it.
+const expectClearOfOfflineBar = async (where, root) => {
+  await page.locator('.offline-bar').waitFor();
+  const covered = await page.evaluate(sel => [...document.querySelectorAll(`${sel} :is(button, a, input, [role="tab"])`)].filter(el => {
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    const own = el.getBoundingClientRect();
+    const bar = document.querySelector('.offline-bar').getBoundingClientRect();
+    if (!own.width || own.bottom <= bar.top || own.top >= bar.bottom) return false;
+    // Still under it where "nearest" left it: scroll on, as a finger would.
+    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    return el.getBoundingClientRect().bottom > bar.top && el.getBoundingClientRect().top < bar.bottom;
+  }).map(el => (el.getAttribute('aria-label') || el.innerText || el.tagName).slice(0, 40)), root);
+  if (covered.length) throw new Error(`${where}: under the offline bar: ${covered.join(', ')}`);
+};
+await step('offline: the bar covers no control on any tab', async () => {
+  await ctx.setOffline(true);
+  try {
+    for (const name of ['Home', 'Search', 'Library', 'Settings']) {
+      await goTab(name);
+      await expectClearOfOfflineBar(name, '.tab-pane[data-active="true"]');
+      await page.screenshot({ path: `smoke-shots/offline-${name.toLowerCase()}.png` });
+    }
+  } finally { await ctx.setOffline(false); }
+});
+
 await step('Settings scrolls to the About section', async () => {
   await goTab('Settings');
   await page.getByText('Check for updates').scrollIntoViewIfNeeded();
@@ -232,6 +257,14 @@ await step('hero Info opens a title page', async () => {
 await step('title page shows Where to watch with the official service', async () => {
   const where = page.locator('.overlay:not(.leaving)').last().getByRole('region', { name: 'Where to watch' });
   await where.getByText('Netflix', { exact: true }).waitFor();
+});
+
+await step('offline: the bar covers no control on a title page', async () => {
+  await ctx.setOffline(true);
+  try {
+    await expectClearOfOfflineBar('title page', '.overlay:not(.leaving) .detail-screen');
+    await page.screenshot({ path: 'smoke-shots/offline-title.png' });
+  } finally { await ctx.setOffline(false); }
 });
 
 await step('a film on the app\'s own YouTube list is offered, next to what a search finds', async () => {
