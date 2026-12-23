@@ -39,7 +39,7 @@ jobs:
     steps:
       - id: m
         env:
-          CINE_RUN: ${{ inputs.cine_run || '51409709765' }}
+          CINE_RUN: ${{ inputs.cine_run || '51425713105' }}
           ANISTREAM_RUN: ${{ inputs.anistream_run || '51403898271' }}
           SUITE: ${{ inputs.suite || 'full' }}
         run: |

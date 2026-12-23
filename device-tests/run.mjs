@@ -569,10 +569,11 @@ async function featureChecks() {
       await sleep(1500);
       shot('account-panel-offline');
       if (!(await page.eval(`!!document.querySelector('${modal} input[type="email"]')`))) await page.tap(`${modal} button`, /^Sign In$/i);
-      await page.tap(`${modal} input[type="email"]`);
-      await page.type('device-test@example.invalid');
-      await page.tap(`${modal} input[type="password"]`);
-      await page.type('device-test-password');
+      // Focused in the page: a tap raises the keyboard, the panel moves, and the next tap can hit another link.
+      for (const [field, value] of [['email', 'device-test@example.invalid'], ['password', 'device-test-password']]) {
+        await page.eval(`(document.querySelector('${modal} input[type="${field}"]').focus(), true)`);
+        await page.type(value);
+      }
       const a = await timed(() => page.tap(`${modal} button[type="submit"]`, /^Sign in$/i));
       shot('sign-in-offline');
       // "Sync now" needs a signed-in device. A made-up session is enough, as nothing can reach a server
@@ -591,6 +592,9 @@ async function featureChecks() {
       const report = `sign in: "${a.said}" after ${a.seconds} s; Sync now: "${b.said}" after ${b.seconds} s; still signed in: ${signedIn}`;
       if (a.seconds > 17 || b.seconds > 17 || !signedIn) throw new Error(report);
       return `${report}; list, history and settings still there`;
+    } catch (e) {
+      shot('sync-failed'); // before the app is closed below
+      throw e;
     } finally {
       await page.eval(`(localStorage.removeItem('${CINE ? 'cinestream' : 'anistream'}_cloud_session'), true)`).catch(() => undefined);
       await sleep(6000); // the page saves to disk a few seconds later
