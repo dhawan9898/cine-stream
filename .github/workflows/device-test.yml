@@ -6,9 +6,6 @@ name: Device tests
 #
 #   gh workflow run device-test.yml -f cine_run=<number> -f anistream_run=<number> -f suite=full
 on:
-  # TEMPORARY: proves the reworked workflow before it goes to main. Removed in the next commit.
-  pull_request:
-    paths: ['device-tests/**', '.github/workflows/device-test.yml']
   workflow_dispatch:
     inputs:
       cine_run:
@@ -18,16 +15,16 @@ on:
         description: AniStream build run to test (empty = not this app)
         type: string
       suite:
-        description: full = every check and device; short = main checks on a phone and TV
+        description: full = every check and device; short = main checks on a phone, TVs and the oldest Android
         type: choice
         options: [full, short]
         default: full
       phone_api:
-        description: Android images for the phone checks, comma separated (only with phone_checks)
+        description: Android images for the phone checks, comma separated (only used with phone_checks)
         type: string
         default: '35'
       phone_checks:
-        description: Only these phone checks, plus both TVs (ids from run.mjs, comma separated)
+        description: Run only these phone checks, on a phone only (ids from run.mjs, comma separated)
         type: string
 
 permissions:
@@ -35,7 +32,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-a16
+  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-${{ inputs.phone_checks }}-${{ inputs.phone_api }}
   cancel-in-progress: true
 
 jobs:
@@ -46,11 +43,11 @@ jobs:
     steps:
       - id: m
         env:
-          CINE_RUN: ${{ inputs.cine_run || '51430917071' }}
-          ANISTREAM_RUN: ${{ inputs.anistream_run || '51430948654' }}
-          SUITE: ${{ inputs.suite || 'short' }}
-          PHONE_CHECKS: ${{ inputs.phone_checks || 'baseline,install,launch,home,player.1,film.1' }}
-          PHONE_API: ${{ inputs.phone_api || '36,37.0' }}
+          CINE_RUN: ${{ inputs.cine_run }}
+          ANISTREAM_RUN: ${{ inputs.anistream_run }}
+          SUITE: ${{ inputs.suite }}
+          PHONE_CHECKS: ${{ inputs.phone_checks }}
+          PHONE_API: ${{ inputs.phone_api }}
         run: |
           node <<'JS'
           const { CINE_RUN, ANISTREAM_RUN, SUITE, PHONE_CHECKS, PHONE_API } = process.env;
@@ -62,10 +59,12 @@ jobs:
           const tv = { ...image('tv', '35', 'google_apis', 'x86_64', 'tv_1080p'), only: 'install,launch,tv,memory' };
           const atv = { ...image('atv', '34', 'android-tv', 'x86', 'tv_1080p'), only: 'atv,memory' };
           const devices = SUITE === 'short'
-            ? [{ ...phone, only: 'install,launch,home,player,update,memory,sync,film,youtube,series,details,official' }, tv, atv]
+            ? [{ ...phone, only: 'install,launch,home,player,update,memory,offline,sync,film,youtube,series,details,official' }, tv, atv]
             : [phone,
-              // The newest Android, and Android 12, where an update is still checked against the old signing key.
-              image('phone', '37.0'),
+              // Android 16, and Android 12, where an update is still checked against the old signing key.
+              // The Android 17 image (37.0) crashes its own window system, so it is not in the suite: try it
+              // with phone_checks=baseline,install,launch and phone_api=37.0.
+              image('phone', '36'),
               { ...image('phone', '31'), only: 'install,launch,update.1' },
               tv, atv];
           // The oldest Android each app has run on. Its WebView is too old for the screens, so only installing,
