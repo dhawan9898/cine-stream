@@ -332,7 +332,7 @@ async function phone() {
     return `${swipes.length * 3} swipes`;
   });
   // On a slow virtual device a swipe can arrive as a press held still, which opens the quick preview.
-  if (await page.eval(`!!document.querySelector('[data-modal-root="true"]')`).catch(() => false)) {
+  if (page && await page.eval(`!!document.querySelector('[data-modal-root="true"]')`).catch(() => false)) {
     shot('quick-preview-left-open');
     notes.push('after the swipes a quick preview was open (a swipe arriving as a long press)');
     await back();
