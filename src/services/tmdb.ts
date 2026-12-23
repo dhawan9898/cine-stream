@@ -1,8 +1,8 @@
 // tmdb.ts - The movie and TV catalog (TMDB API) and its media models. Not a stream provider: it lives
 // with the app's services; the provider layer only reads a title's details (runtime) and the API key from it.
 import { request, HttpError } from 'streamkit/core/http.ts';
-import { readPersisted, readPersistedAsync, writePersisted } from './persistentCache.ts';
-import { cachePrune, cacheRead, cacheWrite } from './offlineStore.ts';
+import { cacheClearedAt, readPersisted, readPersistedAsync, writePersisted } from './persistentCache.ts';
+import { cachePrune, cacheRead, cacheWrite, type CachedValue } from './offlineStore.ts';
 
 // The TMDB key is supplied at build time (VITE_TMDB_API_KEY in .env locally, a
 // repository secret in CI). It is deliberately not hardcoded in the source.
@@ -239,20 +239,44 @@ const LEGACY_STALE_PREFIX = 'cinestream_stale_';
 
 void cachePrune(STALE_MAX_AGE_MS, STALE_MAX_ENTRIES);
 
-const staleKey = (url: string) => 'tmdb:' + url.replace(/api_key=[^&]*&?/, '');
+// How long a list or title may keep the viewer waiting when a copy from an earlier visit is at hand.
+// The request goes on in the background, so the next visit has the new answer.
+const SLOW_NETWORK_MS = 1500;
+const EARLY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// A saved copy that stood in for the network is asked for again after this long.
+const STAND_IN_TTL_MS = 60 * 1000;
+
+// Discover URLs carry today's date. It is left out of the key, or yesterday's copy of a row could
+// never be found again (genre rows were empty offline from the next day on).
+export const staleKey = (url: string) => 'tmdb:' + url
+  .replace(/api_key=[^&]*&?/, '')
+  .replace(/((?:release|air)_date\.[lg]te=)[^&]*/g, '$1*');
+
+// Answers that came from a saved copy, so they are not kept as if they were new.
+const standIns = new WeakSet<object>();
+function standIn<T>(value: T): T {
+  if (value && typeof value === 'object') standIns.add(value);
+  return value;
+}
+/** Keeps a mapped answer for `ttlMs`, or only briefly when `source` was a saved copy. */
+function keep(cacheKey: string, value: unknown, ttlMs: number, source: object): void {
+  writePersisted(cacheKey, value, standIns.has(source) ? STAND_IN_TTL_MS : ttlMs);
+}
 
 function saveStale(url: string, data: unknown): void {
   if (STALE_SKIP.test(url)) return;
   void cacheWrite(staleKey(url), data);
 }
 
-async function readStale<T>(url: string): Promise<T | null> {
+async function readStale<T>(url: string): Promise<CachedValue<T> | null> {
   const saved = await cacheRead<T>(staleKey(url));
-  if (saved) return saved.value;
+  if (saved) return saved;
   // Copies saved by earlier versions (list endpoints only).
   try {
     const raw = localStorage.getItem(LEGACY_STALE_PREFIX + url.replace(/api_key=[^&]*&?/, ''));
-    return raw ? (JSON.parse(raw).data as T) : null;
+    if (!raw) return null;
+    const old = JSON.parse(raw) as { data: T; savedAt?: number };
+    return { value: old.data, savedAt: Number(old.savedAt) || 0 };
   } catch { return null; }
 }
 
@@ -268,35 +292,65 @@ async function tmdbFetchOnce<T>(endpoint: string, params: Record<string, string 
   // shown; otherwise fail at once with an error the screens can explain. No request is made.
   if (!CINEHYPE_TMDB_KEY) {
     const saved = await readStale<T>(url);
-    if (saved) return saved;
+    if (saved) return standIn(saved.value);
     throw new TmdbKeyMissingError();
   }
   // No connection: use the saved copy right away instead of waiting for the
   // request to time out and retry.
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     const offlineCopy = await readStale<T>(url);
-    if (offlineCopy) return offlineCopy;
+    if (offlineCopy) return standIn(offlineCopy.value);
   }
-  // Shared HTTP layer: per-attempt timeout, retry with backoff on network
-  // errors / 408 / 429 / 5xx (4xx fails fast), and a cap on concurrent requests.
-  let lastError: unknown;
+  const answer = fromNetwork<T>(url, endpoint);
+  // A slow connection: show the copy from an earlier visit instead of waiting out every retry.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<'slow'>(resolve => { timer = setTimeout(() => resolve('slow'), SLOW_NETWORK_MS); });
   try {
-    const res = await request(url, undefined, { timeoutMs: 12000, retries: 2 });
-    const json = (await res.json()) as T;
-    saveStale(url, json);
-    return json;
+    if (await Promise.race([answer, slow]) === 'slow') {
+      const copy = await readStale<T>(url);
+      if (copy && copy.savedAt > cacheClearedAt() && Date.now() - copy.savedAt < EARLY_MAX_AGE_MS) {
+        answer.catch(() => undefined);
+        return standIn(copy.value);
+      }
+    }
+    return await answer;
   } catch (err) {
-    // HttpError's message embeds the URL, which carries the API key: never
-    // let that reach the UI.
-    // A timeout's message carries the URL too, so every failure is reworded.
-    lastError = err instanceof HttpError
-      ? (err.status === 401 ? new TmdbKeyMissingError(true) : new Error(`TMDB request failed (${err.status}): ${endpoint}`))
-      : new Error(`TMDB request failed: ${endpoint}`);
+    // Offline or TMDB down: show the last good copy instead of an error.
+    const stale = await readStale<T>(url);
+    if (stale) return standIn(stale.value);
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  // Offline or TMDB down: show the last good copy of a list instead of an error.
-  const stale = await readStale<T>(url);
-  if (stale) return stale;
-  throw lastError;
+}
+
+// Requests on their way, shared by everyone who asks meanwhile (also after a saved copy stood in).
+const onTheWay = new Map<string, Promise<unknown>>();
+
+function fromNetwork<T>(url: string, endpoint: string): Promise<T> {
+  const pending = onTheWay.get(url) as Promise<T> | undefined;
+  if (pending) return pending;
+  const run = (async () => {
+    // Shared HTTP layer: per-attempt timeout, retry with backoff on network
+    // errors / 408 / 429 / 5xx (4xx fails fast), and a cap on concurrent requests.
+    try {
+      const res = await request(url, undefined, { timeoutMs: 12000, retries: 2 });
+      const json = (await res.json()) as T;
+      saveStale(url, json);
+      return json;
+    } catch (err) {
+      // HttpError's message embeds the URL, which carries the API key: never
+      // let that reach the UI.
+      // A timeout's message carries the URL too, so every failure is reworded.
+      throw err instanceof HttpError
+        ? (err.status === 401 ? new TmdbKeyMissingError(true) : new Error(`TMDB request failed (${err.status}): ${endpoint}`))
+        : new Error(`TMDB request failed: ${endpoint}`);
+    } finally {
+      onTheWay.delete(url);
+    }
+  })();
+  onTheWay.set(url, run);
+  return run;
 }
 
 
@@ -447,7 +501,7 @@ export async function getTrending(type: 'all' | 'movie' | 'tv' = 'all', time: 'w
 
   const data = await tmdbFetch<TmdbList>(`/trending/${type}/${time}`);
   const items = data.results.filter(i => i.poster_path || i.backdrop_path).map(i => mapRawToMedia(i, type === 'tv' ? 'tv' : 'movie'));
-  writePersisted(cacheKey, items, 30 * 60 * 1000);
+  keep(cacheKey, items, 30 * 60 * 1000, data);
   return onlyReleased(items);
 }
 
@@ -459,7 +513,7 @@ export async function getPopularMovies(page = 1): Promise<MediaItem[]> {
 
   const data = await tmdbFetch<TmdbList>('/movie/popular', { page });
   const items = data.results.map(i => mapRawToMedia(i, 'movie'));
-  writePersisted(cacheKey, items, 60 * 60 * 1000);
+  keep(cacheKey, items, 60 * 60 * 1000, data);
   return onlyReleased(items);
 }
 
@@ -470,7 +524,7 @@ export async function getPopularTV(page = 1): Promise<MediaItem[]> {
 
   const data = await tmdbFetch<TmdbList>('/tv/popular', { page });
   const items = data.results.map(i => mapRawToMedia(i, 'tv'));
-  writePersisted(cacheKey, items, 60 * 60 * 1000);
+  keep(cacheKey, items, 60 * 60 * 1000, data);
   return onlyReleased(items);
 }
 
@@ -482,7 +536,7 @@ export async function getTopRatedMovies(page = 1): Promise<MediaItem[]> {
 
   const data = await tmdbFetch<TmdbList>('/movie/top_rated', { page });
   const items = data.results.map(i => mapRawToMedia(i, 'movie'));
-  writePersisted(cacheKey, items, 120 * 60 * 1000);
+  keep(cacheKey, items, 120 * 60 * 1000, data);
   return onlyReleased(items);
 }
 
@@ -493,7 +547,7 @@ export async function getTopRatedTV(page = 1): Promise<MediaItem[]> {
 
   const data = await tmdbFetch<TmdbList>('/tv/top_rated', { page });
   const items = data.results.map(i => mapRawToMedia(i, 'tv'));
-  writePersisted(cacheKey, items, 120 * 60 * 1000);
+  keep(cacheKey, items, 120 * 60 * 1000, data);
   return onlyReleased(items);
 }
 
@@ -505,7 +559,7 @@ export async function getOnTheAirTV(page = 1): Promise<MediaItem[]> {
 
   const data = await tmdbFetch<TmdbList>('/tv/on_the_air', { page });
   const items = data.results.map(i => mapRawToMedia(i, 'tv'));
-  writePersisted(cacheKey, items, 60 * 60 * 1000);
+  keep(cacheKey, items, 60 * 60 * 1000, data);
   return onlyReleased(items);
 }
 
@@ -629,7 +683,7 @@ export async function getMediaDetails(id: number, type: MediaType): Promise<Medi
     watchProviders: watchProvidersFor(data['watch/providers'], deviceRegion())
   };
 
-  writePersisted(cacheKey, details, 30 * 60 * 1000);
+  keep(cacheKey, details, 30 * 60 * 1000, data);
   return withReleasedOnly(details);
 }
 
@@ -672,7 +726,7 @@ export async function getTVSeasonEpisodes(tvId: number, seasonNumber: number): P
     voteAverage: typeof e.vote_average === 'number' ? Math.round(e.vote_average * 10) / 10 : undefined
   }));
 
-  writePersisted(cacheKey, episodes, 60 * 60 * 1000);
+  keep(cacheKey, episodes, 60 * 60 * 1000, data);
   return releasedEpisodes(episodes);
 }
 
@@ -746,7 +800,7 @@ export async function discoverMedia(opts: DiscoverOptions): Promise<MediaItem[]>
   const items = data.results
     .filter(i => i.poster_path)
     .map(i => mapRawToMedia(i, type));
-  writePersisted(cacheKey, items, 60 * 60 * 1000);
+  keep(cacheKey, items, 60 * 60 * 1000, data);
   return onlyReleased(items);
 }
 
@@ -764,8 +818,9 @@ export async function discoverUpcoming(type: MediaType, genres?: string, page = 
   const params: Record<string, string | number> = { page, sort_by: 'popularity.desc', [`${dateField}.gte`]: from, [`${dateField}.lte`]: to };
   if (genres) params.with_genres = genres;
   const data = await tmdbFetch<TmdbList>(type === 'movie' ? '/discover/movie' : '/discover/tv', params);
-  const items = (data.results ?? []).filter(i => i.poster_path).map(i => mapRawToMedia(i, type));
-  writePersisted(cacheKey, items, 6 * 60 * 60 * 1000);
+  // A saved copy can be from another day: leave out what has come out since.
+  const items = (data.results ?? []).filter(i => i.poster_path).map(i => mapRawToMedia(i, type)).filter(i => i.releaseDate >= from);
+  keep(cacheKey, items, 6 * 60 * 60 * 1000, data);
   return items;
 }
 
