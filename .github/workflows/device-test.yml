@@ -182,6 +182,20 @@ jobs:
           name: next-apks-${{ matrix.app }}
           path: apks
 
+      # The real signed file of the coming AniStream version, made by its build workflow without publishing:
+      # does it install over the published app. (CineStream has no signed build before its beta.)
+      - name: Get the signed AniStream files
+        if: matrix.build == 'next' && matrix.app == 'anistream' && matrix.form == 'phone'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r repo apk version next run < <(node -p "const t=require('./device-tests/targets.json').anistream; [t.repo,t.apk,t.version,t.next.version,t.next.signedRun||0].join(' ')")
+          [ "$run" != 0 ] || exit 0
+          gh release download "v$version" --repo "$repo" --pattern "$apk-v$version.apk" --output apks/published.apk
+          gh run download "$run" --repo "$repo" --name "$apk-v$next-APK" --dir signed
+          cp "signed/$apk-v$next.apk" apks/signed.apk
+
       - name: Make the test stream (3 minutes, two qualities, with a running clock)
         run: |
           set -euo pipefail

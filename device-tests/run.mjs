@@ -9,7 +9,7 @@
 // Expects apks/current.apk and apks/previous.apk, clip/ (a test stream made by the workflow) and writes
 // results/. It never stops at the first failure: every step runs and is recorded.
 import { createServer } from 'node:http';
-import { createReadStream, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { createReadStream, existsSync, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, normalize, extname } from 'node:path';
 import { adb, sh, sleep, screencap, key, pid, resumedActivity, installedVersion, launch, mediaSession, tapSystem, screenText } from './lib/device.mjs';
 import { Page, calls } from './lib/webview.mjs';
@@ -540,6 +540,47 @@ async function player() {
     await closePlayer();
     return report;
   });
+  await step('player.9', 'seeking forward and back moves the video', async () => {
+    await reset();
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    await sleep(3000);
+    const at = () => mediaSession(PKG).position;
+    const a = at();
+    key('KEYCODE_MEDIA_FAST_FORWARD');
+    await sleep(3000);
+    const b = (await waitForPlayback(20_000)).position;
+    if (b - a < 8000) throw new Error(`forward did not skip: ${a} -> ${b} ms`);
+    key('KEYCODE_MEDIA_REWIND');
+    await sleep(3000);
+    const c = (await waitForPlayback(20_000)).position;
+    if (c > b) throw new Error(`rewind did not go back: ${b} -> ${c} ms`);
+    await closePlayer();
+    return `${a} -> ${b} -> ${c} ms`;
+  });
+  await step('player.10', 'switching quality keeps the place and goes on playing', async () => {
+    await reset();
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    await sleep(8000);
+    key('KEYCODE_MEDIA_PAUSE');
+    await sleep(1500);
+    const before = mediaSession(PKG).position;
+    if (!/Quality/.test(screenText())) sh('input tap 300 300');
+    if (!(await tapSystem(/^Quality/, 15_000))) return { skip: `no quality button found (on screen: ${screenText().slice(0, 200)})` };
+    await sleep(1500);
+    shot('player-quality-panel');
+    const picked = await tapSystem(/360/, 10_000);
+    if (!picked) throw new Error(`no 360p choice in the panel (on screen: ${screenText().slice(0, 300)})`);
+    await sleep(3000);
+    key('KEYCODE_MEDIA_PLAY');
+    const after = (await waitForPlayback(30_000)).position;
+    shot('player-quality-switched');
+    if (after < before - 5000) throw new Error(`lost the place: ${before} -> ${after} ms after picking "${picked}"`);
+    const moved = await positionAdvances(5);
+    await closePlayer();
+    return `picked "${picked}"; ${before} -> ${after} ms; ${moved}`;
+  });
   if (NEXT) await step('player.8', 'a tap shows the player controls', async () => {
     await reset();
     await playClip('master.m3u8');
@@ -555,6 +596,7 @@ async function player() {
 }
 
 const FILM = /his girl friday/i;
+const SWITCHES = ['Autoplay Next Episode', 'Reduce Motion'];
 const SEEDS = 20;
 const seededTitle = n => `Device Test Anime ${String(n).padStart(2, '0')}`;
 
@@ -562,6 +604,16 @@ const seededTitle = n => `Device Test Anime ${String(n).padStart(2, '0')}`;
 async function seed() {
   const had = { list: false, history: false, download: false, marker: true };
   await page.eval(`(localStorage.setItem('devicetest_marker', 'kept'), true)`);
+  await goTab('Settings');
+  had.settings = {};
+  for (const label of SWITCHES) {
+    const sw = `${activePane} [role="switch"][aria-label="${label}"]`;
+    const before = await page.eval(`document.querySelector('${sw}')?.getAttribute('aria-checked') ?? null`);
+    if (before === null) continue;
+    await page.tap(sw);
+    const after = await page.eval(`document.querySelector('${sw}').getAttribute('aria-checked')`);
+    if (after !== before) had.settings[label] = after;
+  }
   await searchFor(CINE ? 'his girl friday' : 'frieren');
   const title = await openResult(CINE ? '/his girl friday/i' : '/frieren/i');
   had.listTitle = title.split(' - ')[0];
@@ -587,6 +639,21 @@ async function seed() {
     const entries = Array.from({ length: SEEDS }, (_, i) => ({ animeId: `devicetest-${i + 1}`, animeTitle: seededTitle(i + 1), poster: '',
       episodeId: String(i + 1), episodeNumber: String(i + 1), currentTime: 600, duration: 1400, updatedAt: Date.now() - i * 60_000, mode: 'sub' }));
     await page.eval(`window.Capacitor.Plugins.Preferences.set({ key: 'anistream_watch_history', value: ${JSON.stringify(JSON.stringify(entries))} }).then(() => true)`);
+    // A real download of the test clip, recorded the way the app records its own.
+    try {
+      await page.eval(`(async () => {
+        const id = 'devicetest-1|1|sub', url = 'http://10.0.2.2:8000/master.m3u8';
+        await window.Capacitor.Plugins.DownloadsPlugin.start({ id, url, maxHeight: 720, subtitles: [] });
+        const db = await new Promise((ok, no) => { const r = indexedDB.open('anistream-offline'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+        await new Promise((ok, no) => { const tx = db.transaction('downloads', 'readwrite'); tx.objectStore('downloads').put({ id,
+          anime: { id: 'devicetest-1', title: '${seededTitle(1)}', poster: '' }, episode: { id: '1', number: '1' }, mode: 'sub', state: 'downloading',
+          percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] }); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+        db.close();
+        return true;
+      })()`);
+      await sleep(20_000);
+      had.download = true;
+    } catch (e) { had.note = `no download: ${e.message.slice(0, 120)}`; }
     await start({ fresh: true });
     await waitForHome();
     had.history = true;
@@ -612,7 +679,12 @@ async function kept(had, run) {
     }
   }
   if (had.list && !(await section('My List')).toLowerCase().includes(had.listTitle.toLowerCase())) lost.push('My List');
-  if (had.download && !FILM.test(await section('Downloads'))) lost.push('the download');
+  if (had.download && !(CINE ? FILM : new RegExp(seededTitle(1), 'i')).test(await section('Downloads'))) lost.push('the download');
+  await goTab('Settings');
+  for (const [label, value] of Object.entries(had.settings ?? {})) {
+    const now = await page.eval(`document.querySelector('${activePane} [role="switch"][aria-label="${label}"]')?.getAttribute('aria-checked') ?? 'missing'`);
+    if (now !== value) lost.push(`the "${label}" setting (${value} before, ${now} after)`);
+  }
   shot(`after-upgrade-${run}`);
   if (lost.length) throw new Error(`lost after the update (${run} start): ${lost.join(', ')}`);
 }
@@ -697,23 +769,27 @@ async function downloads() {
 
 async function updates() {
   const apkName = v => `${target.apk}-v${v}.apk`;
-  await step('update.1', `${target.previous} with a list, history and settings: ${target.version} installs over it and keeps them`, async () => {
+  const upgrade = async (from, to) => {
     adb(['uninstall', PKG]);
-    adb(['install', 'apks/previous.apk']);
+    adb(['install', from]);
     await start();
     await dismissFirstRun();
     await waitForHome();
     const had = await seed();
     sh(`am force-stop ${PKG}`);
-    adb(['install', '-r', 'apks/current.apk']);
+    adb(['install', '-r', to]);
     for (const run of ['first', 'second']) {
       await start({ fresh: true });
       await dismissFirstRun();
       await waitForHome();
       await kept(had, run);
     }
-    return `now ${installedVersion(PKG).name}; kept across two starts: ${Object.entries(had).filter(([, v]) => v).map(([k]) => k).join(', ')}${had.note ? ` (${had.note})` : ''}`;
-  });
+    return `now ${installedVersion(PKG).name}; kept across two starts: ${Object.entries(had).filter(([, v]) => v).map(([k, v]) => k === 'settings' ? `settings (${Object.keys(v).join(', ') || 'none changed'})` : k).join(', ')}${had.note ? ` (${had.note})` : ''}`;
+  };
+  await step('update.1', `${target.previous} with a list, history and settings: ${target.version} installs over it and keeps them`,
+    () => upgrade('apks/previous.apk', 'apks/current.apk'));
+  if (existsSync('apks/signed.apk')) await step('update.4', `the published ${entry.version} takes the signed ${target.version} and keeps everything`,
+    () => upgrade('apks/published.apk', 'apks/signed.apk'));
 
   // The in-app updater: with no newer release, offer the installed APK again as "newer". It must be
   // downloaded and then refused, because its version code is not higher.
@@ -954,6 +1030,15 @@ async function atv() {
         .slice(-8).map(l => l.slice(6, 200)).join(' ; ');
       throw new Error(`not running in front after 25 s; pid ${pid(PKG) || 'none'}; in front: ${resumedActivity() || 'unknown'}; am start said: ${said}; log: ${log}`);
     }
+    return screenText().slice(0, 200);
+  });
+  await step('atv.5', 'the app opens from the TV home screen (leanback launcher)', async () => {
+    sh(`am force-stop ${PKG}`);
+    key('KEYCODE_HOME');
+    await sleep(3000);
+    const said = sh(`monkey -p ${PKG} -c android.intent.category.LEANBACK_LAUNCHER 1`).replace(/\s+/g, ' ');
+    await sleep(25_000);
+    if (!pid(PKG) || !resumedActivity().startsWith(PKG)) throw new Error(`not in front after 25 s; pid ${pid(PKG) || 'none'}; in front: ${resumedActivity() || 'unknown'}; launcher said: ${said.slice(-200)}`);
     return screenText().slice(0, 200);
   });
   await step('atv.4', 'remote keys on Android TV (see the screenshots)', async () => {

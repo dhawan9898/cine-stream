@@ -50,7 +50,7 @@ export async function tapSystem(pattern, timeout = 20_000) {
     sh('uiautomator dump /sdcard/ui.xml');
     const xml = sh('cat /sdcard/ui.xml');
     for (const node of xml.match(/<node [^>]*>/g) || []) {
-      const text = (node.match(/ text="([^"]*)"/) || [])[1] || '';
+      const text = (node.match(/ text="([^"]+)"/) || node.match(/ content-desc="([^"]*)"/) || [])[1] || '';
       const b = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
       if (b && pattern.test(text)) {
         sh(`input tap ${(+b[1] + +b[3]) / 2} ${(+b[2] + +b[4]) / 2}`);
