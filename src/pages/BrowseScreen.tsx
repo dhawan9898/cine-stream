@@ -11,8 +11,16 @@ import {
   type TypeFilter
 } from '../services/categories.ts';
 import { PosterCard } from '../components/PosterCard.tsx';
+import { ErrorState } from 'streamkit/ui/ErrorState.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { hapticLight, hapticSelection } from '../services/hapticsService.ts';
+
+/** A mixed page of films and shows. One side failing is left out; both failing is an error. */
+async function bothTypes(movies: Promise<MediaItem[]>, shows: Promise<MediaItem[]>): Promise<MediaItem[]> {
+  const [m, t] = await Promise.allSettled([movies, shows]);
+  if (m.status === 'rejected' && t.status === 'rejected') throw m.reason;
+  return interleaveMedia(m.status === 'fulfilled' ? m.value : [], t.status === 'fulfilled' ? t.value : []);
+}
 
 interface BrowseScreenProps {
   source: BrowseSource;
@@ -43,6 +51,8 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
+  // The last page didn't load: the list stays, with a button to try that page again.
+  const [failed, setFailed] = useState(false);
   const [sortBy, setSortBy] = useState<SortBy>('popularity.desc');
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -80,11 +90,10 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
     if (genreKey === 'all') {
       if (source.category && GENRES.some(g => g.key === source.category?.key)) {
         if (activeType === 'all') {
-          const [m, t] = await Promise.all([
-            discoverMedia({ type: 'movie', page: pageNum, sortBy: sort }).catch(() => [] as MediaItem[]),
-            discoverMedia({ type: 'tv', page: pageNum, sortBy: sort }).catch(() => [] as MediaItem[])
-          ]);
-          return interleaveMedia(m, t);
+          return bothTypes(
+            discoverMedia({ type: 'movie', page: pageNum, sortBy: sort }),
+            discoverMedia({ type: 'tv', page: pageNum, sortBy: sort })
+          );
         }
         return discoverMedia({ type: activeType, page: pageNum, sortBy: sort });
       }
@@ -118,20 +127,19 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
           sortBy: sort
         });
       } else {
-        const [movies, tv] = await Promise.all([
-          discoverMedia({ type: 'movie', genres: genre.movie, language: langCode, page: pageNum, sortBy: sort }).catch(() => [] as MediaItem[]),
-          discoverMedia({ type: 'tv', genres: genre.tv, language: langCode, page: pageNum, sortBy: sort }).catch(() => [] as MediaItem[])
-        ]);
-        return interleaveMedia(movies, tv);
+        return await bothTypes(
+          discoverMedia({ type: 'movie', genres: genre.movie, language: langCode, page: pageNum, sortBy: sort }),
+          discoverMedia({ type: 'tv', genres: genre.tv, language: langCode, page: pageNum, sortBy: sort })
+        );
       }
-    } catch {
+    } catch (err) {
       // In-memory or offline fallback: load source and filter locally by genre IDs
       const raw = await source.load(pageNum, sort);
       const targetId = Number(activeType === 'tv' ? (genre.tv || genre.movie) : (genre.movie || genre.tv));
-      if (targetId && !isNaN(targetId)) {
-        return raw.filter(i => i.genreIds?.includes(targetId));
-      }
-      return raw;
+      const matches = targetId && !isNaN(targetId) ? raw.filter(i => i.genreIds?.includes(targetId)) : raw;
+      // Nothing to stand in with: report the failure rather than end the list here.
+      if (matches.length === 0) throw err;
+      return matches;
     }
   }, [source, activeType]);
 
@@ -139,6 +147,7 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
     if (loadingRef.current || (!hasMore && !reset)) return;
     loadingRef.current = true;
     setLoading(true);
+    setFailed(false);
     const generation = generationRef.current;
     const next = reset ? 1 : page + 1;
     try {
@@ -146,14 +155,15 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
       if (generation !== generationRef.current) return;
       setItems(prev => {
         const base = reset ? [] : prev;
-        const seen = new Set(base.map(i => i.id));
-        return [...base, ...result.filter(i => !seen.has(i.id))];
+        // A film and a show can share a TMDB number.
+        const seen = new Set(base.map(i => `${i.mediaType}-${i.id}`));
+        return [...base, ...result.filter(i => !seen.has(`${i.mediaType}-${i.id}`))];
       });
       setPage(next);
       setHasMore(result.length > 0 && next < 25);
     } catch (err) {
       console.warn('[BrowseScreen] page load failed:', err);
-      if (generation === generationRef.current) setHasMore(false);
+      if (generation === generationRef.current) setFailed(true);
     } finally {
       if (generation === generationRef.current) setLoading(false);
       loadingRef.current = false;
@@ -171,6 +181,7 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
     setItems([]);
     setPage(0);
     setHasMore(true);
+    setFailed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source.key]);
 
@@ -185,6 +196,7 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
     setItems([]);
     setPage(0);
     setHasMore(true);
+    setFailed(false);
     loadNext(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGenreKey, sortBy, source.key]);
@@ -197,6 +209,7 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
     setItems([]);
     setPage(0);
     setHasMore(true);
+    setFailed(false);
   };
 
   const changeSort = (next: SortBy) => {
@@ -207,11 +220,13 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
     setItems([]);
     setPage(0);
     setHasMore(true);
+    setFailed(false);
   };
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 600) loadNext();
+    // After a failure only the button asks again, or every scroll would repeat the request.
+    if (!failed && el.scrollHeight - el.scrollTop - el.clientHeight < 600) loadNext();
   };
 
 
@@ -321,6 +336,10 @@ export const BrowseScreen: React.FC<BrowseScreenProps> = ({ source, onBack, onSe
         <div role="status" aria-label="Loading more" style={{ display: 'flex', justifyContent: 'center', padding: '20px', color: 'var(--text-secondary)' }}>
           <Loader2 size={22} className="animate-spin" aria-hidden="true" />
         </div>
+      )}
+
+      {!loading && failed && items.length > 0 && (
+        <ErrorState compact message={catalogErrorText("Couldn't load more titles. Check your connection.")} onRetry={() => loadNext()} />
       )}
 
       {!loading && items.length === 0 && (
