@@ -97,7 +97,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onPlayMedia, onSel
         onCancel={() => setConfirming(false)}
       />
 
-      <div style={{ padding: '16px 20px 8px 20px' }}>
+      <div className="seg-fit" style={{ padding: '16px 20px 8px 20px' }}>
         <div className="seg-track" role="tablist" aria-label="Library sections">
           <button onClick={() => { hapticLight(); setTab('history'); }} role="tab" id="lib-tab-history" aria-selected={tab === 'history'} aria-controls="lib-panel" className={`interactive seg-pill ${tab === 'history' ? 'active' : ''}`}>
             <Clock size={16} />
