@@ -813,4 +813,5 @@ button, [role="button"], [role="tab"] { -webkit-tap-highlight-color: transparent
 /* Title page: Free on YouTube */
 .detail-youtube { display: flex; flex-wrap: wrap; gap: 8px; }
 .detail-youtube-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: none; border-radius: var(--radius-md); color: var(--text-primary); font-size: 13px; font-weight: 700; }
+.detail-youtube > p { font-size: 12px; color: var(--text-muted); }
 .detail-youtube-btn small { font-weight: 500; color: var(--text-muted); }

@@ -87,12 +87,15 @@ await page.route(/www\.googleapis\.com\/youtube\/v3\//, r => {
   if (r.request().headers()['x-goog-api-key'] !== 'good-key') return json(400, { error: { message: 'API key not valid. Please pass a valid API key.' } });
   const channelId = 'UCyoXW-Dse7fURq30EWl_CUA';
   if (url.pathname.endsWith('/search')) { ytTitle = url.searchParams.get('q').replace(/ full movie$/, ''); return json(200, { items: [{ id: { videoId: 'aaaaaaaaaaa' }, snippet: { channelId } }] }); }
+  if (url.pathname.endsWith('/playlistItems')) return json(200, { items: [{ contentDetails: { videoId: 'bbbbbbbbbbb' } }] });
+  if (url.searchParams.get('id').startsWith('bbb')) return json(200, { items: [{ id: 'bbbbbbbbbbb', snippet: { channelId, title: 'Izzat Ki Roti (4K) Full Hindi Movie | Sunny Deol', publishedAt: '2026-12-01', thumbnails: { medium: { url: 'https://i.ytimg.com/vi/bbbbbbbbbbb/mqdefault.jpg' } } }, contentDetails: { duration: 'PT2H20M' }, status: { embeddable: true, privacyStatus: 'public' } }] });
   return json(200, { items: ytTitle ? [{ id: 'aaaaaaaaaaa', snippet: { channelId, title: `${ytTitle} | Hindi Dubbed Full Movie | ${list.slice(0, 4).map(c => `Actor ${c.id}`).join(', ')}` }, contentDetails: { duration: 'PT1H58M' }, status: { embeddable: true, privacyStatus: 'public' } }] : [] });
 });
 await page.route(/www\.youtube\.com\/embed\//, r => r.fulfill({ status: 200, contentType: 'text/html', body: '<body style="background:#222">YouTube player</body>' }));
 await page.route(/www\.youtube\.com\/iframe_api/, r => r.fulfill({ status: 200, contentType: 'text/javascript', body: `
   window.YT = { Player: function (el, o) { window.__yt = o.events; this.getCurrentTime = () => 600; this.getDuration = () => 7000; this.pauseVideo = () => { window.__ytPaused = true; }; setTimeout(() => o.events.onReady({}), 0); } };
   window.onYouTubeIframeAPIReady();` }));
+await page.route(/i\.ytimg\.com/, r => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
 await page.route(/image\.tmdb\.org/, r => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
 await page.route(/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/tags\//, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ body: RELEASE_NOTES }) }));
 await page.route(/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/latest/, r => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
@@ -181,6 +184,17 @@ await step('Settings: Default Quality offers 360p up to 4K and saves the pick', 
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('cinestream_preferences') || '{}').defaultQuality);
   if (saved !== '360p') throw new Error(`saved ${saved}`);
   await pane.getByRole('button', { name: 'Auto', exact: true }).first().click();
+});
+
+await step('Home shows new films from official YouTube channels, and one plays', async () => {
+  await goTab('Home');
+  const card = page.getByRole('button', { name: /^Play Izzat Ki Roti/ });
+  await card.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: 'smoke-shots/youtube-home.png' });
+  await card.click();
+  await page.locator('.yt-player iframe[src*="/embed/bbbbbbbbbbb"]').waitFor();
+  await page.getByRole('button', { name: 'Close player' }).click();
 });
 
 await step('search finds titles', async () => {

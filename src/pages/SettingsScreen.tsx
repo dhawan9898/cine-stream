@@ -21,7 +21,7 @@ import { NOT_INTERESTED_KEY } from '../services/suggestionPrefs.ts';
 import { SourceStatusList } from 'streamkit/ui/SourceStatusList.tsx';
 import { stateFromCounts, type SourceStatusRow } from 'streamkit/core/sourceStatus.ts';
 import { clearRecentProblems, recentProblems } from '../services/errorReporter.ts';
-import { getYouTubeKey, setYouTubeKey, testYouTubeKey } from '../services/youtubeFilms.ts';
+import { getYouTubeKey, setYouTubeKey } from '../services/youtubeKey.ts';
 import { ProviderHealthCheck } from '../components/ProviderHealthCheck.tsx';
 
 const THEMES: { id: Theme; label: string }[] = [
@@ -210,7 +210,7 @@ export const SettingsScreen: React.FC = () => {
   const testYouTube = async () => {
     setYouTubeKey(ytKey);
     setYtTesting(true);
-    setYtStatus(await testYouTubeKey());
+    setYtStatus(await (await import('../services/youtubeFilms.ts')).testYouTubeKey());
     setYtTesting(false);
   };
   const testJellyfin = async () => {
