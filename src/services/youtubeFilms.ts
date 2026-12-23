@@ -1,4 +1,7 @@
-// youtubeFilms.ts - Full films on official YouTube channels, looked up with the viewer's own API key.
+// youtubeFilms.ts - Full films on official YouTube channels.
+//
+// Two ways to find them. A list that comes with the app (youtubeFilmList.json, built by scripts/youtube-films.ts)
+// answers at once and needs no key. With the viewer's own API key, YouTube is searched as well.
 //
 // The key is entered in Settings > Sources and stays on this device: it has its own storage entry, outside the
 // preferences that backups and account sync copy. Without one nothing is asked. YouTube allows a key 100
@@ -38,6 +41,7 @@ export const OFFICIAL_CHANNELS: Record<string, { name: string; language: string 
   'UCQmxcMxjYcBM5Pel4qUW2hA': { name: 'Sony LIV Tamil', language: 'ta' },
   'UCHu48NlukyWGqjh3DUKcBmA': { name: 'Sony LIV Malayalam', language: 'ml' },
   'UCOQNJjhXwvAScuELTT_i7cQ': { name: 'Sony LIV', language: 'hi' },
+  'UCA5CrdjAOCpGrQLUYbsZR5w': { name: 'Amrutham Serial', language: 'te' },
   'UC5LRI8bTY8_CUY9jJWac0fQ': { name: 'Aditya Cinemalu', language: 'te' },
   'UCUKw8_dn_bmxdfdFlv0Xnhw': { name: 'Shemaroo Telugu', language: 'te' },
   'UCiJfiEg1FImWsVuEu0L8X6Q': { name: 'Geetha Arts', language: 'te' },
@@ -47,7 +51,49 @@ export const OFFICIAL_CHANNELS: Record<string, { name: string; language: string 
   'UCoy3dQzEdq1y2zMnT4pdj3Q': { name: 'SriBalajiMovies', language: 'te' },
   'UCx90XU2NsIhcc-XR3mlzv8A': { name: 'Rajshri Tamil', language: 'ta' },
   'UC8IHAQMuiJdY6ALuhG7iU8Q': { name: 'FilmRise Movies', language: 'en' },
-  'UCGBzBkV-MinlBvHBzZawfLQ': { name: 'Movie Central', language: 'en' }
+  'UCGBzBkV-MinlBvHBzZawfLQ': { name: 'Movie Central', language: 'en' },
+  // Film studios and archives whose own channel Wikidata names (2026-12-23).
+  'UCEK3tT7DcfWGWJpNEDBdWog': { name: 'Mosfilm', language: 'ru' },
+  'UCC2mTjSz2Hohl3zDBTCqF1Q': { name: 'Mosfilm for Children', language: 'ru' },
+  'UCO4955GoiqlIB0yyybBx6KQ': { name: 'Gorky Film Studio', language: 'ru' },
+  'UCak7m0ywMcCDUYDgqdNA7zA': { name: 'Sverdlovsk Film Studio', language: 'ru' },
+  'UC7FDlGcSUqeSZHh1LRMM1OQ': { name: 'Gosteleradiofond', language: 'ru' },
+  'UCiVZttFkdEwMi3QXpRqFTzQ': { name: 'Gosteleradiofond', language: 'ru' },
+  'UCGrvFudvfwDZD88BEzxh3Uw': { name: 'Gosteleradiofond', language: 'ru' },
+  'UCI0vmWwhBJL43NDhGyLiT4Q': { name: 'Gosfilmofond', language: 'ru' },
+  'UCHS2LM1n3f5cyL-ebgkqyLw': { name: 'Soyuzmultfilm', language: 'ru' },
+  'UCqkV9XN8eN32zED6oQ4rOSQ': { name: 'STV Film Company', language: 'ru' },
+  'UCB4BRxXp2TsMCe8kU29h3Qw': { name: 'Star Media', language: 'ru' },
+  'UCoSZkP0mVJd1S5GUGALzdnA': { name: 'Central Partnership', language: 'ru' },
+  'UCK3AJaBVixx5BvCPLI2Ho9g': { name: 'Russian World Studios', language: 'ru' },
+  'UC4NbKSNLUi9C1h-eA3xwRCw': { name: 'Belarusfilm', language: 'ru' },
+  'UCxh_TkSralaVxmsLNYCXeoQ': { name: 'Odesa Film Studio', language: 'ru' },
+  'UCa4grme_V_sz4c2P5B-hAIw': { name: 'Film.UA', language: 'uk' },
+  'UC3JWIAd7Yuanzzfv0WSB84Q': { name: 'Kazakhfilm', language: 'kk' },
+  'UCRHoFkwx_6WG4hGU6_aPysQ': { name: 'Kyrgyzfilm', language: 'ky' },
+  'UCqtTk35tEY4EyJGq7bOUGEQ': { name: 'Azerbaijanfilm', language: 'az' },
+  'UCZWkcTIGDg5gHyafm2M4Pig': { name: 'Uzbekfilm', language: 'uz' },
+  'UCUX_iQoFXw2nYzIuuYdeWhg': { name: 'Erler Film', language: 'tr' },
+  'UCUALYmnkEmx8vlxIbpr2gmw': { name: 'Arzu Film', language: 'tr' },
+  'UChpw5ERAQlYT7-BV2F9iqTQ': { name: 'Murat Film', language: 'tr' },
+  'UCgcwys292hCdcN6uyH-UkoA': { name: 'Erman Film', language: 'tr' },
+  'UCgF8mYTQP6kYDkK89fQulvA': { name: 'Melek Film', language: 'tr' },
+  'UCtbc8Bi35mw-CskmPL9u6JA': { name: 'Uzman Film', language: 'tr' },
+  'UCcpY8WNM1xHPb8t2rjjZmwg': { name: 'Avşar Film', language: 'tr' },
+  'UCSzPuEDRxG-pRCoM3xA0Xig': { name: 'Topkapı Film', language: 'tr' },
+  'UCq2sXHHjY9AYkxN93SWtzMQ': { name: 'Lav Film', language: 'tr' },
+  'UCTGhA386sDm1QoGBUHGyGyA': { name: 'Şeref Film', language: 'tr' },
+  'UC0Zt2kC0a6IODs2NL9NUqIw': { name: 'Burç Film', language: 'tr' },
+  'UCGkHFrwE8KEuOHPVsIOskAg': { name: 'Netzkino', language: 'de' },
+  'UCpQPK7GybEu20M45BQwPG7w': { name: 'Cinepub', language: 'ro' },
+  'UCK5nqdvIHtjGEsCSR_eN4fQ': { name: 'Istituto Luce', language: 'it' },
+  'UCeihXBww7ckKsKDF3JX13gA': { name: 'National Film Board of Canada', language: 'en' },
+  'UC9dGqMAPJRpA7M0oSdgtQgg': { name: 'British Film Institute', language: 'en' },
+  'UCy6sWF4taso5GtrfDGhwpBA': { name: 'Eye Filmmuseum', language: 'nl' },
+  'UCKwx-Ugwnha7SvfyiHBV9iQ': { name: 'UCLA Film & Television Archive', language: 'en' },
+  'UCz75RVbH8q2jdBJ4SnwuZZQ': { name: 'Blender Studio', language: 'en' },
+  'UCpHaAKu74UHvcYCi2g_PvBQ': { name: 'Shout! Studios', language: 'en' },
+  'UCTi-irCm6xVzft7gh9ltRNQ': { name: 'Rapi Films', language: 'id' }
 };
 
 export interface YouTubeFilm {
@@ -77,11 +123,12 @@ class YouTubeApiError extends Error {
 
 let pausedUntil = 0;
 let pausedFor = '';
+export const pausedReason = (): string => pausedFor;
 /** The key that was refused: another one is tried at once. */
 let pausedKey = '';
 
-const isPaused = (key: string) => key === pausedKey && Date.now() < pausedUntil;
-function pause(e: unknown): string {
+export const isPaused = (key: string) => key === pausedKey && Date.now() < pausedUntil;
+export function pause(e: unknown): string {
   const message = (e as Error).message;
   if (e instanceof YouTubeApiError && e.stop) { pausedUntil = Date.now() + PAUSE_MS; pausedFor = message; pausedKey = getYouTubeKey(); }
   console.warn('[youtubeFilms]', message);
@@ -96,7 +143,7 @@ function explain(status: number, body: string): YouTubeApiError {
   return new YouTubeApiError(`YouTube answered with an error (${status}). Try again later.`, false);
 }
 
-async function api<T>(path: string, params: Record<string, string>, key: string): Promise<T> {
+export async function api<T>(path: string, params: Record<string, string>, key: string): Promise<T> {
   let res: Response;
   try {
     // The key goes in a header, so it is in no address that could end up in a log.
@@ -118,7 +165,7 @@ export async function testYouTubeKey(key = getYouTubeKey()): Promise<{ ok: boole
 }
 
 interface SearchItem { id?: { videoId?: string } }
-interface VideoItem {
+export interface VideoItem {
   id: string;
   snippet: { title: string; description?: string; channelId: string; channelTitle?: string; liveBroadcastContent?: string };
   contentDetails?: { duration?: string; licensedContent?: boolean; regionRestriction?: { allowed?: string[]; blocked?: string[] } };
@@ -131,13 +178,18 @@ export function minutesOf(iso = ''): number {
   return m ? Math.round(Number(m[1] ?? 0) * 1440 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) + Number(m[4] ?? 0) / 60) : 0;
 }
 
+/** Public, may be embedded, and not blocked in `region`. */
+export function playsHere(v: VideoItem, region: string): boolean {
+  const where = v.contentDetails?.regionRestriction;
+  return !!v.status?.embeddable && v.status.privacyStatus === 'public' && (v.snippet.liveBroadcastContent ?? 'none') === 'none'
+    && (!where?.allowed || where.allowed.includes(region)) && !where?.blocked?.includes(region);
+}
+
 /** A full film uploaded by its rights holder that may be embedded and plays in `region`; null for anything else. `listed`: on one of the channels above. */
 function officialFilm(v: VideoItem, region: string, originalLanguage = ''): { upload: Upload; film: YouTubeFilm; listed: boolean } | null {
   const known = OFFICIAL_CHANNELS[v.snippet.channelId];
   const channel = known ?? (v.contentDetails?.licensedContent === true ? { name: v.snippet.channelTitle ?? 'Rights holder', language: originalLanguage } : undefined);
-  const where = v.contentDetails?.regionRestriction;
-  if (!channel || !v.status?.embeddable || v.status.privacyStatus !== 'public' || (v.snippet.liveBroadcastContent ?? 'none') !== 'none') return null;
-  if ((where?.allowed && !where.allowed.includes(region)) || where?.blocked?.includes(region)) return null;
+  if (!channel || !playsHere(v, region)) return null;
   const upload: Upload = { videoId: v.id, title: v.snippet.title, description: v.snippet.description ?? '', minutes: minutesOf(v.contentDetails?.duration) };
   if (!looksLikeFullFilm(upload)) return null;
   return { upload, listed: !!known, film: { videoId: v.id, language: uploadLanguage(upload.title, channel.language), minutes: upload.minutes, channel: channel.name } };
@@ -172,7 +224,23 @@ async function search(film: Film, region: string, originalLanguage: string | und
 /** `problem`: why YouTube could not be asked, for the viewer. */
 export interface YouTubeResult { films: YouTubeFilm[]; problem?: string }
 
-/** Official uploads of a film that play in `region`; null without a key. */
+type FilmList = Record<string, Array<[video: string, language: string, minutes: number, channel: string]> | undefined>;
+
+/** The film's uploads on the list that comes with the app, in its own language first. Needs no key and no request. */
+export async function listedYouTubeFilms(id: number, originalLanguage?: string): Promise<YouTubeFilm[]> {
+  const list = (await import('./youtubeFilmList.json', { with: { type: 'json' } })).default as unknown as FilmList;
+  return (list[String(id)] ?? []).map(([videoId, language, minutes, channel]) => ({ videoId, language, minutes, channel }))
+    .sort((a, b) => Number(b.language === originalLanguage) - Number(a.language === originalLanguage));
+}
+
+/** What the search found, then the listed uploads it does not have. */
+export function withListed(result: YouTubeResult | null, listed: YouTubeFilm[]): YouTubeResult | null {
+  if (!listed.length) return result;
+  const found = result?.films ?? [];
+  return { films: [...found, ...listed.filter(l => !found.some(f => f.videoId === l.videoId))] };
+}
+
+/** Official uploads of a film that play in `region`, from a search; null without a key. */
 export async function findYouTubeFilms(film: Film, region: string, originalLanguage?: string): Promise<YouTubeResult | null> {
   const key = getYouTubeKey();
   if (!key || !film.titles[0]) return null;
