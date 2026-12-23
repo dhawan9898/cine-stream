@@ -13,6 +13,7 @@ import {
   hasTmdbKey
 } from '../services/tmdb.ts';
 import { episodeWatchState, getEpisodeProgress, getWatchHistory, isBookmarked, isEpisodeFinished, subscribeLibraryChanges, toggleBookmark, type EpisodeProgress, type WatchHistoryItem } from '../services/historyService.ts';
+import { episodeAfter } from '../services/nextEpisode.ts';
 import { Capacitor } from '@capacitor/core';
 import { getUserPreferences } from '../services/historyService.ts';
 import { Ambient } from 'streamkit/ui/Ambient.tsx';
@@ -84,6 +85,20 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
     setHistory(findHistory(media));
     setProgress(getEpisodeProgress(media.id));
   }), [media]);
+
+  // What follows a finished episode: the next one, or the start of the next season.
+  const [following, setFollowing] = useState<{ after: string; episode?: EpisodeItem } | null>(null);
+  const watchedSeason = history?.season ?? 1;
+  const watchedEpisode = history?.episode ?? 1;
+  const watchedToEnd = isSeries && !!history && isEpisodeFinished(history);
+  useEffect(() => {
+    if (!watchedToEnd) return;
+    let cancelled = false;
+    episodeAfter(media.id, watchedSeason, watchedEpisode)
+      .then(ep => { if (!cancelled) setFollowing({ after: `${watchedSeason}|${watchedEpisode}`, episode: ep }); })
+      .catch(() => { /* offline: Play offers the watched episode again */ });
+    return () => { cancelled = true; };
+  }, [media.id, watchedToEnd, watchedSeason, watchedEpisode]);
 
   // Resume on the season the viewer was last in.
   useEffect(() => {
@@ -188,9 +203,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   // A finished last-watched episode means "up next" is the following one,
   // not a resume into its end credits.
   const finished = !!history && isEpisodeFinished(history);
-  const upNext = isSeries && finished && history?.season === season
-    ? episodes.find(e => e.seasonNumber === season && e.episodeNumber === (history.episode ?? 1) + 1)
-    : undefined;
+  const upNext = isSeries && finished && following?.after === `${watchedSeason}|${watchedEpisode}` ? following.episode : undefined;
 
   const playLabel = upNext
     ? `Play S${upNext.seasonNumber}:E${upNext.episodeNumber}`
@@ -205,7 +218,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const handlePlay = () => {
     if (isSeries) {
       if (upNext) {
-        onPlay(media, upNext.seasonNumber, upNext.episodeNumber, episodes);
+        onPlay(media, upNext.seasonNumber, upNext.episodeNumber, upNext.seasonNumber === season ? episodes : []);
         return;
       }
       const s = history?.season ?? 1;

@@ -139,9 +139,82 @@ async function run(language, expectAudio) {
   return checks.every(Boolean);
 }
 
+// A series with two seasons of two episodes: what plays after a season ends, and after a finished episode.
+async function runSeries() {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+  const page = await (await browser.newContext({ viewport: { width: 900, height: 600 } })).newPage();
+  page.setDefaultTimeout(15_000);
+  const show = { id: 2000, name: 'Show', poster_path: '/p.jpg', backdrop_path: '/b.jpg', overview: 'Overview', first_air_date: '2020-01-01', vote_average: 7.5, genre_ids: [18], media_type: 'tv', original_language: 'en' };
+  const played = [];
+  await page.route(/^https?:\/\/(?!localhost)/, r => r.abort());
+  await page.route(/api\.themoviedb\.org/, r => {
+    const p = new URL(r.request().url()).pathname.replace(/^\/3/, '');
+    const season = Number(p.match(/^\/tv\/2000\/season\/(\d+)$/)?.[1]);
+    const body = season ? { episodes: [1, 2].map(n => ({ id: season * 10 + n, episode_number: n, season_number: season, name: `S${season} part ${n}`, overview: '', air_date: '2020-01-01' })) }
+      : p === '/tv/2000' ? { ...show, genres: [], number_of_seasons: 2, seasons: [1, 2].map(n => ({ id: n, season_number: n, name: `Season ${n}`, episode_count: 2, air_date: '2020-01-01' })), credits: { cast: [] }, videos: { results: [] }, recommendations: { results: [] }, similar: { results: [] }, external_ids: {} }
+      : { page: 1, total_pages: 1, total_results: 1, results: [show], genres: [] };
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.route(/image\.tmdb\.org/, r => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
+  await page.route(/^http:\/\/jf\.test\//, async r => {
+    const u = new URL(r.request().url());
+    const json = body => r.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
+    if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: CORS });
+    if (u.pathname === '/Items') return json({ Items: [{ Id: 's1', Name: 'Show', Type: 'Series', ProductionYear: 2020, ProviderIds: { Tmdb: '2000' } }] });
+    if (u.pathname === '/Shows/s1/Episodes') {
+      const s = Number(u.searchParams.get('season'));
+      return json({ Items: [1, 2].map(n => ({ Id: `s${s}e${n}`, Name: `Part ${n}`, Type: 'Episode', IndexNumber: n, ParentIndexNumber: s, MediaSources: [{ Id: 'ms1', Container: 'mkv' }] })) });
+    }
+    const [, id, file] = u.pathname.match(/^\/Videos\/(s\de\d)\/([\w.]+)$/) ?? [];
+    if (!file) return r.fulfill({ status: 404, headers: CORS });
+    if (/^v\d+_/.test(file) && played.at(-1) !== id) played.push(id);
+    return r.fulfill({ status: 200, headers: CORS, contentType: file.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t', body: await readFile(join(FIX, file)) });
+  });
+  const checks = [];
+  const check = (name, ok, detail = '') => { checks.push(ok); console.log(`${ok ? 'ok  ' : 'FAIL'}  [series] ${name}${detail ? `  (${detail})` : ''}`); };
+  const playing = (id, timeout = 25_000) => page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 2; }, null, { timeout })
+    .then(async () => { for (let i = 0; i < timeout / 250 && played.at(-1) !== id; i++) await page.waitForTimeout(250); return played.at(-1) === id; }).catch(() => false);
+
+  await page.goto(origin);
+  const watched = () => page.evaluate(() => {
+    localStorage.setItem('cinestream_preferences', JSON.stringify({ jellyfinUrl: 'http://jf.test', jellyfinApiKey: 'k', preloadStreams: false, autoplayNext: true }));
+    localStorage.setItem('cinestream_watch_history', JSON.stringify([{ id: 2000, type: 'tv', title: 'Show', poster: '', backdrop: '', season: 1, episode: 2, progressPercent: 100, positionMs: 12_000, durationMs: 12_000, lastWatchedAt: Date.now() }]));
+  });
+  const openLibrary = async () => { await page.reload(); await page.getByRole('button', { name: 'Library' }).or(page.getByRole('tab', { name: 'Library' })).first().click(); };
+
+  // Library: a finished season finale goes on to the next season.
+  await watched();
+  await openLibrary();
+  await page.locator('.history-row').click();
+  check('Library goes from a finished finale to the next season', await playing('s2e1'), played.join(', '));
+
+  // The title page offers the same.
+  await watched();
+  await page.reload();
+  await page.getByText('Info', { exact: true }).first().click();
+  const label = await page.getByText('Play S2:E1').first().waitFor().then(() => 'Play S2:E1', () => page.getByText(/^(Play|Resume|Rewatch)/).last().textContent());
+  check('the title page offers the next season, not Rewatch', label === 'Play S2:E1', label);
+
+  // Autoplay, from the first episode of season 1 (the test clip is too short to resume in the middle).
+  await page.goto('about:blank');
+  await page.goto(origin);
+  await page.evaluate(() => { localStorage.removeItem('cinestream_watch_history'); localStorage.removeItem('cinestream_episode_log'); });
+  await page.reload();
+  await page.getByText('Info', { exact: true }).first().click();
+  played.length = 0;
+  await page.getByText('Play S1:E1').first().click();
+  await playing('s2e1', 50_000);
+  check('autoplay goes through the season and into the next one', played.join(', ') === 's1e1, s1e2, s2e1', played.join(', '));
+  await page.waitForTimeout(6000);
+  const last = await page.evaluate(() => JSON.parse(localStorage.getItem('cinestream_watch_history'))[0]);
+  check('history follows', last.season === 2 && last.episode === 1, `S${last.season} E${last.episode}`);
+  await browser.close();
+  return checks.every(Boolean);
+}
+
 await mkdir('playback-shots', { recursive: true });
 // Telugu film -> Telugu; Hollywood -> English; Hindi film -> Telugu (Auto: Telugu for Indian titles).
-const results = [await run('te', 'Telugu'), await run('en', 'English'), await run('hi', 'Telugu')];
+const results = [await run('te', 'Telugu'), await run('en', 'English'), await run('hi', 'Telugu'), await runSeries()];
 server.close();
 console.log(results.every(Boolean) ? '\nAll playback checks passed' : '\nPlayback checks FAILED');
 process.exit(results.every(Boolean) ? 0 : 1);

@@ -1335,6 +1335,11 @@ public class ExoPlayerActivity extends AppCompatActivity {
     // Next episode / audio switch / episode pick: JS re-resolves the stream
     // and hands it back via onNewIntent - stay open, show the spinner.
     private void enterLoading(String newEpisodeNumber, String newMode) {
+        enterLoading(newEpisodeNumber, newMode, null);
+    }
+
+    // `newSeason` is only given when the episode is in another season.
+    private void enterLoading(String newEpisodeNumber, String newMode, String newSeason) {
         reloadAttemptedKey = null;
         reloadCount = 0;
         pendingResumeMs = -1;
@@ -1342,6 +1347,12 @@ public class ExoPlayerActivity extends AppCompatActivity {
         reportProgressNow();
         if (newEpisodeNumber != null) episodeNumber = newEpisodeNumber;
         if (newMode != null) currentMode = newMode;
+        if (newSeason != null) {
+            // This season's list says nothing about the next one; the app sends that with the stream.
+            seasonPrefix = newSeason;
+            episodeOptions.clear();
+            btnEpisodes.setVisibility(View.GONE);
+        }
         applyEpisodeLabel("");
         btnNextEp.setVisibility(nextEpisodeNumber() != null ? View.VISIBLE : View.GONE);
         showLoadingState();
@@ -1401,7 +1412,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
             final String title = animeTitle;
             final long resumeAt = Math.max(0L, lastKnownPositionMs);
             showLoadingState();
-            if (!ExoPlayerPlugin.notifyReloadRequested(title, number, mode, resumeAt)) {
+            if (!ExoPlayerPlugin.notifyReloadRequested(title, seasonPrefix, number, mode, resumeAt)) {
                 finish(); // the app is not listening any more: nothing to retry with
             }
         });
@@ -2808,12 +2819,16 @@ public class ExoPlayerActivity extends AppCompatActivity {
             Log.w(TAG, "No next episode found for E" + episodeNumber);
             return;
         }
+        final String newSeason = onLastEpisode() ? nextSeasonPrefix : null;
 
         // Prefetched stream for exactly this transition: start it right here,
         // without a round trip through JavaScript (see setNextEpisode).
         Intent prefetched = prefetchedNextIntent;
         if (prefetched != null && next != null
-                && android.os.SystemClock.elapsedRealtime() - prefetchedAtMs < PREFETCH_MAX_AGE_MS
+                // A link goes stale, a downloaded file does not.
+                && (prefetched.getBooleanExtra("offline", false)
+                        || android.os.SystemClock.elapsedRealtime() - prefetchedAtMs < PREFETCH_MAX_AGE_MS)
+                && sameOrAbsent(prefetched.getStringExtra("seasonPrefix"), newSeason != null ? newSeason : seasonPrefix)
                 && episodeNumber != null && episodeNumber.equals(prefetchedAfterEpisode)
                 && currentMode != null && currentMode.equals(prefetchedMode)
                 && next.equals(prefetched.getStringExtra("episode"))) {
@@ -2823,9 +2838,10 @@ public class ExoPlayerActivity extends AppCompatActivity {
             reloadCount = 0;
             Intent intent = new Intent(prefetched);
             intent.removeExtra("startPositionMs");
-            intent.removeExtra("episodes"); // keep the list already loaded
+            if (newSeason == null) intent.removeExtra("episodes"); // keep the list already loaded
+            else if (!intent.hasExtra("episodes") || intent.getStringExtra("episodes") == null) intent.putExtra("episodes", "[]");
             Log.i(TAG, "Starting prefetched E" + next);
-            ExoPlayerPlugin.notifyNextEpisodeStarted(animeTitle, next, currentMode, intent.getStringExtra("url"));
+            ExoPlayerPlugin.notifyNextEpisodeStarted(animeTitle, intent.getStringExtra("seasonPrefix"), next, currentMode, intent.getStringExtra("url"));
             setIntent(intent);
             loadFromIntent(intent);
             return;
@@ -2834,11 +2850,12 @@ public class ExoPlayerActivity extends AppCompatActivity {
         prefetchedNextIntent = null;
         final String previous = episodeNumber;
         final String title = animeTitle;
-        enterLoading(next, null);
+        final String previousSeason = seasonPrefix;
+        enterLoading(next, null, newSeason);
         // Resolved right here (usually warm from the prefetch); the app is
         // only asked when that fails.
         resolveNatively(next, currentMode, 0, false, true,
-                () -> ExoPlayerPlugin.notifyNextEpisodeRequested(title, previous));
+                () -> ExoPlayerPlugin.notifyNextEpisodeRequested(title, previousSeason, previous));
     }
 
     // Gives up on the current server and has the app look the episode up again on another one (the
@@ -2862,7 +2879,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         pendingResumeEpisode = number;
         resolveNatively(number, mode, resumeAt, true, false, () -> {
             // Native lookup failed: ask the app once; if it is not there either, give up.
-            if (ExoPlayerPlugin.notifyReloadRequested(title, number, mode, resumeAt)) {
+            if (ExoPlayerPlugin.notifyReloadRequested(title, seasonPrefix, number, mode, resumeAt)) {
                 noteReload(number + "|" + mode);
             } else {
                 giveUp.run();
@@ -3263,7 +3280,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
                         releasePlayer();
                         errorOverlay.setVisibility(View.GONE);
                         showLoadingState();
-                        if (ExoPlayerPlugin.notifyReloadRequested(title, number, mode, resumeAt)) {
+                        if (ExoPlayerPlugin.notifyReloadRequested(title, seasonPrefix, number, mode, resumeAt)) {
                             noteReload(reloadKey);
                             return;
                         }
@@ -3598,7 +3615,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         long now = android.os.SystemClock.elapsedRealtime();
         if (now - lastProgressReportRealtimeMs < PROGRESS_REPORT_INTERVAL_MS) return;
         lastProgressReportRealtimeMs = now;
-        ExoPlayerPlugin.notifyProgressUpdate(animeTitle, episodeNumber, currentMode, position, duration);
+        ExoPlayerPlugin.notifyProgressUpdate(animeTitle, seasonPrefix, episodeNumber, currentMode, position, duration);
     }
 
     private void reportProgressNow() {
@@ -3607,7 +3624,7 @@ public class ExoPlayerActivity extends AppCompatActivity {
         long position = Math.max(player.getCurrentPosition(), 0);
         if (duration <= 0) return;
         lastProgressReportRealtimeMs = android.os.SystemClock.elapsedRealtime();
-        ExoPlayerPlugin.notifyProgressUpdate(animeTitle, episodeNumber, currentMode, position, duration);
+        ExoPlayerPlugin.notifyProgressUpdate(animeTitle, seasonPrefix, episodeNumber, currentMode, position, duration);
     }
 
     // Netflix post-play: once the credits start (or, without an outro
@@ -3649,7 +3666,32 @@ public class ExoPlayerActivity extends AppCompatActivity {
         for (int i = 0; i < episodeOptions.size() - 1; i++) {
             if (episodeNumbersMatch(episodeOptions.get(i).number, episodeNumber)) return episodeOptions.get(i + 1).number;
         }
-        return null;
+        return onLastEpisode() ? nextSeasonEpisode : null;
+    }
+
+    // What follows a season (see ExoPlayerPlugin.setNextSeason), and the show and season it follows.
+    // Static, because the app can know it before the player's window exists. Main thread only.
+    private static String nextSeasonShow;
+    private static String nextSeasonAfter;
+    private static String nextSeasonPrefix;
+    private static String nextSeasonEpisode;
+
+    static void setNextSeason(String show, String after, String prefix, String episode) {
+        nextSeasonShow = show;
+        nextSeasonAfter = after;
+        nextSeasonPrefix = prefix;
+        nextSeasonEpisode = episode;
+        ExoPlayerActivity open = current();
+        if (open != null && open.btnNextEp != null) {
+            open.btnNextEp.setVisibility(open.nextEpisodeNumber() != null ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    // On the last episode of a season that has another one after it.
+    private boolean onLastEpisode() {
+        return nextSeasonAfter != null && nextSeasonAfter.equals(seasonPrefix) && nextSeasonShow.equals(animeTitle)
+                && !episodeOptions.isEmpty()
+                && episodeNumbersMatch(episodeOptions.get(episodeOptions.size() - 1).number, episodeNumber);
     }
 
     // "12:03 / 23:16": how far in, and how long the whole is.
@@ -4383,6 +4425,8 @@ public class ExoPlayerActivity extends AppCompatActivity {
                 try { unregisterReceiver(pipReceiver); } catch (IllegalArgumentException ignored) { }
                 pipReceiver = null;
             }
+            // Skip and Next Episode live in here; it was hidden for the small window.
+            postPlayContainer.setVisibility(View.VISIBLE);
             if (!activityStopped) setControlsVisible(true);
         }
     }

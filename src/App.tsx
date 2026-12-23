@@ -9,7 +9,8 @@ import { ErrorBoundary, ScreenBoundary } from 'streamkit/ui/ErrorBoundary.tsx';
 import { Dock, type DockTab } from 'streamkit/ui/Dock.tsx';
 import type { MediaItem, EpisodeItem } from './services/tmdb.ts';
 import type { BrowseSource } from './services/browseSources.ts';
-import { getMediaWatchHistory, getWatchHistory, setPlaybackActive } from './services/historyService.ts';
+import { getMediaWatchHistory, getWatchHistory, isEpisodeFinished, setPlaybackActive } from './services/historyService.ts';
+import { episodeAfter } from './services/nextEpisode.ts';
 import { getSavedTheme, applyTheme } from './services/themeService.ts';
 import { handleLayerBack } from 'streamkit/core/backStack.ts';
 import { useTvNavigation } from './services/tvNavigationService.ts';
@@ -66,6 +67,8 @@ interface ActivePlayerState {
 
 // Matches --dur-leave in stage.css.
 const LEAVE_MS = 240;
+// How long playing a finished episode waits to learn which one follows it.
+const NEXT_EPISODE_WAIT_MS = 2500;
 let layerSeq = 0;
 
 export const App: React.FC = () => {
@@ -187,7 +190,11 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('popstate', onPopState);
   }, [dropLayers]);
 
+  // Bumped by everything the viewer opens: a Play still working out its episode then gives way.
+  const resumeRef = useRef(0);
+
   const pushLayer = useCallback((layer: NewLayer, rect?: DOMRect) => {
+    resumeRef.current++;
     const next: Layer = { ...layer, id: `layer-${++layerSeq}`, shared: !!rect };
     if (rect && layer.kind === 'detail') startSharedTransition(rect, { poster: layer.media.poster, banner: layer.media.backdrop }, next.id);
     rememberFocus(next.id);
@@ -221,6 +228,7 @@ export const App: React.FC = () => {
   }, [dropLayers]);
 
   const switchTab = useCallback((next: Tab) => {
+    resumeRef.current++;
     dropLayers(0);
     // The new screen comes in from the side its tab is on.
     setTabDir(Math.sign(TABS.findIndex(t => t.id === next) - TABS.findIndex(t => t.id === tabRef.current)));
@@ -234,6 +242,7 @@ export const App: React.FC = () => {
     episode?: number,
     episodeList: EpisodeItem[] = []
   ) => {
+    resumeRef.current++;
     let resolvedSeason = season ?? 1;
     let resolvedEpisode = episode ?? 1;
     if (media.mediaType === 'tv' && season === undefined && episode === undefined) {
@@ -246,6 +255,24 @@ export const App: React.FC = () => {
     setActivePlayer({ media, season: resolvedSeason, episode: resolvedEpisode, episodeList });
     window.history.pushState({ screen: 'player', id: media.id }, '');
   }, []);
+
+  // Play from a list (Library, a preview, the big card on Home): carry on where the viewer was. After a
+  // finished episode that is the next one; the same one plays again only when nothing follows it.
+  const handleResumeMedia = useCallback(async (media: MediaItem, season?: number, episode?: number) => {
+    const request = ++resumeRef.current;
+    const saved = media.mediaType === 'tv' ? getMediaWatchHistory(media.id, 'tv') : undefined;
+    const s = season ?? saved?.season ?? 1;
+    const e = episode ?? saved?.episode ?? 1;
+    if (saved && (saved.season ?? 1) === s && (saved.episode ?? 1) === e && isEpisodeFinished(saved)) {
+      const next = await Promise.race([
+        episodeAfter(media.id, s, e).catch(() => undefined),
+        new Promise<undefined>(resolve => { window.setTimeout(resolve, NEXT_EPISODE_WAIT_MS); })
+      ]);
+      if (request !== resumeRef.current) return; // something else was opened meanwhile
+      if (next) { handlePlayMedia(media, next.seasonNumber, next.episodeNumber); return; }
+    }
+    handlePlayMedia(media, season, episode);
+  }, [handlePlayMedia]);
 
   // Library > Downloads: play the saved copy (VideoPlayer finds it by title/season/episode).
   const handlePlayDownload = useCallback((rec: DownloadRecord) => {
@@ -369,7 +396,7 @@ export const App: React.FC = () => {
           {pane('home', (
             <HomeScreen
               onSelectMedia={openDetails}
-              onPlayMedia={handlePlayMedia}
+              onPlayMedia={handleResumeMedia}
               onOpenSource={openSource}
               paused={covered || tab !== 'home'}
             />
@@ -381,7 +408,7 @@ export const App: React.FC = () => {
               onSelectMedia={openDetails}
             />
           ))}
-          {pane('library', <LibraryScreen onPlayMedia={handlePlayMedia} onSelectMedia={openDetails} onPlayDownload={handlePlayDownload} onBrowse={() => switchTab('home')} />)}
+          {pane('library', <LibraryScreen onPlayMedia={handleResumeMedia} onSelectMedia={openDetails} onPlayDownload={handlePlayDownload} onBrowse={() => switchTab('home')} />)}
           {pane('settings', <SettingsScreen />)}
 
           <Suspense fallback={null}>
@@ -391,7 +418,7 @@ export const App: React.FC = () => {
           <PosterFlight />
           {preview && (
             <Suspense fallback={null}>
-            <QuickPreview media={preview} onClose={closePreview} onPlay={m => handlePlayMedia(m)} onOpenDetails={m => openDetails(m)} />
+            <QuickPreview media={preview} onClose={closePreview} onPlay={m => void handleResumeMedia(m)} onOpenDetails={m => openDetails(m)} />
             </Suspense>
           )}
         </main>
