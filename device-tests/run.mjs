@@ -1815,6 +1815,48 @@ async function releaseChecks() {
     return seen.join('; ');
   });
 
+  // The same download played with and without its other qualities, to see what the player reaches for offline.
+  await step('offline.4', 'saved videos play with no network: one quality, several qualities, and a plain file', async () => {
+    uninstall();
+    adb(['install', 'apks/current.apk']);
+    allowNotices();
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
+    const items = [['one-quality HLS', 'device-test-one', 'http://10.0.2.2:8000/360/index.m3u8'],
+      ['several-quality HLS', 'device-test-many', 'http://10.0.2.2:8000/master.m3u8'], ['MP4 file', 'device-test-mp4', 'http://10.0.2.2:8000/clip.mp4']];
+    const list = () => page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000);
+    for (const [, id, url] of items) await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.start({ id: '${id}', url: '${url}', maxHeight: 720, subtitles: [] }).then(() => true)`, 60_000);
+    let done = [];
+    for (let i = 0; i < 40 && done.filter(d => d.state === 'completed').length < items.length; i++) { await sleep(3000); done = await list(); }
+    const states = done.map(d => `${d.id} ${d.state} ${Math.round(d.percent)}%`).join(', ');
+    offline(true);
+    const results = [];
+    try {
+      await sleep(8000);
+      for (const [label, , url] of items) {
+        let outcome = 'plays';
+        try {
+          await playClip('clip.mp4', { url, offline: true });
+          await waitForPlayback(40_000);
+          await positionAdvances(6);
+        } catch {
+          outcome = 'does not play';
+          shot(`offline-${label.replace(/\W+/g, '-')}`);
+        }
+        await closePlayer().catch(() => undefined);
+        await attach();
+        results.push(`${label}: ${outcome}`);
+      }
+    } finally {
+      offline(false);
+      await sleep(8000);
+    }
+    const report = `${results.join('; ')} (downloads before going offline: ${states})`;
+    if (results.some(r => r.includes('does not'))) throw new Error(report);
+    return report;
+  });
+
   await step('update.5', `${target.previous} offers ${target.version} as an update`, async () => {
     uninstall();
     adb(['install', 'apks/previous.apk']);
