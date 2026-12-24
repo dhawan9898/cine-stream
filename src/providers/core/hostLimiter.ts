@@ -42,8 +42,17 @@ export class HostRateLimiter {
 
   /** Sets the budget for a host (from a provider manifest or the remote config). */
   configure(host: string, limit: HostLimit): void {
-    this.limits.set(host.toLowerCase(), limit);
-    this.buckets.delete(host.toLowerCase());
+    const key = host.toLowerCase();
+    this.limits.set(key, limit);
+    const existing = this.buckets.get(key);
+    if (existing) {
+      const t = this.now();
+      const refilled = Math.min(existing.burst, existing.tokens + ((t - existing.last) / 1000) * existing.rps);
+      existing.rps = limit.rps;
+      existing.burst = limit.burst;
+      existing.last = t;
+      existing.tokens = t < existing.closedUntil ? 0 : Math.min(limit.burst, refilled);
+    }
   }
 
   private bucket(host: string): Bucket {
@@ -65,7 +74,7 @@ export class HostRateLimiter {
     if (!host) return;
     let waited = 0;
     for (;;) {
-      if (opts.signal?.aborted) throw new Error('Request aborted');
+      if (opts.signal?.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError' });
       const b = this.bucket(host);
       if (this.now() < b.closedUntil) throw new RateLimitedError(host, 'closed');
       // Background requests leave at least half the budget to the user's own.
@@ -84,7 +93,10 @@ export class HostRateLimiter {
   penalize(url: string, retryAfterMs?: number): void {
     const host = hostOf(url);
     if (!host) return;
-    const ms = Math.min(MAX_PENALTY_MS, retryAfterMs && retryAfterMs > 0 ? retryAfterMs : DEFAULT_PENALTY_MS);
+    const ms = Math.min(
+      MAX_PENALTY_MS,
+      retryAfterMs !== undefined && Number.isFinite(retryAfterMs) ? Math.max(0, retryAfterMs) : DEFAULT_PENALTY_MS
+    );
     const b = this.bucket(host);
     b.closedUntil = Math.max(b.closedUntil, this.now() + ms);
     b.tokens = 0;
@@ -104,10 +116,11 @@ export class HostRateLimiter {
 
 /** Reads a Retry-After header (seconds or an HTTP date) as ms. */
 export function retryAfterMs(value: string | null | undefined, now = Date.now()): number | undefined {
-  if (!value) return undefined;
-  const secs = Number(value);
-  if (Number.isFinite(secs)) return secs * 1000;
-  const at = Date.parse(value);
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  const secs = Number(trimmed);
+  if (Number.isFinite(secs)) return Math.max(0, secs * 1000);
+  const at = Date.parse(trimmed);
   return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
 

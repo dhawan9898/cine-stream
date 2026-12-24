@@ -20,12 +20,16 @@ const ISO3: Record<string, string> = {
 export function languageName(value: string | undefined | null): string | undefined {
   const v = (value ?? '').trim().toLowerCase();
   if (!v) return undefined;
-  const code = v.split(/[-_]/)[0];
+  const code = v.split(/[-_\s]+/)[0];
   if (LANGUAGE_NAMES[code]) return LANGUAGE_NAMES[code];
   if (ISO3[code]) return ISO3[code];
-  const word = v.match(/^[a-z]+/)?.[0] ?? '';
-  const name = word ? word[0].toUpperCase() + word.slice(1) : '';
-  return NAME_SET.has(name) ? name : undefined;
+  const tokens = v.split(/[^a-z]+/).filter(Boolean);
+  for (const token of tokens) {
+    const name = token[0].toUpperCase() + token.slice(1);
+    if (NAME_SET.has(name)) return name;
+    if (ISO3[token]) return ISO3[token];
+  }
+  return undefined;
 }
 
 const LANGUAGE_WORDS_RE = /\b(telugu|tamil|hindi|malayalam|kannada|bengali|marathi|punjabi|gujarati|english)\b/gi;

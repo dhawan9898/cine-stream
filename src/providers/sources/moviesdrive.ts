@@ -11,6 +11,8 @@ import { imdbIdOf } from '../core/externalIds.ts';
 import { languagesIn } from '../core/language.ts';
 import { isTheaterPrint } from '../core/printClassifier.ts';
 import { traceNote } from '../core/trace.ts';
+import { unlessAborted } from './common.ts';
+import { matchConfidence, MIN_CONFIDENCE } from './idMapper.ts';
 import { isHubCloudPage, resolveHubCloud } from './hubcloud.ts';
 
 const SITE = 'https://new6.moviesdrive.cyou';
@@ -22,18 +24,42 @@ interface SearchAnswer { hits?: { document?: { imdb_id?: string; permalink?: str
 export interface DrivePost { permalink: string; title: string }
 export interface DriveFile { url: string; quality: string; sizeGb?: number; languages: string[] }
 
+function postTitleYear(postTitle: string): { title: string; year?: number } {
+  const y = postTitle.match(/\((\d{4})\)/);
+  const beforeYear = y ? postTitle.slice(0, y.index) : postTitle;
+  const title = beforeYear.replace(/\b(?:WEB-DL|WEBRip|HDRip|BluRay|DSNP|NF|AMZN|480p|720p|1080p|2160p|4K|Dual|Multi|Hindi|Telugu|Tamil|Malayalam|Kannada)\b.*$/i, '').trim();
+  return { title: title || postTitle.trim(), year: y ? Number(y[1]) : undefined };
+}
+
 // ---- pure (tested) ----------------------------------------------------------------------
 
-/** The film's posts in a search answer: same IMDb id, not a series pack, not a theatre print. */
-export function postsFor(answer: SearchAnswer | undefined, imdbId: string): DrivePost[] {
-  const out: DrivePost[] = [];
+/** The film's posts in a search answer: same IMDb id (or title+year fallback), not a series pack, not a theatre print. */
+export function postsFor(
+  answer: SearchAnswer | undefined,
+  imdbId: string | null,
+  ref?: { title?: string; originalTitle?: string; year?: number }
+): DrivePost[] {
+  const exact: DrivePost[] = [];
+  const fallback: DrivePost[] = [];
   for (const hit of answer?.hits ?? []) {
     const d = hit.document;
-    if (d?.imdb_id !== imdbId || !d.permalink?.startsWith('/') || !d.post_title) continue;
+    if (!d?.permalink?.startsWith('/') || !d.post_title) continue;
     if (/\bseason\b|\bS\d{1,2}\b/i.test(d.post_title) || isTheaterPrint(d.post_title)) continue;
-    out.push({ permalink: d.permalink, title: d.post_title });
+    const docImdb = d.imdb_id && /^tt\d+$/i.test(d.imdb_id) ? d.imdb_id : undefined;
+    if (imdbId && docImdb) {
+      if (docImdb === imdbId) exact.push({ permalink: d.permalink, title: d.post_title });
+      continue;
+    }
+    if (ref?.title || ref?.originalTitle) {
+      const meta = postTitleYear(d.post_title);
+      const conf = matchConfidence(
+        { siteId: d.permalink, title: meta.title, type: 'movie', year: meta.year },
+        { tmdbId: 0, type: 'movie', title: ref.title, originalTitle: ref.originalTitle, year: ref.year }
+      );
+      if (conf >= MIN_CONFIDENCE) fallback.push({ permalink: d.permalink, title: d.post_title });
+    }
   }
-  return out;
+  return exact.length ? exact : fallback;
 }
 
 /**
@@ -44,14 +70,18 @@ export function postsFor(answer: SearchAnswer | undefined, imdbId: string): Driv
 export function archiveFiles(html: string): DriveFile[] {
   const out: DriveFile[] = [];
   const text = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-  for (const m of html.matchAll(/<a\s[^>]*href="(https:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+  for (const m of html.matchAll(/<a\s[^>]*href=["'](https:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     const url = m[1].replace(/&amp;/g, '&');
-    if (!/\/archive\/\d+\/?$/.test(url) && !isHubCloudPage(url)) continue;
+    if (!/\/archives?\/\d+\/?$/.test(url) && !isHubCloudPage(url)) continue;
     const label = text(m[2]);
-    const heading = text(html.slice(Math.max(0, m.index! - 400), m.index!)).slice(-200);
-    const quality = SIZES.find(q => label.toLowerCase().includes(q));
+    const windowHtml = html.slice(Math.max(0, m.index! - 400), m.index!);
+    const afterPrevLink = windowHtml.lastIndexOf('</a>');
+    const heading = text(afterPrevLink >= 0 ? windowHtml.slice(afterPrevLink + 4) : windowHtml).slice(-200);
+    const labelLower = label.toLowerCase();
+    const otherRes = /\b(2160p|4k|360p|240p)\b/.test(labelLower);
+    const quality = SIZES.find(q => labelLower.includes(q)) ?? (otherRes ? undefined : SIZES.find(q => heading.toLowerCase().includes(q)));
     if (!quality || /\bAV1\b/i.test(heading.slice(-120))) continue;
-    const size = label.match(/\[\s*([\d.]+)\s*(GB|MB)\s*\]/i);
+    const size = label.match(/\[\s*([\d.]+)\s*(GB|MB)\s*\]/i) ?? heading.match(/\[\s*([\d.]+)\s*(GB|MB)\s*\]/i);
     const sizeGb = size ? Number(size[1]) / (size[2].toUpperCase() === 'MB' ? 1024 : 1) : undefined;
     if (quality === '1080p' && sizeGb && sizeGb > 4) continue;
     if (!out.some(f => f.url === url)) out.push({ url, quality, sizeGb, languages: languagesIn(heading.slice(-160)) });
@@ -62,7 +92,7 @@ export function archiveFiles(html: string): DriveFile[] {
 
 /** The HubCloud page on an archive page. */
 export function hubCloudLink(html: string): string | null {
-  for (const m of html.matchAll(/href="(https:\/\/[^"]+)"/gi)) if (isHubCloudPage(m[1])) return m[1];
+  for (const m of html.matchAll(/href=["'](https:\/\/[^"']+)["']/gi)) if (isHubCloudPage(m[1])) return m[1];
   return null;
 }
 
@@ -83,40 +113,65 @@ export class MoviesDriveExtractor extends BaseExtractor {
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { type, signal } = params;
-    if (type !== 'movie' || !params.title) return null; // the site's series are season packs
-    const imdb = await imdbIdOf(params.id, 'movie');
-    if (!imdb) traceNote(this.id, 'no IMDb id for the title');
-    if (!imdb || signal?.aborted) return null;
+    if (type !== 'movie' || !params.title || signal?.aborted) return null; // the site's series are season packs
+    const imdb = await unlessAborted(imdbIdOf(params.id, 'movie'), signal);
+    if (signal?.aborted) return null;
     const base = this.mainUrl.replace(/\/+$/, '');
 
-    const answer = await this.httpGetJson<SearchAnswer>(`${base}/search.php?q=${encodeURIComponent(params.title)}&page=1`, { Referer: `${base}/`, Accept: 'application/json' }, { signal, timeoutMs: PAGE_TIMEOUT_MS });
-    const post = postsFor(answer, imdb)[0];
-    if (!post) { traceNote(this.id, 'not on the site'); return null; }
+    const queries = [...new Set([params.title, params.originalTitle].filter((q): q is string => Boolean(q?.trim())))];
+    const ref = { title: params.title, originalTitle: params.originalTitle, year: params.year };
+    let posts: DrivePost[] = [];
+    for (const query of queries) {
+      if (signal?.aborted) return null;
+      const answer = await this.httpGetJson<SearchAnswer>(`${base}/search.php?q=${encodeURIComponent(query)}&page=1`, { Referer: `${base}/`, Accept: 'application/json' }, { signal, timeoutMs: PAGE_TIMEOUT_MS });
+      posts = postsFor(answer, imdb, ref);
+      if (posts.length) break;
+    }
+    if (!posts.length) { traceNote(this.id, 'not on the site'); return null; }
 
-    const files = archiveFiles(await this.page(`${base}${post.permalink}`, `${base}/`, signal)).slice(0, 3);
-    const get = (url: string, referer: string) => this.page(url, referer, signal);
-    const resolved = await Promise.all(files.map(async f => {
+    for (const post of posts.slice(0, 3)) {
+      if (signal?.aborted) return null;
+      let postHtml: string;
       try {
-        const hub = isHubCloudPage(f.url) ? f.url : hubCloudLink(await this.page(f.url, `${base}/`, signal));
-        const url = hub ? await resolveHubCloud(hub, get) : null;
-        return url ? { quality: f.quality, url, languages: f.languages } : null;
+        postHtml = await this.page(`${base}${post.permalink}`, `${base}/`, signal);
       } catch (e) {
         if (signal?.aborted) throw e;
-        return null;
+        traceNote(this.id, `post: ${(e as Error).message}`);
+        continue;
       }
-    }));
-    const found = resolved.filter((r): r is QualityVariant & { languages: string[] } => r !== null);
-    const renditions = found.map(({ quality, url }) => ({ quality, url }));
-    if (!renditions.length) { traceNote(this.id, 'no file on HubCloud'); return null; }
-
-    const stream: ExtractedStream = {
-      url: renditions[0].url, format: 'mp4', quality: renditions[0].quality,
-      qualities: renditions.length > 1 ? renditions : undefined,
-      // The release title names its audio ("Hindi (DD5.1) & MULTI"); the file is an MKV the playlist check cannot read.
-      languages: found[0].languages.length ? found[0].languages : languagesIn(post.title, params.title).length ? languagesIn(post.title, params.title) : undefined,
-      releaseName: post.title, revalidateAfterMs: this.manifest.linkTtlMs, serverId: this.id, serverName: this.name
-    };
-    if (!(await this.probe(stream, signal))) { traceNote(this.id, 'file did not load'); return null; }
-    return stream;
+      const files = archiveFiles(postHtml).slice(0, 3);
+      const get = (url: string, referer: string) => this.page(url, referer, signal);
+      let lastErr: string | undefined;
+      const resolved = await Promise.all(files.map(async f => {
+        try {
+          const hub = isHubCloudPage(f.url) ? f.url : hubCloudLink(await this.page(f.url, `${base}/`, signal));
+          const url = hub ? await resolveHubCloud(hub, get) : null;
+          return url ? { quality: f.quality, url, languages: f.languages } : null;
+        } catch (e) {
+          if (signal?.aborted) throw e;
+          lastErr = (e as Error).message;
+          return null;
+        }
+      }));
+      const found = resolved.filter((r): r is QualityVariant & { languages: string[] } => r !== null);
+      if (!found.length) {
+        traceNote(this.id, lastErr ? `hubcloud: ${lastErr}` : 'no file on HubCloud');
+        continue;
+      }
+      const renditions = found.map(({ quality, url }) => ({ quality, url }));
+      for (let i = 0; i < renditions.length; i++) {
+        if (signal?.aborted) return null;
+        const candidate: ExtractedStream = {
+          url: renditions[i].url, format: 'mp4', quality: renditions[i].quality,
+          qualities: renditions.length - i > 1 ? renditions.slice(i) : undefined,
+          // The release title names its audio ("Hindi (DD5.1) & MULTI"); the file is an MKV the playlist check cannot read.
+          languages: found[i].languages.length ? found[i].languages : languagesIn(post.title, params.title).length ? languagesIn(post.title, params.title) : undefined,
+          releaseName: post.title, revalidateAfterMs: this.manifest.linkTtlMs, serverId: this.id, serverName: this.name
+        };
+        if (await this.probe(candidate, signal)) return candidate;
+      }
+      traceNote(this.id, 'file did not load');
+    }
+    return null;
   }
 }

@@ -119,3 +119,18 @@ test('the next episode is prepared while the player is open, within the same lim
   assert.equal(decide({ ...playing, saveData: true }), false);
   assert.equal(decide({ ...playing, battery: { level: 0.1, charging: false } }), false);
 });
+
+test('a future-skewed fetchedAt does not freeze remote config refreshes', async () => {
+  mem.set('cinestream_provider_config_v1', JSON.stringify({
+    config: { version: 1, providers: { vega: { enabled: false } }, apiProviders: [] },
+    fetchedAt: Date.now() + 365 * 24 * 60 * 60 * 1000
+  }));
+  let fetched = 0;
+  await cfg.loadProviderConfig('https://cfg.example.com/p.json', (async () => {
+    fetched++;
+    return { ok: true, json: async () => ({ version: 2, providers: { vega: { enabled: true } }, apiProviders: [] }) };
+  }) as unknown as typeof fetch);
+  assert.equal(fetched, 1);
+  assert.equal(cfg.isProviderEnabled('vega'), true);
+});
+

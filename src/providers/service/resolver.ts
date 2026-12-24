@@ -105,10 +105,13 @@ const MAX_ALTERNATES = 4;
 
 const lookups = new LookupCache<ResolvedStream>();
 const failed = new FailureMemo(NEGATIVE_MS);
+/** When each title last had its other providers searched: a title is searched once in a while, not on every open. */
+const discoveredAt = new Map<string, number>();
 
 // A provider that was removed from the app or switched off by the config must stop playing at once,
 // for titles already saved too. Runs when the app opens and whenever a new config arrives.
 subscribeProviderConfig(() => {
+  discoveredAt.clear();
   void streamStoreReady.then(() => {
     const inUse = (id: string) => extractorRegistry.isInUse(id);
     dropLinksOfUnusedServers(inUse);
@@ -179,9 +182,18 @@ export function serverOptionsFor(params: StreamParams, playingServerId?: string)
 type ServersListener = () => void;
 const serverListeners = new Map<string, Set<ServersListener>>();
 const discovering = new Map<string, AbortController>();
-/** When each title last had its other providers searched: a title is searched once in a while, not on every open. */
-const discoveredAt = new Map<string, number>();
 const DISCOVER_AGAIN_MS = 10 * 60_000;
+const MAX_DISCOVERED_AT = 200;
+
+function recordDiscovered(key: string): void {
+  discoveredAt.delete(key);
+  discoveredAt.set(key, Date.now());
+  while (discoveredAt.size > MAX_DISCOVERED_AT) {
+    const oldest = discoveredAt.keys().next().value;
+    if (oldest === undefined) break;
+    discoveredAt.delete(oldest);
+  }
+}
 
 /** Told whenever the server list of this title gains a server. Returns the way to stop listening. */
 export function onServersChanged(params: StreamParams, listener: ServersListener): () => void {
@@ -200,13 +212,21 @@ export function onServersChanged(params: StreamParams, listener: ServersListener
  * speculative lookup may be (native, Faster Start on, no Data Saver). Cancelled by `signal`.
  */
 export async function discoverMoreServers(params: StreamParams, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return;
+  const prefs = getUserPreferences();
+  if (!prefs.preloadStreams || prefs.dataSaver) return;
   const key = storeKey(params);
   if (discovering.has(key)) return;
   if (Date.now() - (discoveredAt.get(key) ?? 0) < DISCOVER_AGAIN_MS) return;
   const record = getStreamRecord<ResolvedStream>(key);
   if (!record) return;
-  const known = new Set(liveLinks(record).map(l => l.serverId).filter((id): id is string => Boolean(id)));
-  if (record.value.serverId) known.add(record.value.serverId);
+  const known = new Set((record.links ?? []).map(l => l.stream.serverId).filter((id): id is string => Boolean(id)));
+  const dead = new Set((record.links ?? []).filter(l => l.status === 'dead').map(l => l.stream.serverId).filter((id): id is string => Boolean(id)));
+  if (record.value.serverId) {
+    known.add(record.value.serverId);
+    if (record.status === 'dead') dead.add(record.value.serverId);
+  }
+  for (const id of params.exclude ?? []) { known.add(id); dead.add(id); }
   if (extractorRegistry.getAllExtractors().every(e => known.has(e.id))) return;
 
   const ctl = new AbortController();
@@ -221,12 +241,21 @@ export async function discoverMoreServers(params: StreamParams, signal?: AbortSi
       sniffBackground: true,
       gatherAll: true,
       fresh: true,
-      exclude: [...known, ...(params.exclude ?? [])],
+      exclude: [...known],
       signal: ctl.signal
     });
     if (ctl.signal.aborted) return;
-    discoveredAt.set(key, Date.now());
-    if (addLinks(key, found) > 0) serverListeners.get(key)?.forEach(fn => fn());
+    recordDiscovered(key);
+    const current = getStreamRecord<ResolvedStream>(key);
+    if (!current) return;
+    for (const l of current.links ?? []) if (l.status === 'dead' && l.stream.serverId) dead.add(l.stream.serverId);
+    if (current.status === 'dead' && current.value.serverId) dead.add(current.value.serverId);
+    const usable = found.filter(s => !s.serverId || !dead.has(s.serverId));
+    if (addLinks(key, usable) > 0) {
+      serverListeners.get(key)?.forEach(fn => {
+        try { fn(); } catch (err) { console.warn('[resolver] server listener error:', err); }
+      });
+    }
   } catch (err) {
     if (!ctl.signal.aborted) console.warn('[resolver] server discovery error:', err);
   } finally {
@@ -242,10 +271,12 @@ export async function discoverMoreServers(params: StreamParams, signal?: AbortSi
  * names the server that failed when the player knows it (it may have failed over by itself).
  */
 export function forgetStream(params: StreamParams, failedServerId?: string): void {
-  lookups.delete(lookupKey(params));
   const key = storeKey(params);
+  lookups.deleteByPrefix(`${key}|`);
   // A lookup still running from before this failure must not save the failed link back.
-  takeTurn(key);
+  // Deleting (rather than inserting a tombstone) avoids unbounded map growth while still
+  // failing the `storeTurn.get(key) !== turn` check for any in-flight lookup.
+  storeTurn.delete(key);
   const record = getStreamRecord<ResolvedStream>(key);
   if (!record) return;
   const serverId = failedServerId ?? params.preferredServerId ?? record.value.serverId;
@@ -282,6 +313,7 @@ async function lookUp(params: StreamParams, signal: AbortSignal): Promise<Resolv
   });
   try {
     await streamStoreReady;
+    if (signal.aborted) throw abortError();
     const saved = params.fresh ? null : savedFor(params);
     if (saved) {
       note('cache', saved.link.serverId);
@@ -310,92 +342,103 @@ const takeTurn = (key: string): number => { const t = ++turnSeq; storeTurn.set(k
 async function lookUpProviders(params: StreamParams, signal: AbortSignal): Promise<ResolvedStream> {
   const key = storeKey(params);
   const turn = takeTurn(key);
-  const startedAt = Date.now();
-  const previous = getStreamRecord<ResolvedStream>(key);
-  const foundEmbeds: ExtractedStream[] = [];
-  const subtitlesPromise = fetchSubtitles(params);
-
-  let all: ExtractedStream[] = [];
   try {
-    all = await extractorRegistry.resolveAllStreams({
-      id: params.id, type: params.type, season: params.season, episode: params.episode,
-      title: params.title, originalTitle: params.originalTitle, year: params.year, language: params.language,
-      allowSniff: !params.prefetch || Boolean(params.speculative),
-      sniffBackground: Boolean(params.prefetch),
-      fresh: params.fresh,
-      preferredServerId: params.preferredServerId,
-      exclude: params.exclude,
-      signal,
-      onEmbed: embed => { if (!foundEmbeds.some(e => e.url === embed.url)) foundEmbeds.push(embed); }
-    });
-  } catch (err) {
-    console.warn('[resolver] lookup error:', err);
-  }
-  if (signal.aborted) throw abortError();
+    const startedAt = Date.now();
+    const previous = getStreamRecord<ResolvedStream>(key);
+    const foundEmbeds: ExtractedStream[] = [];
+    const subtitlesPromise = fetchSubtitles(params, signal);
 
-  const embeds = [...foundEmbeds, ...(previous?.embeds ?? [])].filter((e, i, a) => a.findIndex(x => x.url === e.url) === i);
-  // The race asked every provider (the picked server first): what it found is all there is.
-  let picked = await extractorRegistry.resolveBestStream(params, all).catch(() => null);
-  if (!picked) {
-    // Embed pages saved by earlier lookups can still be turned into a direct stream by the native
-    // sniffer (a hidden web view; the embed itself is never played).
-    const revived = Date.now() - startedAt > REVIVE_BUDGET_MS ? null : await reviveFromEmbeds(params, embeds);
+    let all: ExtractedStream[] = [];
+    try {
+      all = await extractorRegistry.resolveAllStreams({
+        id: params.id, type: params.type, season: params.season, episode: params.episode,
+        title: params.title, originalTitle: params.originalTitle, year: params.year, language: params.language,
+        allowSniff: !params.prefetch || Boolean(params.speculative),
+        sniffBackground: Boolean(params.prefetch),
+        fresh: params.fresh,
+        preferredServerId: params.preferredServerId,
+        exclude: params.exclude,
+        signal,
+        onEmbed: embed => { if (!foundEmbeds.some(e => e.url === embed.url)) foundEmbeds.push(embed); }
+      });
+    } catch (err) {
+      console.warn('[resolver] lookup error:', err);
+    }
     if (signal.aborted) throw abortError();
-    if (!revived) throw new Error('No working stream was found for this title right now. It may not be available yet - try again in a moment.');
-    all.push(revived);
-    picked = revived;
+
+    const embeds = [...foundEmbeds, ...(previous?.embeds ?? [])].filter((e, i, a) => a.findIndex(x => x.url === e.url) === i);
+    // The race asked every provider (the picked server first): what it found is all there is.
+    let picked = await extractorRegistry.resolveBestStream(params, all).catch(() => null);
+    if (!picked) {
+      // Embed pages saved by earlier lookups can still be turned into a direct stream by the native
+      // sniffer (a hidden web view; the embed itself is never played).
+      const revived = Date.now() - startedAt > REVIVE_BUDGET_MS ? null : await reviveFromEmbeds(params, embeds);
+      if (signal.aborted) throw abortError();
+      if (!revived) throw new Error('No working stream was found for this title right now. It may not be available yet - try again in a moment.');
+      all.push(revived);
+      picked = revived;
+    }
+
+    // Every registered server is listed (the player's server menu), found or not.
+    const servers = new Map<string, { serverId: string; serverName: string; isFallbackEmbed?: boolean }>();
+    for (const s of all) if (s.serverId) servers.set(s.serverId, { serverId: s.serverId, serverName: s.serverName || s.serverId, isFallbackEmbed: s.isFallbackEmbed });
+    for (const e of extractorRegistry.getAllExtractors()) if (!servers.has(e.id)) servers.set(e.id, { serverId: e.id, serverName: e.name, isFallbackEmbed: false });
+
+    // What plays when nobody picks a server: the election's choice (the same as `picked` unless a
+    // server was picked).
+    const main = params.preferredServerId
+      ? (previous && previous.status !== 'dead' ? previous.value : await extractorRegistry.resolveBestStream({ ...params, preferredServerId: undefined }, all).catch(() => null)) ?? picked
+      : picked;
+    const mainValue: ResolvedStream = {
+      ...main,
+      id: params.id, type: params.type, season: params.season, episode: params.episode, title: params.title, language: params.language,
+      availableServers: [...servers.values()]
+    };
+    delete mainValue.alternates;
+
+    // Subtitles the stream itself carries stay first; external ones are added after. Playback never
+    // waits long for them: a slow lookup's subtitles are saved with the record when they arrive.
+    const withExternal = (target: ResolvedStream, external: ExtractorSubtitle[]): ResolvedStream => {
+      const have = new Set((target.subtitles ?? []).map(t => t.url));
+      return external.length ? { ...target, subtitles: [...(target.subtitles ?? []), ...external.filter(t => !have.has(t.url))] } : target;
+    };
+    const early = await capped(subtitlesPromise, SUBTITLE_GRACE_MS);
+    if (signal.aborted) throw abortError();
+    const stored = withExternal(mainValue, early ?? []);
+    // Saved permanently: replaced only by a newer lookup, or flagged dead when it stops working.
+    const links = [picked, ...all.filter(s => s.url !== picked!.url && !s.isFallbackEmbed && s.url)];
+    if (!links.some(l => l.url === stored.url)) links.push(stored);
+    const now = Date.now();
+    const asRecord: StreamRecord<ResolvedStream> = {
+      key, value: stored, embeds, savedAt: now, checkedAt: now, status: 'alive',
+      links: links.map(stream => ({ stream, status: 'alive' as const, checkedAt: now }))
+    };
+    // Overtaken: the result still goes to this lookup's callers, but the saved record is left alone.
+    if (storeTurn.get(key) !== turn) return present(asRecord, picked, params);
+    storeTurn.delete(key);
+    putStream(key, stored, embeds, paramsForStore(params), links);
+    if (early === undefined) {
+      subtitlesPromise.then(late => {
+        const current = getStreamRecord<ResolvedStream>(key);
+        if (late.length && current && current.value.url === stored.url) updateStreamValue(key, withExternal(current.value, late));
+      }).catch(() => {});
+    }
+    // (The record can already be gone if the store's cap evicted it.)
+    return present(getStreamRecord<ResolvedStream>(key) ?? asRecord, picked, params);
+  } finally {
+    if (storeTurn.get(key) === turn) storeTurn.delete(key);
   }
-
-  // Every registered server is listed (the player's server menu), found or not.
-  const servers = new Map<string, { serverId: string; serverName: string; isFallbackEmbed?: boolean }>();
-  for (const s of all) if (s.serverId) servers.set(s.serverId, { serverId: s.serverId, serverName: s.serverName || s.serverId, isFallbackEmbed: s.isFallbackEmbed });
-  for (const e of extractorRegistry.getAllExtractors()) if (!servers.has(e.id)) servers.set(e.id, { serverId: e.id, serverName: e.name, isFallbackEmbed: false });
-
-  // What plays when nobody picks a server: the election's choice (the same as `picked` unless a
-  // server was picked).
-  const main = params.preferredServerId
-    ? (previous && previous.status !== 'dead' ? previous.value : await extractorRegistry.resolveBestStream({ ...params, preferredServerId: undefined }, all).catch(() => null)) ?? picked
-    : picked;
-  const mainValue: ResolvedStream = {
-    ...main,
-    id: params.id, type: params.type, season: params.season, episode: params.episode, title: params.title, language: params.language,
-    availableServers: [...servers.values()]
-  };
-  delete mainValue.alternates;
-
-  // Subtitles the stream itself carries stay first; external ones are added after. Playback never
-  // waits long for them: a slow lookup's subtitles are saved with the record when they arrive.
-  const withExternal = (target: ResolvedStream, external: ExtractorSubtitle[]): ResolvedStream => {
-    const have = new Set((target.subtitles ?? []).map(t => t.url));
-    return external.length ? { ...target, subtitles: [...(target.subtitles ?? []), ...external.filter(t => !have.has(t.url))] } : target;
-  };
-  const early = await Promise.race([subtitlesPromise, new Promise<null>(r => setTimeout(() => r(null), SUBTITLE_GRACE_MS))]);
-  const stored = withExternal(mainValue, early ?? []);
-  // Saved permanently: replaced only by a newer lookup, or flagged dead when it stops working.
-  const links = [picked, ...all.filter(s => s.url !== picked!.url && !s.isFallbackEmbed && s.url)];
-  if (!links.some(l => l.url === stored.url)) links.push(stored);
-  const now = Date.now();
-  const asRecord: StreamRecord<ResolvedStream> = {
-    key, value: stored, embeds, savedAt: now, checkedAt: now, status: 'alive',
-    links: links.map(stream => ({ stream, status: 'alive' as const, checkedAt: now }))
-  };
-  // Overtaken: the result still goes to this lookup's callers, but the saved record is left alone.
-  if (storeTurn.get(key) !== turn) return present(asRecord, picked, params);
-  storeTurn.delete(key);
-  putStream(key, stored, embeds, paramsForStore(params), links);
-  if (early === null) {
-    subtitlesPromise.then(late => {
-      const current = getStreamRecord<ResolvedStream>(key);
-      if (late.length && current && current.value.url === stored.url) updateStreamValue(key, withExternal(current.value, late));
-    }).catch(() => {});
-  }
-  // (The record can already be gone if the store's cap evicted it.)
-  return present(getStreamRecord<ResolvedStream>(key) ?? asRecord, picked, params);
 }
 
 // ---- saved-link validation ----------------------------------------------------------------
 
-const capped = <T,>(work: Promise<T>, ms: number) => Promise.race([work, new Promise<undefined>(r => setTimeout(() => r(undefined), ms))]);
+const capped = <T,>(work: Promise<T>, ms: number): Promise<T | undefined> => new Promise<T | undefined>((resolve, reject) => {
+  const timer = setTimeout(() => resolve(undefined), ms);
+  work.then(
+    v => { clearTimeout(timer); resolve(v); },
+    e => { clearTimeout(timer); reject(e); }
+  );
+});
 
 /**
  * Confirms a saved link still answers. If not, it is flagged dead and the next best saved link of the
@@ -407,26 +450,45 @@ async function validateSaved(params: StreamParams, saved: NonNullable<ReturnType
   const verdict = await capped(checkLink({ ...record, value: link }), VALIDATE_CAP_MS);
   // Alive, or could not be judged: either way it was just looked at.
   markLinkChecked(key, link.url, verdict);
-  if (verdict !== false) return present(record, link, params);
-  if (link.url === record.value.url) markStreamDead(key);
+  const after = getStreamRecord<ResolvedStream>(key);
+  if (!after) return null;
+  if (verdict !== false) return present(after, link, params);
+  if (link.url === after.value.url) markStreamDead(key);
   lookups.delete(lookupKey(params));
   // A picked server's own link is dead: a new lookup (another server would not be what was picked).
   if (params.preferredServerId) return null;
 
   // Other saved links, best first, checked side by side under one short cap; a check that runs out of
-  // time counts as "could not judge" (usable).
+  // time counts as "could not judge" (usable, though only confirmed links are promoted).
   const alts = (getStreamRecord<ResolvedStream>(key)?.links ?? [])
     .filter(l => l.status !== 'dead' && l.stream.url !== link.url)
     .slice(0, ALT_CHECK_MAX);
   if (alts.length === 0) return null;
-  const verdicts = await Promise.all(alts.map(l => capped(checkLink({ ...record, value: l.stream }), ALT_CHECK_CAP_MS)));
+  const verdicts = await Promise.all(alts.map(l => capped(checkLink({ ...after, value: l.stream }), ALT_CHECK_CAP_MS)));
   for (let i = 0; i < alts.length; i++) {
     markLinkChecked(key, alts[i].stream.url, verdicts[i]);
-    if (verdicts[i] === false) continue;
-    // The title's record now plays the working link, so the next Play is instant.
-    const now = getStreamRecord<ResolvedStream>(key)!;
-    putStream(key, { ...now.value, ...alts[i].stream, availableServers: now.value.availableServers, subtitles: now.value.subtitles });
-    return present(getStreamRecord<ResolvedStream>(key)!, alts[i].stream, params);
+  }
+  const now = getStreamRecord<ResolvedStream>(key);
+  if (!now) return null;
+  const confirmedIdx = verdicts.findIndex(v => v === true);
+  if (confirmedIdx >= 0) {
+    // The title's record now plays the working link cleanly (no headers/tracks leaked from the dead server).
+    const alt = alts[confirmedIdx].stream;
+    const ownSubs = alt.subtitles ?? [];
+    const extraSubs = (now.value.subtitles ?? []).filter(t => !ownSubs.some(o => o.url === t.url));
+    const promoted: ResolvedStream = {
+      ...alt,
+      id: params.id, type: params.type, season: params.season, episode: params.episode,
+      title: params.title, language: params.language,
+      availableServers: now.value.availableServers,
+      ...(ownSubs.length || extraSubs.length ? { subtitles: [...ownSubs, ...extraSubs] } : {})
+    };
+    putStream(key, promoted);
+    return present(getStreamRecord<ResolvedStream>(key) ?? { ...now, value: promoted }, alt, params);
+  }
+  const unjudgedIdx = verdicts.findIndex(v => v === undefined);
+  if (unjudgedIdx >= 0) {
+    return present(now, alts[unjudgedIdx].stream, params);
   }
   return null;
 }
@@ -468,8 +530,12 @@ export function resolveStream(params: StreamParams, options: { fresh?: boolean; 
       // A background prefetch never uses the sniffer: if it comes up empty, a real playback request
       // must try again with the full pipeline.
       if (existing.prefetch && !params.prefetch) {
+        if (options.signal?.aborted) return Promise.reject(abortError());
         const prior = existing.promise;
-        const entry = lookups.start(key, { prefetch: false }, signal => prior.catch(() => lookUp({ ...params, prefetch: false }, signal)));
+        const entry = lookups.start(key, { prefetch: false }, signal => prior.catch(() => {
+          if (signal.aborted) throw abortError();
+          return lookUp({ ...params, prefetch: false }, signal);
+        }));
         scheduler.trackUrgent(entry.promise);
         return lookups.attach(key, entry, options.signal);
       }

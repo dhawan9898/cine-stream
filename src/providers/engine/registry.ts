@@ -14,6 +14,7 @@ import { sniffDirectStream } from './webSniffer.ts';
 import { ProviderStats } from '../core/providerStats.ts';
 import { getProviderOverride, isProviderEnabled, subscribeProviderConfig, type ProviderConfig } from '../core/providerConfig.ts';
 import { ApiExtractor } from '../sources/apiProvider.ts';
+import { StremioAddonSource } from '../sources/stremioAddon.ts';
 import { SOURCES } from '../sources/catalog.ts';
 import { filterBestPrintStreams } from '../core/printClassifier.ts';
 import { inspectStream, isWrongLength } from '../core/streamCheck.ts';
@@ -29,17 +30,19 @@ const PRIMARY_BIAS_MS = 1500;
 // How long the film's runtime may take to arrive (it is usually cached from the title page).
 const RUNTIME_WAIT_MS = 2000;
 
-type Sniffer = (embed: ExtractedStream, signal?: AbortSignal, background?: boolean) => Promise<ExtractedStream | null>;
+type Sniffer = (embed: ExtractedStream, signal?: AbortSignal, background?: boolean, timeoutMs?: number) => Promise<ExtractedStream | null>;
 
 export class ExtractorRegistry {
   private extractors: StreamExtractor[] = [];
-  private sniffer: Sniffer = (embed, signal, background) => sniffDirectStream(embed, RACE_LIMITS.sniffTimeoutMs, signal, background);
+  private sniffer: Sniffer = (embed, signal, background, timeoutMs = RACE_LIMITS.sniffTimeoutMs) =>
+    sniffDirectStream(embed, timeoutMs, signal, background);
   // Learned speed and reliability per provider; also the circuit breaker (see providerStats.ts).
   private stats = new ProviderStats({
     storageKey: HEALTH_KEY,
     failsToOpen: FAILS_BEFORE_COOLDOWN,
     baseBackoffMs: COOLDOWN_MS / 20,
-    maxBackoffMs: COOLDOWN_MS
+    maxBackoffMs: COOLDOWN_MS,
+    saveDebounceMs: 200
   });
   // The film's TMDB runtime in minutes (set by streamResolver.ts), to tell a wrong title by its length.
   private runtimeLookup: (id: number) => Promise<number | undefined> = async () => undefined;
@@ -84,14 +87,17 @@ export class ExtractorRegistry {
    * notes its real height for the final pick. Unknown length or an unreadable playlist passes.
    */
   private async checkStream(stream: ExtractedStream, runtime: Promise<number | undefined>, title: { id: number; title?: string }, signal?: AbortSignal): Promise<boolean> {
-    const [facts, expected] = await Promise.all([this.inspect(stream, signal).catch(() => ({})), runtime]) as [Awaited<ReturnType<typeof inspectStream>>, number | undefined];
+    const facts = await this.inspect(stream, signal).catch(() => ({}) as Awaited<ReturnType<typeof inspectStream>>);
     if (facts.height) stream.height = facts.height;
     // What the playlist itself declares beats any label the provider put on the stream.
     if (facts.languages?.length) stream.languages = facts.languages;
+    if (facts.dead) return false;
+    if (facts.minutes == null) return true;
+    const expected = await runtime;
     if (!isWrongLength(facts.minutes, expected)) return true;
     // Not counted against the provider: a wrong title is about this film (often a regional one sharing
     // its name with another), and three of them must not switch a good provider off for every title.
-    reportError('provider', `${stream.serverName ?? stream.serverId} gave a different title (${Math.round(facts.minutes!)} min, film is ${expected} min)`, {
+    reportError('provider', `${stream.serverName ?? stream.serverId} gave a different title (${Math.round(facts.minutes)} min, film is ${expected} min)`, {
       provider: stream.serverId, title: title.title, id: title.id
     });
     return false;
@@ -133,13 +139,24 @@ export class ExtractorRegistry {
       (e as { applyConfig?: (o: { mainUrl?: string; mirrors?: string[] }) => void }).applyConfig?.(o ?? {});
     }
     // Providers that exist only in the config: add new ones, drop ones that were removed.
-    const wanted = new Set(cfg.apiProviders.map(a => a.id).filter(id => !this.extractors.some(e => e.id === id && !this.configured.has(id))));
+    const addons = cfg.stremioAddons ?? [];
+    const wantedIds = [
+      ...cfg.apiProviders.map(a => a.id),
+      ...addons.map(a => a.id)
+    ];
+    const wanted = new Set(wantedIds.filter(id => !this.extractors.some(e => e.id === id && !this.configured.has(id))));
     this.extractors = this.extractors.filter(e => !this.configured.has(e.id) || wanted.has(e.id));
     this.configured = new Set([...this.configured].filter(id => wanted.has(id)));
     for (const spec of cfg.apiProviders) {
       if (!wanted.has(spec.id)) continue;
       this.extractors = this.extractors.filter(e => e.id !== spec.id);
       this.extractors.push(new ApiExtractor(spec));
+      this.configured.add(spec.id);
+    }
+    for (const spec of addons) {
+      if (!wanted.has(spec.id)) continue;
+      this.extractors = this.extractors.filter(e => e.id !== spec.id);
+      this.extractors.push(new StremioAddonSource(spec));
       this.configured.add(spec.id);
     }
   }
@@ -175,27 +192,47 @@ export class ExtractorRegistry {
   async resolveAllStreams(params: RaceParams & { fresh?: boolean; exclude?: string[] }): Promise<ExtractedStream[]> {
     const plan = planRace(this.getAllExtractors(), params, {
       plannedMs: e => this.plannedMs(e, params),
-      admit: e => this.stats.tryAcquire(e.id)
+      admit: e => this.stats.canAdmit(e.id)
     });
     const election = this.election(params);
+    let runtimeTimer: ReturnType<typeof setTimeout> | undefined;
+    let finishRuntime: (() => void) | undefined;
     const runtime: Promise<number | undefined> = params.type === 'movie'
-      ? Promise.race([
-          this.runtimeLookup(params.id).catch(() => undefined),
-          new Promise<undefined>(r => setTimeout(() => r(undefined), RUNTIME_WAIT_MS))
-        ])
+      ? new Promise<number | undefined>(resolve => {
+          let settled = false;
+          const done = (val: number | undefined) => {
+            if (settled) return;
+            settled = true;
+            if (runtimeTimer !== undefined) { clearTimeout(runtimeTimer); runtimeTimer = undefined; }
+            resolve(val);
+          };
+          finishRuntime = () => done(undefined);
+          runtimeTimer = setTimeout(() => done(undefined), RUNTIME_WAIT_MS);
+          void this.runtimeLookup(params.id).then(done, () => done(undefined));
+        })
       : Promise.resolve(undefined);
-    const found = await new Race(plan, params, {
-      check: (stream, signal) => this.checkStream(stream, runtime, params, signal),
-      sniff: (embed, signal, background) => this.sniffWithTimeout(embed, RACE_LIMITS.sniffTimeoutMs, signal, background),
-      recordResult: (id, ok, ms) => this.recordResult(id, ok, ms),
-      expectedMs: id => this.stats.expectedMs(id),
-      hedgeDelayMs: id => this.stats.hedgeDelayMs(id)
-    }).run();
+    let found: ExtractedStream[];
+    try {
+      found = await new Race(plan, params, {
+        check: (stream, signal) => this.checkStream(stream, runtime, params, signal),
+        sniff: (embed, signal, background) => this.sniffWithTimeout(embed, RACE_LIMITS.sniffTimeoutMs, signal, background),
+        recordResult: (id, ok, ms) => this.recordResult(id, ok, ms),
+        expectedMs: id => this.stats.expectedMs(id),
+        hedgeDelayMs: id => this.stats.hedgeDelayMs(id),
+        acquireProbe: id => this.stats.acquireProbe(id),
+        releaseProbe: id => this.stats.releaseProbe(id),
+        state: id => this.stats.state(id)
+      }).run();
+    } finally {
+      finishRuntime?.();
+      this.stats.flush();
+    }
 
     const sorted = [...found].sort((x, y) => {
       if (params.preferredServerId) {
-        if (x.serverId === params.preferredServerId) return -1;
-        if (y.serverId === params.preferredServerId) return 1;
+        const px = x.serverId === params.preferredServerId ? 0 : 1;
+        const py = y.serverId === params.preferredServerId ? 0 : 1;
+        if (px !== py) return px - py;
       }
       return compareStreams(x, y, election);
     });
@@ -212,7 +249,7 @@ export class ExtractorRegistry {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const stream = await Promise.race([
-        (async () => this.sniffer(embed, signal, background))(),
+        (async () => this.sniffer(embed, signal, background, ms))(),
         new Promise<null>(r => { timer = setTimeout(() => r(null), ms); })
       ]);
       return stream && stream.url ? stream : null;

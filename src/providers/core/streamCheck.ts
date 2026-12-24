@@ -4,7 +4,7 @@
 // Devara, which runs almost three hours). The length of an HLS or DASH stream is in its playlist, so a
 // stream far shorter or longer than the film's TMDB runtime is a different title and is dropped. The
 // playlist also names its renditions, which gives the stream's real quality.
-import { http, PLAYLIST_MAX_BYTES } from './http.ts';
+import { http, HttpError, PLAYLIST_MAX_BYTES } from './http.ts';
 import type { ExtractedStream } from './types.ts';
 import { languageName } from './language.ts';
 
@@ -19,10 +19,16 @@ export interface StreamFacts {
   height?: number;
   /** Audio languages the playlist declares (display names), the default one first. */
   languages?: string[];
+  /** True on definitive dead responses (non-edge-blocked HTTP 403/404/410 or HTML non-manifest). */
+  dead?: boolean;
 }
+
+const isVodHls = (playlist: string): boolean =>
+  /#EXT-X-ENDLIST\b/i.test(playlist) || /#EXT-X-PLAYLIST-TYPE\s*:\s*VOD\b/i.test(playlist);
 
 /** Minutes of a media playlist (sum of its segment lengths); undefined for a live or unreadable one. */
 export function hlsMinutes(playlist: string): number | undefined {
+  if (!isVodHls(playlist)) return undefined;
   let seconds = 0;
   for (const m of playlist.matchAll(/#EXTINF:\s*([\d.]+)/g)) seconds += Number(m[1]) || 0;
   return seconds > 0 ? seconds / 60 : undefined;
@@ -101,23 +107,28 @@ export function heightOf(quality: string | number | undefined): number | undefin
   return Number.isFinite(n) && n >= 144 ? n : undefined;
 }
 
-async function getText(url: string, headers: Record<string, string> | undefined, signal?: AbortSignal): Promise<string | null> {
+async function getText(url: string, headers: Record<string, string> | undefined, signal?: AbortSignal): Promise<{ body: string | null; dead: boolean }> {
   try {
     // Memoised with the provider's own probe of the same playlist (one fetch for both).
-    return await http.text(url, { headers: { Accept: '*/*', ...(headers ?? {}) }, signal, timeoutMs: CHECK_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS, maxBytes: PLAYLIST_MAX_BYTES });
-  } catch {
-    return null;
+    const body = await http.text(url, { headers: { Accept: '*/*', ...(headers ?? {}) }, signal, timeoutMs: CHECK_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS, maxBytes: PLAYLIST_MAX_BYTES });
+    return { body, dead: false };
+  } catch (err) {
+    const dead = err instanceof HttpError && !err.edgeBlocked && (err.status === 403 || err.status === 404 || err.status === 410);
+    return { body: null, dead };
   }
 }
+
+const isHtmlBody = (text: string): boolean => /^\s*(?:<!doctype\s+html|<html\b)/i.test(text);
 
 /** Reads a stream's length and quality from its playlist. Never throws; unknowns stay undefined. */
 export async function inspectStream(stream: Pick<ExtractedStream, 'url' | 'format' | 'headers'>, signal?: AbortSignal): Promise<StreamFacts> {
   if (stream.format === 'mp4') return {};
-  const body = await getText(stream.url, stream.headers, signal);
+  const { body, dead } = await getText(stream.url, stream.headers, signal);
+  if (dead) return { dead: true };
   if (!body) return {};
   if (/<MPD\b/i.test(body)) return { minutes: dashMinutes(body), height: tallestRendition(body), ...langs(playlistLanguages(body)) };
-  if (!body.trimStart().startsWith('#EXTM3U')) return {};
-  if (!body.includes('#EXT-X-STREAM-INF')) return { minutes: body.includes('#EXT-X-ENDLIST') || body.includes('#EXTINF') ? hlsMinutes(body) : undefined };
+  if (!body.trimStart().startsWith('#EXTM3U')) return isHtmlBody(body) ? { dead: true } : {};
+  if (!body.includes('#EXT-X-STREAM-INF')) return { minutes: hlsMinutes(body) };
   const height = tallestRendition(body);
   const languages = langs(playlistLanguages(body));
   const lines = body.split('\n').map(l => l.trim());
@@ -127,7 +138,8 @@ export async function inspectStream(stream: Pick<ExtractedStream, 'url' | 'forma
   let mediaUrl: string;
   try { mediaUrl = new URL(variant, stream.url).toString(); } catch { return { height, ...languages }; }
   const media = await getText(mediaUrl, stream.headers, signal);
-  return { height, minutes: media ? hlsMinutes(media) : undefined, ...languages };
+  if (media.dead || (media.body && isHtmlBody(media.body))) return { height, dead: true, ...languages };
+  return { height, minutes: media.body ? hlsMinutes(media.body) : undefined, ...languages };
 }
 
 function langs(list: string[]): { languages?: string[] } {

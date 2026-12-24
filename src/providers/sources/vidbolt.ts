@@ -3,14 +3,16 @@
 //   2. GET vidbolt.pro/api/resolve?type=..&id=..[&season&episode][&exclude=a,b]  (x-vb-token)
 //      -> { stream: { server, sources: [{ url, kind, quality, language }], subtitles } }
 // Each answer names one server; asking again with it excluded gives the next one.
-import { BaseExtractor } from './base.ts';
+import { Capacitor } from '@capacitor/core';
+import { BaseExtractor, NotJsonError } from './base.ts';
 import type { ExtractedStream, ExtractParams, SourceManifest } from '../core/types.ts';
 import { byQualityDesc, formatOf, titlePath, toSubtitles } from './common.ts';
-import { traceNote } from '../core/trace.ts';
-import { BROWSER_UA } from '../core/http.ts';
+import { hostLimiter, RateLimitedError } from '../core/hostLimiter.ts';
+import { restingNote, traceNote } from '../core/trace.ts';
+import { BROWSER_UA, HttpError, isRateLimited } from '../core/http.ts';
 
 const ORIGIN = 'https://vidbolt.pro';
-const MAX_SERVER_STEPS = 6;
+const MAX_SERVER_STEPS = 3;
 
 interface VidboltSource { url?: string; kind?: string; quality?: string; language?: string }
 interface VidboltAnswer {
@@ -34,26 +36,50 @@ export class VidBoltExtractor extends BaseExtractor {
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { id, type, season = 1, episode = 1, signal } = params;
-    const page = vidboltWatchPage(type, id, season, episode);
+    if (signal?.aborted) return null;
+    const base = this.mainUrl.replace(/\/+$/, '');
+    if (hostLimiter.isClosed(base)) {
+      traceNote(this.id, restingNote('api', hostLimiter.closedForMs(base)));
+      throw new RateLimitedError(new URL(base).hostname, 'closed');
+    }
+    const page = `${base}/embed/${titlePath({ id, type, season, episode })}`;
     const token = await this.token(page, signal);
     const excluded: string[] = [];
-    const headers = { Accept: '*/*', Origin: ORIGIN, Referer: `${ORIGIN}/`, 'User-Agent': BROWSER_UA };
+    const headers = { Accept: '*/*', Origin: base, Referer: `${base}/`, 'User-Agent': BROWSER_UA };
+    const resolveHeaders: Record<string, string> = {
+      Accept: 'application/json',
+      Referer: page,
+      ...(Capacitor.isNativePlatform() ? { 'Sec-Fetch-Site': 'same-origin', 'User-Agent': BROWSER_UA } : {}),
+      ...(token ? { 'x-vb-token': token } : {})
+    };
 
     for (let step = 0; step < MAX_SERVER_STEPS; step++) {
       if (signal?.aborted) return null;
+      if (hostLimiter.isClosed(base)) throw new RateLimitedError(new URL(base).hostname, 'closed');
       const q = new URLSearchParams({ type, id: String(id) });
       if (type === 'tv') { q.set('season', String(season)); q.set('episode', String(episode)); }
       if (excluded.length) q.set('exclude', excluded.join(','));
-      const answer = await this.httpGetJson<VidboltAnswer>(`${ORIGIN}/api/resolve?${q}`, {
-        Accept: 'application/json', Referer: page, 'Sec-Fetch-Site': 'same-origin', 'User-Agent': BROWSER_UA,
-        ...(token ? { 'x-vb-token': token } : {})
-      }, { signal, timeoutMs: 8000 });
+      let answer: VidboltAnswer;
+      try {
+        answer = await this.httpGetJson<VidboltAnswer>(`${base}/api/resolve?${q}`, resolveHeaders, { signal, timeoutMs: 4000 });
+      } catch (e) {
+        if (e instanceof HttpError && e.edgeChallenge && !signal?.aborted) {
+          return this.embed(page);
+        }
+        if (signal?.aborted) return null;
+        if (isRateLimited(e)) throw e;
+        if (e instanceof HttpError || e instanceof NotJsonError) {
+          traceNote(this.id, `api: ${e instanceof Error ? e.message.slice(0, 80) : 'failed'}`);
+          return null;
+        }
+        throw e;
+      }
       const stream = answer?.stream;
       const server = stream?.server?.trim();
       if (!stream || !server || excluded.includes(server)) break;
       excluded.push(server);
 
-      const rows = (stream.sources ?? []).filter(s => s.url?.startsWith('http'));
+      const rows = (stream.sources ?? []).filter(s => typeof s.url === 'string' && /^https:\/\//i.test(s.url));
       rows.sort(byQualityDesc);
       const subtitles = toSubtitles((stream.subtitles ?? []).map(s => ({ url: s.url, lang: s.lang, label: s.label })));
       for (const row of rows.slice(0, 2)) {
@@ -66,14 +92,15 @@ export class VidBoltExtractor extends BaseExtractor {
       }
       if (rows.length === 0) traceNote(this.id, `${server}: no sources`);
     }
-    if (excluded.length === 0) traceNote(this.id, 'api: no server');
+    if (hostLimiter.isClosed(base)) traceNote(this.id, restingNote('api', hostLimiter.closedForMs(base)));
+    else if (excluded.length === 0) traceNote(this.id, 'api: no server');
     return null;
   }
 
   /** The page's API token. Without one the API still answers for some titles, so a miss is not fatal. */
   private async token(page: string, signal?: AbortSignal): Promise<string | undefined> {
     try {
-      const html = await this.httpGet(page, { Accept: 'text/html,*/*;q=0.8', 'User-Agent': BROWSER_UA }, { signal, timeoutMs: 6000 });
+      const html = await this.httpGet(page, { Accept: 'text/html,*/*;q=0.8', 'User-Agent': BROWSER_UA }, { signal, timeoutMs: 4000 });
       return /\bwindow\.__vbTok\s*=\s*["']([^"']{8,256})["']/.exec(html)?.[1];
     } catch {
       return undefined;

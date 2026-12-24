@@ -46,3 +46,27 @@ test('a stopped queue reports nothing (a cancelled sniff is not a provider failu
   await wait(60);
   assert.deepEqual(results, []);
 });
+
+test('add returns false for duplicates and hedgeTimer is cleared when queue drains or stops', async () => {
+  let pumpsAfterDrain = 0;
+  const q = new SniffQueue({
+    sniff: async () => { await wait(20); return null; },
+    onResult: () => {},
+    expectedMs: () => 1000,
+    hedgeDelayMs: () => { pumpsAfterDrain++; return 500; },
+    concurrency: 3,
+    unhedged: 2
+  });
+  assert.equal(q.add(page('a', 1)), true);
+  assert.equal(q.add(page('a', 1)), false);
+  assert.equal(q.add(page('a', 2)), true);
+  assert.equal(q.add(page('a', 3)), true);
+  q.pump();
+  assert.ok((q as unknown as { hedgeTimer?: unknown }).hedgeTimer !== undefined, 'hedgeTimer scheduled');
+  await wait(50);
+  assert.equal((q as unknown as { hedgeTimer?: unknown }).hedgeTimer, undefined, 'hedgeTimer cleared after drain');
+  assert.ok(pumpsAfterDrain >= 1);
+  q.stop();
+  assert.equal(q.add(page('a', 4)), false);
+});
+

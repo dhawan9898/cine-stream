@@ -24,3 +24,25 @@ test('a page without a playlist (challenge page, layout change) gives nothing', 
   assert.equal(parseMasterPlaylist('<title>Just a moment...</title>'), null);
   assert.equal(parseMasterPlaylist("window.masterPlaylist = { url: 'https://vixsrc.to/playlist/1' }"), null, 'no token');
 });
+
+test('FlixeoExtractor exposes embedUrl, sets User-Agent header, and records traceNote on HTTP errors', async () => {
+  const { FlixeoExtractor } = await import('./flixeo.ts');
+  const { setTraceSink } = await import('../core/trace.ts');
+  const ext = new FlixeoExtractor();
+  assert.equal(ext.embedUrl({ id: 550, type: 'movie' }), 'https://vixsrc.to/movie/550');
+  assert.equal(ext.embedUrl({ id: 1399, type: 'tv', season: 2, episode: 3 }), 'https://vixsrc.to/tv/1399/2/3');
+
+  (ext as unknown as { httpGet: () => Promise<string> }).httpGet = async () => page(true);
+  const stream = await ext.extract({ id: 1234, type: 'movie' });
+  assert.ok(stream?.headers?.['User-Agent']);
+
+  const notes: string[] = [];
+  setTraceSink((id, note) => { if (id === 'flixeo') notes.push(note); });
+  try {
+    (ext as unknown as { httpGet: () => Promise<string> }).httpGet = async () => { throw new Error('HTTP 502'); };
+    assert.equal(await ext.extract({ id: 1234, type: 'movie' }), null);
+    assert.deepEqual(notes, ['HTTP 502']);
+  } finally {
+    setTraceSink(null);
+  }
+});

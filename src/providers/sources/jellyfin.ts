@@ -8,6 +8,7 @@
 import { Capacitor } from '@capacitor/core';
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, ExtractorSubtitle, ExtractParams, SourceManifest } from '../core/types.ts';
+import { HttpError } from '../core/http.ts';
 import { getUserPreferences } from '../../services/historyService.ts';
 import { idMapper, type SiteTitle } from './idMapper.ts';
 
@@ -20,6 +21,7 @@ interface JfItem {
   ProductionYear?: number;
   ProviderIds?: Record<string, string>;
   IndexNumber?: number;
+  IndexNumberEnd?: number;
   ParentIndexNumber?: number;
   MediaSources?: JfMediaSource[];
 }
@@ -44,6 +46,13 @@ export function jellyfinConfig(): JellyfinConfig | null {
 }
 
 const TEXT_SUBS = new Set(['srt', 'subrip', 'ass', 'ssa', 'vtt', 'webvtt', 'mov_text']);
+const CONTAINER_ALIASES: Record<string, string> = { mov: 'mp4', matroska: 'mkv' };
+
+function newSessionId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID().replace(/-/g, '')
+    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export function toSiteTitle(item: JfItem, tmdbId: number): SiteTitle {
   return {
@@ -60,6 +69,7 @@ export function streamsFor(cfg: JellyfinConfig, item: JfItem, native: boolean): 
   const source = item.MediaSources?.[0];
   const msId = source?.Id ?? item.Id;
   const key = encodeURIComponent(cfg.apiKey);
+  const sessionId = newSessionId();
   const subtitles: ExtractorSubtitle[] = (source?.MediaStreams ?? [])
     .filter(s => s.Type === 'Subtitle' && s.Index !== undefined && (s.IsTextSubtitleStream || TEXT_SUBS.has((s.Codec ?? '').toLowerCase())))
     .map(s => ({
@@ -70,10 +80,11 @@ export function streamsFor(cfg: JellyfinConfig, item: JfItem, native: boolean): 
     }));
   const name = 'Jellyfin';
   const hls: ExtractedStream = {
-    url: `${cfg.url}/Videos/${item.Id}/master.m3u8?MediaSourceId=${msId}&VideoCodec=h264&AudioCodec=aac,mp3&TranscodingMaxAudioChannels=2&SegmentContainer=ts&DeviceId=cinestream&api_key=${key}`,
+    url: `${cfg.url}/Videos/${item.Id}/master.m3u8?MediaSourceId=${msId}&VideoCodec=h264&AudioCodec=aac,mp3&TranscodingMaxAudioChannels=2&SegmentContainer=ts&DeviceId=cinestream&PlaySessionId=${sessionId}&api_key=${key}`,
     format: 'hls', subtitles, serverId: 'jellyfin', serverName: `${name} (transcode)`
   };
-  const container = (source?.Container ?? '').split(',')[0].trim().toLowerCase();
+  const rawContainer = (source?.Container ?? '').split(',')[0].trim().toLowerCase();
+  const container = CONTAINER_ALIASES[rawContainer] ?? rawContainer;
   if (!native || !/^[a-z0-9]{2,5}$/.test(container)) return [hls];
   const direct: ExtractedStream = {
     // The file itself: no transcoding, seeks instantly. ExoPlayer reads mp4/mkv/webm by extension.
@@ -93,9 +104,8 @@ export class JellyfinSource extends BaseExtractor {
     return jellyfinConfig() !== null;
   }
 
-  private async getJson<T>(cfg: JellyfinConfig, path: string, signal?: AbortSignal): Promise<T> {
-    const body = await this.httpGet(`${cfg.url}${path}`, { 'X-Emby-Token': cfg.apiKey, Accept: 'application/json' }, { signal, timeoutMs: 4000 });
-    return JSON.parse(body) as T;
+  private getJson<T>(cfg: JellyfinConfig, path: string, signal?: AbortSignal): Promise<T> {
+    return this.httpGetJson<T>(`${cfg.url}${path}`, { 'X-Emby-Token': cfg.apiKey, Accept: 'application/json' }, { signal, timeoutMs: 4000 });
   }
 
   private async findTitle(cfg: JellyfinConfig, params: ExtractParams): Promise<SiteTitle | null> {
@@ -116,19 +126,41 @@ export class JellyfinSource extends BaseExtractor {
   async extractAll(params: ExtractParams): Promise<ExtractedStream[]> {
     const cfg = jellyfinConfig();
     if (!cfg || params.signal?.aborted || !params.title) return [];
+    const sourceKey = `jellyfin:${cfg.url}`;
+    const ref = { tmdbId: params.id, type: params.type, title: params.title, originalTitle: params.originalTitle, year: params.year };
     try {
       const site = await this.findTitle(cfg, params);
       if (!site) return [];
       let item: JfItem | undefined;
-      if (params.type === 'tv') {
-        const eps = await this.getJson<{ Items?: JfItem[] }>(cfg,
-          `/Shows/${encodeURIComponent(site.siteId)}/Episodes?season=${params.season ?? 1}&Fields=MediaSources`, params.signal);
-        item = (eps.Items ?? []).find(e => e.IndexNumber === (params.episode ?? 1) && (e.ParentIndexNumber ?? params.season ?? 1) === (params.season ?? 1));
-      } else {
-        const res = await this.getJson<{ Items?: JfItem[] }>(cfg, `/Items?Ids=${encodeURIComponent(site.siteId)}&Fields=MediaSources`, params.signal);
-        item = res.Items?.[0];
+      let items: JfItem[] = [];
+      try {
+        if (params.type === 'tv') {
+          const season = params.season ?? 1;
+          const ep = params.episode ?? 1;
+          const eps = await this.getJson<{ Items?: JfItem[] }>(cfg,
+            `/Shows/${encodeURIComponent(site.siteId)}/Episodes?season=${season}&Fields=MediaSources`, params.signal);
+          items = eps.Items ?? [];
+          item = items.find(e =>
+            (e.ParentIndexNumber ?? season) === season &&
+            e.IndexNumber !== undefined &&
+            (e.IndexNumber === ep || (e.IndexNumberEnd !== undefined && e.IndexNumber <= ep && ep <= e.IndexNumberEnd))
+          );
+        } else {
+          const res = await this.getJson<{ Items?: JfItem[] }>(cfg, `/Items?Ids=${encodeURIComponent(site.siteId)}&Fields=MediaSources`, params.signal);
+          items = res.Items ?? [];
+          item = items[0];
+        }
+      } catch (e) {
+        if (e instanceof HttpError && (e.status === 404 || e.status === 410)) {
+          idMapper.forget(sourceKey, ref);
+        }
+        throw e;
       }
-      return item ? streamsFor(cfg, item, Capacitor.isNativePlatform()) : [];
+      if (!item) {
+        if (items.length === 0 && params.type === 'movie') idMapper.forget(sourceKey, ref);
+        return [];
+      }
+      return streamsFor(cfg, item, Capacitor.isNativePlatform());
     } catch {
       return [];
     }

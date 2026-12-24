@@ -59,7 +59,8 @@ export function unpackJs(text: string): string[] {
       let count = c;
       while (count--) {
         if (k[count]) {
-          p = p.replace(new RegExp('\\b' + e(count) + '\\b', 'g'), k[count]);
+          const idx = count;
+          p = p.replace(new RegExp('\\b' + e(idx) + '\\b', 'g'), w => k[idx] || w);
         }
       }
       unpacked.push(p);
@@ -144,6 +145,8 @@ export function discover(body: string, baseUrl: string): Discovery {
     for (const m of text.matchAll(MEDIA_RE)) {
       // A bare "Movie.720p.ESub.mp4" is the file's name in the page title or a caption, not an address.
       if (!m[0].includes('/') && /\.(mp4|webm|mkv)$/i.test(m[0])) continue;
+      // Leave percent-encoded absolute URLs for the targeted decodeURIComponent pass below.
+      if (/^https?%3A/i.test(m[0])) continue;
       if (/\.(m3u8|mpd|mp4|webm|mkv)(\?|$)/i.test(m[0])) addStream(m[0]);
     }
     for (const m of text.matchAll(SUB_RE)) {
@@ -198,7 +201,10 @@ export function discover(body: string, baseUrl: string): Discovery {
     scan(unpackedCode);
   }
 
-  try { scan(decodeURIComponent(unescaped)); } catch { /* malformed escapes */ }
+  // Decode only percent-encoded URLs so %-encoded signed query tokens on valid URLs are left intact.
+  for (const m of unescaped.matchAll(/(?:https?%3A)?%2F%2F[A-Za-z0-9][^\s"'<>\\)\]},;&]+/gi)) {
+    try { scan(decodeURIComponent(m[0])); } catch { /* malformed escapes */ }
+  }
   for (const m of unescaped.matchAll(B64_RE)) {
     const dec = tryBase64(m[1]);
     if (dec) scan(unescapeText(dec));
@@ -209,10 +215,18 @@ export function discover(body: string, baseUrl: string): Discovery {
 
 const FORMAT_RANK: Record<StreamFormat, number> = { hls: 3, dash: 2, mp4: 1 };
 
+const qualityRank = (q: string | undefined): number => {
+  if (!q) return 0;
+  if (/4k|uhd|2160/i.test(q)) return 2160;
+  if (/2k|qhd|1440/i.test(q)) return 1440;
+  const n = parseInt(q.match(/(\d{3,4})p?/i)?.[1] ?? '', 10);
+  return Number.isFinite(n) ? n : 0;
+};
+
 /** Best candidate: playlists/manifests first, then the highest named quality. */
 export function pickBest(streams: FoundStream[]): FoundStream | null {
   if (streams.length === 0) return null;
   const score = (s: FoundStream) =>
-    FORMAT_RANK[s.format] * 10000 + (parseInt(s.quality ?? '0', 10) || 0) + (/master|index|playlist/i.test(s.url) ? 1 : 0);
+    FORMAT_RANK[s.format] * 10000 + qualityRank(s.quality) + (/master|index|playlist/i.test(s.url) ? 1 : 0);
   return [...streams].sort((a, b) => score(b) - score(a))[0];
 }

@@ -137,3 +137,38 @@ test('NetMirror session: the site that set the cookie, and its other cookies', (
   assert.deepEqual(usableSession(ok, now), ok);
   assert.equal(usableSession({ ...ok, siteCookies: 'a=1\r\nX: y' }, now), null, 'no header injection');
 });
+
+test('NetMirror fixes: season-filtered episodeIdOf, multi-word dub markers, date-string year extraction, and lowercased cookie names', async () => {
+  const multiSeasonEps = [{ id: 's1e1', ep: 'E1', s: 'S1' }, { id: 's2e1', ep: 'E1', s: 'S2' }];
+  assert.equal(episodeIdOf(multiSeasonEps, 1, 2), 's2e1');
+  assert.equal(episodeIdOf(multiSeasonEps, 1, 3), undefined);
+
+  assert.deepEqual(splitDubMarker('Salaar (Hindi Dubbed)'), { title: 'Salaar', language: 'Hindi' });
+  assert.deepEqual(splitDubMarker('Salaar (Director Cut)'), { title: 'Salaar (Director Cut)' });
+
+  const datePost = { title: 'Salaar', year: '12 Mar 2023' };
+  assert.ok(postFits(datePost, 'movie', 2023));
+  assert.ok(!postFits(datePost, 'movie', 2019));
+
+  assert.equal(otherCookies('T_HASH_T=abc; HD=on; OTT=nf; cf_clearance=val 123'), 'cf_clearance=val 123');
+
+  const { NetMirrorSource } = await import('./netmirror.ts');
+  const { HttpError } = await import('../core/http.ts');
+  const src = new NetMirrorSource();
+  let searchCalls = 0;
+  (src as unknown as { httpGet: (u: string) => Promise<string> }).httpGet = async (u: string) => {
+    if (u.includes('mobiledetects.com') || u.includes('mobiledetect.app') || u.includes('mobidetect.art')) throw new Error('down');
+    if (u.includes('mobidetect.cc')) return JSON.stringify({ token_hash: btoa('https://tv.fast.test') });
+    if (u.includes('/newtv/search.php')) {
+      searchCalls++;
+      throw new HttpError(403, true, false);
+    }
+    throw new Error('unexpected ' + u);
+  };
+  await src.extractAll({ id: 1, type: 'movie', title: 'Test' });
+  const callsAfterFirst = searchCalls;
+  assert.ok(callsAfterFirst >= 1);
+  // Cooldown prevents spamming 3 more catalog requests on next title
+  await src.extractAll({ id: 2, type: 'movie', title: 'Test 2' });
+  assert.equal(searchCalls, callsAfterFirst);
+});

@@ -5,15 +5,15 @@
 // The site's own player moved to this host in November 2026. The old www.rivestream.app/api/backendfetch
 // endpoint now answers "Invalid secret key" to every request, which is why this source gave nothing.
 // Most services have nothing for a given title, so they are walked in batches until one plays.
-import { BaseExtractor } from './base.ts';
+import { BaseExtractor, NotJsonError } from './base.ts';
 import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
-import { byQualityDesc, distinctRenditions, formatOf, hedgedWalk, toSubtitles } from './common.ts';
+import { byQualityDesc, distinctRenditions, formatOf, hedgedWalk, toSubtitles, unlessAborted } from './common.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
-import { BROWSER_UA } from '../core/http.ts';
+import { BROWSER_UA, HttpError, isRateLimited } from '../core/http.ts';
 import { PLAYLIST_MEMO_MS, playlistLanguages } from '../core/streamCheck.ts';
+import { restingNote, traceNote } from '../core/trace.ts';
 
 const API = 'https://scrapper.rivestream.app';
-const REFERER = 'https://www.rivestream.app/';
 // Share of titles each service gave a playable stream for (bench/rivestream-profile.ts, 80 titles,
 // 2026-12-10). It orders the walk until this device has its own numbers (see rankServices).
 export const SERVICE_PRIOR: Record<string, number> = {
@@ -65,6 +65,7 @@ function noteService(service: string, ok: boolean) {
 const CACHE_BUSTED = new Set(['primevids', 'citadel']);
 const SERVICES_TTL_MS = 24 * 60 * 60 * 1000;
 let servicesCache: { list: string[]; expires: number } | undefined;
+let servicesInFlight: Promise<string[]> | undefined;
 
 interface Raw { url?: string; quality?: string; format?: string }
 interface Answer { data?: Raw[] | { sources?: Raw[]; captions?: { url?: string; file?: string; lang?: string; language?: string; label?: string }[] } | null }
@@ -124,17 +125,21 @@ export class RivestreamExtractor extends BaseExtractor {
   // Some services hand out placeholder-segment lanes, so the first segment is checked too.
   manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 1500, linkTtlMs: 2 * 60 * 1000, deepProbe: true, trust: 'api' } satisfies SourceManifest;
 
-  private get headers() { return { 'User-Agent': BROWSER_UA, Referer: REFERER }; }
+  private get headers() { return { 'User-Agent': BROWSER_UA, Referer: `${this.mainUrl}/` }; }
 
   private async services(signal?: AbortSignal): Promise<string[]> {
     if (servicesCache && servicesCache.expires > Date.now()) return servicesCache.list;
-    let list = STATIC_SERVICES;
-    try {
-      const body = await this.httpGetJson<{ data?: unknown }>(`${API}/api/providers`, this.headers, { signal, timeoutMs: 3000 });
-      const found = Array.isArray(body?.data) ? body.data.filter((s): s is string => typeof s === 'string' && /^[a-z0-9_-]{1,40}$/i.test(s)) : [];
-      if (found.length) { list = found; servicesCache = { list, expires: Date.now() + SERVICES_TTL_MS }; }
-    } catch { /* static list */ }
-    return list;
+    if (signal?.aborted) return STATIC_SERVICES;
+    servicesInFlight ??= (async () => {
+      let list = STATIC_SERVICES;
+      try {
+        const body = await this.httpGetJson<{ data?: unknown }>(`${API}/api/providers`, this.headers, { timeoutMs: 3000 });
+        const found = Array.isArray(body?.data) ? body.data.filter((s): s is string => typeof s === 'string' && /^[a-z0-9_-]{1,40}$/i.test(s)) : [];
+        if (found.length) { list = found; servicesCache = { list, expires: Date.now() + SERVICES_TTL_MS }; }
+      } catch { /* static list */ }
+      return list;
+    })().finally(() => { servicesInFlight = undefined; });
+    return (await unlessAborted(servicesInFlight, signal)) ?? STATIC_SERVICES;
   }
 
   /** The API base for a title (a service name is appended per request). */
@@ -143,36 +148,50 @@ export class RivestreamExtractor extends BaseExtractor {
     return type === 'tv' ? `${API}/api/provider?id=${id}&season=${season}&episode=${episode}` : `${API}/api/provider?id=${id}`;
   }
 
-  /** One service's answer for the title as a stream (not yet probed); null when it lists nothing. */
-  protected async askService(service: string, base: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
+  private async askServiceDetailed(service: string, base: string, signal?: AbortSignal): Promise<{ stream: ExtractedStream | null; penalize: boolean }> {
     let url = `${base}&provider=${encodeURIComponent(service)}`;
     if (CACHE_BUSTED.has(service.toLowerCase())) url += `&cb=${Math.floor(Date.now() / 3_000_000)}`;
     let answer: Answer;
     try {
       answer = await this.httpGetJson<Answer>(url, this.headers, { signal, timeoutMs: 6000 });
-    } catch { return null; }
+    } catch (e) {
+      if (!signal?.aborted) traceNote(this.id, `${service}: ${e instanceof Error ? e.message.slice(0, 80) : 'failed'}`);
+      const skipPenalty = Boolean(signal?.aborted) || isRateLimited(e) || (!(e instanceof HttpError) && !(e instanceof NotJsonError));
+      return { stream: null, penalize: !skipPenalty };
+    }
     const d = answer?.data;
-    const rows = (Array.isArray(d) ? d : d?.sources ?? []).filter(r => typeof r?.url === 'string' && r.url.startsWith('http'))
+    const rows = (Array.isArray(d) ? d : d?.sources ?? []).filter(r => typeof r?.url === 'string' && /^https:\/\//i.test(r.url))
       .sort(byQualityDesc);
-    if (rows.length === 0) return null;
+    if (rows.length === 0) return { stream: null, penalize: true };
     const best = rows[0];
     // Headers come from the wrapper as given, then the real link is played without it.
-    const headers = proxyHeaders(best.url!) ?? { Referer: REFERER, 'User-Agent': BROWSER_UA };
+    const headers = proxyHeaders(best.url!) ?? { Referer: `${this.mainUrl}/`, 'User-Agent': BROWSER_UA };
     if (!headers['User-Agent']) headers['User-Agent'] = BROWSER_UA;
     const streamUrl = unwrapProxyUrl(best.url!);
     const format = formatOf(streamUrl, best.format);
     // Every rendition the service listed (HLS ones too), when they are really different files.
     const qualities = distinctRenditions(rows.map(r => ({ quality: String(r.quality ?? ''), url: unwrapProxyUrl(r.url!) })));
     const captions = Array.isArray(d) || !d ? [] : d.captions;
-    return { url: streamUrl, format, quality: best.quality, headers, subtitles: toSubtitles(captions), qualities, serverId: this.id, serverName: `${this.name} ${service}` };
+    return {
+      stream: { url: streamUrl, format, quality: best.quality, headers, subtitles: toSubtitles(captions), qualities, serverId: this.id, serverName: `${this.name} ${service}` },
+      penalize: true
+    };
+  }
+
+  /** One service's answer for the title as a stream (not yet probed); null when it lists nothing. */
+  protected async askService(service: string, base: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
+    return (await this.askServiceDetailed(service, base, signal)).stream;
   }
 
   /** One service's answer for the title, probed; null when it has nothing playable. */
   protected async fromService(service: string, base: string, signal?: AbortSignal): Promise<ExtractedStream | null> {
-    const found = await this.askService(service, base, signal);
+    const detailed = this.askService === RivestreamExtractor.prototype.askService
+      ? await this.askServiceDetailed(service, base, signal)
+      : { stream: await this.askService(service, base, signal), penalize: true };
+    const found = detailed.stream;
     const ok = Boolean(found && (await this.probe(found, signal)));
-    // A cancelled lookup says nothing about the service.
-    if (!signal?.aborted) noteService(service, ok);
+    // A cancelled lookup or a rate-limit / network error says nothing about the service.
+    if (!signal?.aborted && (ok || detailed.penalize)) noteService(service, ok);
     if (!ok || !found) return null;
     if (found.format !== 'mp4') {
       // The probe just read the playlist (memoised): the audio tracks it declares, at no cost.
@@ -192,13 +211,15 @@ export class RivestreamExtractor extends BaseExtractor {
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { signal } = params;
     // A 429 closed the host (hostLimiter.ts): answer at once instead of failing every service.
-    if (hostLimiter.isClosed(API)) return null;
+    if (hostLimiter.isClosed(API)) { traceNote(this.id, restingNote('api', hostLimiter.closedForMs(API))); return null; }
     const services = await this.orderedServices(signal);
     const base = this.titleBase(params);
     // Best services first, a few at a time; the first playable stream ends the walk (and the race may
     // cancel it sooner). A slow batch does not hold up the next one for more than HEDGE_MS.
-    return hedgedWalk(services, service => this.fromService(service, base, signal), {
+    const hit = await hedgedWalk(services, service => this.fromService(service, base, signal), {
       batch: SERVICES_AT_ONCE, hedgeMs: HEDGE_MS, signal, stop: () => hostLimiter.isClosed(API)
     });
+    if (!hit && hostLimiter.isClosed(API)) traceNote(this.id, restingNote('api', hostLimiter.closedForMs(API)));
+    return hit;
   }
 }

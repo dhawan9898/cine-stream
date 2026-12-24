@@ -27,6 +27,8 @@ interface Stat {
   backoffMs: number;
   /** When the in-flight probe started (0 = none). A probe that never reports back expires. */
   probeAt: number;
+  /** True once at least one success latency sample has seeded `ms`. */
+  hasMs?: boolean;
 }
 
 export interface KeyValueStore {
@@ -43,6 +45,8 @@ export interface ProviderStatsOptions {
   maxBackoffMs?: number;
   /** Weight of a new sample in the moving averages. */
   alpha?: number;
+  /** Optional debounce window (ms) for persisting stats to storage; 0 writes immediately. */
+  saveDebounceMs?: number;
 }
 
 /** Assumed time for a provider nothing is known about yet: neither favoured nor avoided. */
@@ -64,6 +68,9 @@ export class ProviderStats {
   private readonly baseBackoffMs: number;
   private readonly maxBackoffMs: number;
   private readonly alpha: number;
+  private readonly saveDebounceMs: number;
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private dirty = false;
 
   constructor(opts: ProviderStatsOptions = {}) {
     this.store = opts.store ?? (() => { try { return globalThis.localStorage; } catch { return undefined; } })();
@@ -73,6 +80,7 @@ export class ProviderStats {
     this.baseBackoffMs = opts.baseBackoffMs ?? 30_000;
     this.maxBackoffMs = opts.maxBackoffMs ?? 10 * 60_000;
     this.alpha = opts.alpha ?? 0.3;
+    this.saveDebounceMs = opts.saveDebounceMs ?? 0;
     if (this.key && this.store) {
       try {
         const raw = this.store.getItem(this.key);
@@ -92,18 +100,70 @@ export class ProviderStats {
   }
 
   private get(id: string): Stat {
-    return (this.stats[id] ??= { ms: UNKNOWN_MS, rate: 0.5, samples: 0, fails: 0, nextProbeAt: 0, backoffMs: this.baseBackoffMs, probeAt: 0 });
+    return (this.stats[id] ??= { ms: UNKNOWN_MS, rate: 0.5, samples: 0, fails: 0, nextProbeAt: 0, backoffMs: this.baseBackoffMs, probeAt: 0, hasMs: false });
+  }
+
+  private writeNow(): void {
+    if (!this.key || !this.store) return;
+    this.dirty = false;
+    try { this.store.setItem(this.key, JSON.stringify(this.stats)); } catch { /* storage unavailable */ }
   }
 
   private save(): void {
     if (!this.key || !this.store) return;
-    try { this.store.setItem(this.key, JSON.stringify(this.stats)); } catch { /* storage unavailable */ }
+    if (this.saveDebounceMs <= 0) {
+      this.writeNow();
+      return;
+    }
+    this.dirty = true;
+    if (this.saveTimer !== undefined) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined;
+      if (this.dirty) this.writeNow();
+    }, this.saveDebounceMs);
+    (this.saveTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** Immediately persists any pending debounced stats write. */
+  flush(): void {
+    if (this.saveTimer !== undefined) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = undefined;
+    }
+    if (this.dirty) this.writeNow();
   }
 
   state(id: string): BreakerState {
     const s = this.stats[id];
     if (!s || s.fails < this.failsToOpen) return 'closed';
     return this.now() >= s.nextProbeAt ? 'half-open' : 'open';
+  }
+
+  /** Pure check: whether the provider may be asked now without consuming a half-open probe slot. */
+  canAdmit(id: string): boolean {
+    const st = this.state(id);
+    if (st === 'closed') return true;
+    if (st === 'open') return false;
+    const s = this.stats[id];
+    return !s || s.probeAt <= 0 || this.now() - s.probeAt >= PROBE_EXPIRES_MS;
+  }
+
+  /**
+   * Claims the single probe slot for a half-open provider.
+   * Returns true only when this call actually claimed a half-open probe slot.
+   */
+  acquireProbe(id: string): boolean {
+    if (this.state(id) !== 'half-open') return false;
+    const s = this.get(id);
+    if (s.probeAt > 0 && this.now() - s.probeAt < PROBE_EXPIRES_MS) return false;
+    s.probeAt = this.now();
+    return true;
+  }
+
+  /** Releases an in-flight half-open probe slot when a call ends without a provider outcome. */
+  releaseProbe(id: string): void {
+    const s = this.stats[id];
+    if (s && s.probeAt > 0) s.probeAt = 0;
   }
 
   /**
@@ -114,10 +174,7 @@ export class ProviderStats {
     const st = this.state(id);
     if (st === 'closed') return true;
     if (st === 'open') return false;
-    const s = this.get(id);
-    if (s.probeAt > 0 && this.now() - s.probeAt < PROBE_EXPIRES_MS) return false;
-    s.probeAt = this.now();
-    return true;
+    return this.acquireProbe(id);
   }
 
   /** Records how a lookup went. `ms` is the time to a playable stream (successes only). */
@@ -127,7 +184,11 @@ export class ProviderStats {
     s.samples++;
     s.rate = s.rate * (1 - this.alpha) + (ok ? 1 : 0) * this.alpha;
     if (ok) {
-      if (ms !== undefined && ms >= 0) s.ms = s.samples <= 1 ? ms : s.ms * (1 - this.alpha) + ms * this.alpha;
+      if (ms !== undefined && Number.isFinite(ms) && ms >= 0) {
+        const seeded = s.hasMs ?? (s.samples > 1 && s.ms !== UNKNOWN_MS);
+        s.ms = !seeded ? ms : s.ms * (1 - this.alpha) + ms * this.alpha;
+        s.hasMs = true;
+      }
       s.fails = 0;
       s.backoffMs = this.baseBackoffMs;
       s.nextProbeAt = 0;

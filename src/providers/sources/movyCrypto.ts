@@ -108,11 +108,15 @@ function nextWord(ks: Keystream, counter: number): number {
 }
 
 function decodeBase64Url(payload: string): Uint8Array {
-  const normalized = payload
-    .replace(/-/g, "+")
-    .replace(/_/g, "/")
-    .padEnd(4 * Math.ceil(payload.length / 4), "=");
-  return Uint8Array.from(atob(normalized), (c) => c.charCodeAt(0));
+  try {
+    const normalized = payload
+      .replace(/-/g, "+")
+      .replace(/_/g, "/")
+      .padEnd(4 * Math.ceil(payload.length / 4), "=");
+    return Uint8Array.from(atob(normalized), (c) => c.charCodeAt(0));
+  } catch {
+    throw new MovyDecryptError("decrypt failed: malformed payload");
+  }
 }
 
 export class MovyDecryptError extends Error {

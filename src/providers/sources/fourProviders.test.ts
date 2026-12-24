@@ -160,3 +160,49 @@ test('English content picks English providers and never regional scrapers as mai
   assert.equal(best?.audios, undefined);
 });
 
+test('Jellyfin: container aliases, multi-episode files, PlaySessionId, NotJsonError, and idMapper forget on 404/empty', async () => {
+  const { JellyfinSource, streamsFor } = await import('./jellyfin.ts');
+  const { idMapper } = await import('./idMapper.ts');
+  const { saveUserPreferences } = await import('../../services/historyService.ts');
+  const { HttpError } = await import('../core/http.ts');
+
+  const cfg = { url: 'https://jf.test', apiKey: 'secret' };
+  const movStreams = streamsFor(cfg, { Id: 'i1', MediaSources: [{ Id: 'ms1', Container: 'mov,mp4' }] }, true);
+  assert.ok(movStreams[0].url.includes('/stream.mp4?'));
+  const mkvStreams = streamsFor(cfg, { Id: 'i2', MediaSources: [{ Id: 'ms2', Container: 'matroska,webm' }] }, true);
+  assert.ok(mkvStreams[0].url.includes('/stream.mkv?'));
+  assert.notEqual(movStreams[1].url, mkvStreams[1].url);
+  assert.ok(movStreams[1].url.includes('PlaySessionId='));
+
+  saveUserPreferences({ jellyfinUrl: 'https://jf.test', jellyfinApiKey: 'secret' });
+  try {
+    const jf = new JellyfinSource();
+    (jf as unknown as { httpGet: (u: string) => Promise<string> }).httpGet = async (u: string) => {
+      if (u.includes('searchTerm=Show')) {
+        return JSON.stringify({ Items: [{ Id: 's1', Name: 'Show', Type: 'Series', ProductionYear: 2024, ProviderIds: { Tmdb: '4200' } }] });
+      }
+      if (u.includes('/Shows/s1/Episodes')) {
+        return JSON.stringify({ Items: [{ Id: 'ep12', IndexNumber: 1, IndexNumberEnd: 2, ParentIndexNumber: 1, MediaSources: [{ Id: 'ms12', Container: 'mp4' }] }] });
+      }
+      throw new Error('unexpected ' + u);
+    };
+    const multi = await jf.extractAll({ id: 4200, type: 'tv', season: 1, episode: 2, title: 'Show', year: 2024 });
+    assert.equal(multi.length, 1);
+    assert.ok(multi[0].url.includes('/Videos/ep12/'));
+
+    // Cached ID returning 404 forgets the stale mapping
+    assert.ok(idMapper.cached('jellyfin:https://jf.test', { tmdbId: 4200, type: 'tv', title: 'Show', year: 2024 }));
+    (jf as unknown as { httpGet: () => Promise<string> }).httpGet = async () => { throw new HttpError(404); };
+    assert.deepEqual(await jf.extractAll({ id: 4200, type: 'tv', season: 1, episode: 2, title: 'Show', year: 2024 }), []);
+    assert.equal(idMapper.cached('jellyfin:https://jf.test', { tmdbId: 4200, type: 'tv', title: 'Show', year: 2024 }), undefined);
+
+    // Non-JSON response throws NotJsonError inside getJson (caught cleanly by extractAll, rejected on testConnection? No, testConnection returns { ok: false })
+    (jf as unknown as { httpGet: () => Promise<string> }).httpGet = async () => '<html>Bad Gateway</html>';
+    const conn = await jf.testConnection();
+    assert.equal(conn.ok, false);
+    assert.match(conn.message, /not JSON/);
+  } finally {
+    saveUserPreferences({ jellyfinUrl: '', jellyfinApiKey: '' });
+  }
+});
+

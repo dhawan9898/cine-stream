@@ -6,6 +6,7 @@
 // are scored on title, year and kind, and only a confident match is kept: 30 days for a match, 1 day for
 // "not on this site". A wrong match is worse than none - it would play the wrong film.
 import { TtlStore } from '../core/ttlStore.ts';
+import { unlessAborted } from './common.ts';
 
 export interface TitleRef {
   tmdbId: number;
@@ -32,10 +33,23 @@ const MISS_TTL_MS = 24 * 60 * 60 * 1000;
 /** Below this a candidate is not accepted. */
 export const MIN_CONFIDENCE = 0.8;
 
+const SEQ_WORDS: Record<string, string> = {
+  one: '1', i: '1', two: '2', ii: '2', three: '3', iii: '3',
+  four: '4', iv: '4', five: '5', v: '5', six: '6', vi: '6',
+  seven: '7', vii: '7', eight: '8', viii: '8', nine: '9', ix: '9', ten: '10', x: '10'
+};
+
+function trailingSequel(s: string): string | null {
+  const part = s.match(/(?:^|\s)(?:part|pt|chapter|vol|volume)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten|i|ii|iii|iv|v|vi{1,3}|ix|x)(?=\s|$)/);
+  if (part) return SEQ_WORDS[part[1]] ?? part[1];
+  const num = s.match(/\s(\d+|ii|iii|iv|v|vi{1,3}|ix)$/);
+  return num ? (SEQ_WORDS[num[1]] ?? num[1]) : null;
+}
+
 /** Lower case, accents and punctuation gone, '&' as 'and', a leading article dropped. */
 export function normalizeTitle(t: string): string {
   return t
-    .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
     .replace(/['’`]/g, '')
@@ -50,10 +64,11 @@ export function titleSimilarity(a: string, b: string): number {
   const y = normalizeTitle(b);
   if (!x || !y) return 0;
   if (x === y) return 1;
+  const k = x.length < 2 || y.length < 2 ? 1 : 2;
   const grams = (s: string) => {
     const out = new Map<string, number>();
-    for (let i = 0; i < s.length - 1; i++) {
-      const g = s.slice(i, i + 2);
+    for (let i = 0; i <= s.length - k; i++) {
+      const g = s.slice(i, i + k);
       out.set(g, (out.get(g) ?? 0) + 1);
     }
     return out;
@@ -62,8 +77,10 @@ export function titleSimilarity(a: string, b: string): number {
   const gb = grams(y);
   let overlap = 0;
   for (const [g, n] of ga) overlap += Math.min(n, gb.get(g) ?? 0);
-  const total = Math.max(1, x.length - 1 + y.length - 1);
-  return (2 * overlap) / total;
+  const total = Math.max(1, (x.length - k + 1) + (y.length - k + 1));
+  let score = (2 * overlap) / total;
+  if (trailingSequel(x) !== trailingSequel(y)) score *= 0.6;
+  return score;
 }
 
 /** How sure we are that `c` is `ref`: 0 for the wrong kind or a year more than one off. */
@@ -92,7 +109,7 @@ export function bestMatch(candidates: SiteTitle[], ref: TitleRef): { match: Site
 
 export class IdMapper {
   private store: TtlStore<SiteTitle | null>;
-  private inFlight = new Map<string, Promise<SiteTitle | null>>();
+  private inFlight = new Map<string, { work: Promise<SiteTitle | null>; signals: Array<AbortSignal | undefined> }>();
 
   constructor(storageKey = 'cinestream_id_map_v1', store?: TtlStore<SiteTitle | null>) {
     this.store = store ?? new TtlStore<SiteTitle | null>(storageKey, 3000);
@@ -113,11 +130,17 @@ export class IdMapper {
    * fails (network) caches nothing; one that finds no confident match caches "absent" for a day.
    */
   map(sourceId: string, ref: TitleRef, search: (query: string) => Promise<SiteTitle[]>, signal?: AbortSignal): Promise<SiteTitle | null> {
+    if (signal?.aborted) return Promise.resolve(null);
     const cached = this.cached(sourceId, ref);
     if (cached !== undefined) return Promise.resolve(cached);
     const key = this.key(sourceId, ref);
     const running = this.inFlight.get(key);
-    if (running) return running;
+    if (running) {
+      running.signals.push(signal);
+      return unlessAborted(running.work, signal);
+    }
+    const signals: Array<AbortSignal | undefined> = [signal];
+    const allAborted = () => signals.every(s => s?.aborted);
     const work = (async () => {
       const queries = [...new Set([ref.title, ref.originalTitle].filter((q): q is string => Boolean(q && q.trim())))];
       if (queries.length === 0) return null;
@@ -125,6 +148,7 @@ export class IdMapper {
       // lookup was cancelled, a mirror timed out) says nothing about whether the site has the title.
       let complete = true;
       for (const q of queries) {
+        if (allAborted()) return null;
         let candidates: SiteTitle[];
         try {
           candidates = await search(q);
@@ -132,18 +156,18 @@ export class IdMapper {
           complete = false;
           continue;
         }
-        if (signal?.aborted) return null;
+        if (allAborted()) return null;
         const best = bestMatch(candidates, ref);
         if (best) {
           this.store.set(key, best.match, MATCH_TTL_MS);
           return best.match;
         }
       }
-      if (complete && !signal?.aborted) this.store.set(key, null, MISS_TTL_MS);
+      if (complete && !allAborted()) this.store.set(key, null, MISS_TTL_MS);
       return null;
     })().finally(() => this.inFlight.delete(key));
-    this.inFlight.set(key, work);
-    return work;
+    this.inFlight.set(key, { work, signals });
+    return unlessAborted(work, signal);
   }
 
   /** The mapped id turned out wrong or gone (e.g. a 404): look it up again next time. */
@@ -175,7 +199,7 @@ export async function searchMirrors(
       // try the next mirror
     }
   }
-  if (signal?.aborted) throw new Error('search cancelled');
+  if (signal?.aborted) throw Object.assign(new Error('search cancelled'), { name: 'AbortError' });
   if (!answered) throw new Error('no mirror answered');
   return [];
 }

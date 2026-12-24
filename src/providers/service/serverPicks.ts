@@ -21,23 +21,34 @@ function storage(): Storage | undefined {
 
 function read(): Picks {
   try {
-    const parsed = JSON.parse(storage()?.getItem(STORAGE_KEY) ?? '{}') as Picks;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    const parsed: unknown = JSON.parse(storage()?.getItem(STORAGE_KEY) ?? '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Picks = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const p = v as { serverId?: unknown; at?: unknown } | null;
+      if (p && typeof p.serverId === 'string' && p.serverId && typeof p.at === 'number' && Number.isFinite(p.at)) {
+        out[k] = { serverId: p.serverId, at: p.at };
+      }
+    }
+    return out;
   } catch {
     return {};
   }
 }
 
-function write(picks: Picks): void {
-  // Newest first; past the cap the oldest picks go.
-  const kept = Object.entries(picks).sort(([, a], [, b]) => b.at - a.at).slice(0, MAX_SHOWS);
+function write(picks: Picks, now = Date.now()): void {
+  // Newest first; drop expired picks and past the cap the oldest picks go.
+  const kept = Object.entries(picks)
+    .filter(([, p]) => now - p.at < KEEP_MS)
+    .sort(([, a], [, b]) => b.at - a.at)
+    .slice(0, MAX_SHOWS);
   try { storage()?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept))); } catch { /* storage unavailable */ }
 }
 
 /** The viewer picked `serverId` for this show. */
 export function rememberServerPick(show: ShowRef, serverId: string, now = Date.now()): void {
   if (!serverId) return;
-  write({ ...read(), [keyOf(show)]: { serverId, at: now } });
+  write({ ...read(), [keyOf(show)]: { serverId, at: now } }, now);
 }
 
 /** The server the viewer picked for this show, while the pick is recent enough to still mean something. */

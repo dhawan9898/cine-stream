@@ -100,3 +100,32 @@ test('FlixHQ: a title that is not on the site gives nothing (and is not searched
   await src.extractAll({ id: 77, type: 'movie', title: 'Not On The Site', year: 2001 });
   assert.equal(requests.length, before);
 });
+
+test('FlixHQ fixes: single quotes, title before href, nested season tags, mainUrl unchanged on empty mirror, and search error traceNote', async () => {
+  const card = `<div class='flw-item'><a title='Reversed Film' href='/movie/watch-reversed-film-99'></a><span class='fdi-item'>2023</span></div>`;
+  assert.deepEqual(flix.parseSearch(card).map(x => [x.siteId, x.title, x.year]), [['99', 'Reversed Film', 2023]]);
+
+  const nestedSeasons = `<a data-id='123' href='javascript:;'><i></i><span>Season 4</span></a>`;
+  assert.deepEqual(flix.parseSeasons(nestedSeasons), { 4: '123' });
+
+  const { setTraceSink } = await import('../core/trace.ts');
+  const notes: string[] = [];
+  setTraceSink((id, note) => { if (id === 'flixhq2') notes.push(note); });
+  try {
+    const src = new flix.FlixHQSource();
+    src.applyConfig({ mainUrl: 'https://primary.test', mirrors: ['https://mirror.test'] });
+    (src as unknown as { httpGet: (u: string) => Promise<string> }).httpGet = async u => {
+      if (u.startsWith('https://primary.test')) throw new Error('timeout');
+      return '<div class="film_list-wrap"></div>';
+    };
+    await src.extractAll({ id: 88, type: 'movie', title: 'Empty Mirror Film', year: 2024 });
+    assert.equal(src.mainUrl, 'https://primary.test', 'mainUrl must not mutate on empty results');
+
+    const errSrc = new flix.FlixHQSource();
+    (errSrc as unknown as { httpGet: () => Promise<string> }).httpGet = async () => { throw new Error('HTTP 503'); };
+    await errSrc.extractAll({ id: 89, type: 'movie', title: 'Errored Film', year: 2024 });
+    assert.ok(notes.some(n => n.includes('HTTP 503') && !n.includes('not on the site')));
+  } finally {
+    setTraceSink(null);
+  }
+});

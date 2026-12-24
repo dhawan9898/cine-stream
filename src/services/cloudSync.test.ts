@@ -667,3 +667,84 @@ test('while the server is away, saving progress does not ask it again and again,
   assert.equal(sync.getStatus().error, null, 'found by itself that the server is back');
   assert.ok(await playFor(60) > 1, 'and syncs as usual again');
 });
+
+test('signing out and signing in resets prior outage backoff and pending timers', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { sync, asked, goAway } = await syncedDevice();
+  goAway(outages['no connection']);
+  // Accumulate 3 outages -> next retry backoff would be 120s.
+  await sync.syncNow();
+  await sync.syncNow();
+  await sync.syncNow();
+  await sync.signOut();
+
+  goAway(null);
+  await sync.signIn('a@b.c', 'right');
+  const before = asked();
+  sync.schedule();
+  t.mock.timers.tick(4_000);
+  for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.ok(asked() > before, 'new session must debounce at 4s instead of inheriting prior outage backoff');
+});
+
+test('signing in while a prior-epoch sync is still running drains it before finishing the new sync', async () => {
+  const server = fakeSupabase();
+  let releasePrior: () => void = () => undefined;
+  let holdPrior = true;
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (holdPrior && String(input).includes('/rest/v1/user_data')) {
+      holdPrior = false;
+      await new Promise<void>(resolve => { releasePrior = resolve; });
+      return new Response('unavailable', { status: 503 });
+    }
+    return server.fetchImpl(input, init);
+  }) as typeof fetch;
+
+  const { sync, store } = expiredDevice(fetchImpl);
+  store.set('cinestream_cloud_session', JSON.stringify({ accessToken: 'tok', refreshToken: 'ref', expiresAt: Date.now() + 3_600_000, user: { id: 'u1', email: 'a@b.c' } }));
+  const priorRun = sync.syncNow();
+  await new Promise(resolve => setTimeout(resolve, 5));
+
+  await sync.signOut();
+  let signedIn = false;
+  const signingIn = sync.signIn('a@b.c', 'right').then(() => { signedIn = true; });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(signedIn, false, 'signIn must not resolve before prior-epoch sync drains and new sync finishes');
+
+  releasePrior();
+  await priorRun;
+  await signingIn;
+  assert.equal(signedIn, true);
+  assert.equal(sync.getStatus().error, null, 'prior-epoch failure must not surface on new session');
+  assert.deepEqual(server.rows.get('history'), [{ id: 1, at: 5 }]);
+});
+
+test('concurrent token refresh calls coalesce into one request under refresh-token rotation', async () => {
+  let validRefresh = 'ref';
+  let refreshCalls = 0;
+  let releaseRefresh: () => void = () => undefined;
+  let markStarted: () => void = () => undefined;
+  const started = new Promise<void>(resolve => { markStarted = resolve; });
+  const rotatingFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).includes('/auth/v1/token')) return new Response('[]', { status: 200 });
+    refreshCalls++;
+    markStarted();
+    const body = JSON.parse(String(init?.body)) as { refresh_token?: string };
+    await new Promise<void>(resolve => { releaseRefresh = resolve; });
+    if (body.refresh_token !== validRefresh) {
+      return new Response(JSON.stringify({ error_description: 'Invalid Refresh Token: Already Used' }), { status: 400 });
+    }
+    validRefresh = 'ref-2';
+    return new Response(JSON.stringify({ access_token: 'tok-2', refresh_token: 'ref-2', expires_in: 3600, user: { id: 'u1', email: 'a@b.c' } }), { status: 200 });
+  }) as typeof fetch;
+
+  const { sync } = expiredDevice(rotatingFetch);
+  const p1 = sync.syncNow();
+  const p2 = sync.syncNow();
+  await started;
+  releaseRefresh();
+  await Promise.all([p1, p2]);
+  assert.equal(refreshCalls, 1);
+  assert.equal(sync.getStatus().user?.id, 'u1');
+  await sync.signOut();
+});

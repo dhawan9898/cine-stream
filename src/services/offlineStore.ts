@@ -12,9 +12,9 @@
 // handle storage errors.
 
 const DB_NAME = 'cinestream-offline';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
-export type StoreName = 'cache' | 'downloads';
+export type StoreName = 'cache' | 'downloads' | 'posters';
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
@@ -30,6 +30,7 @@ function openDb(): Promise<IDBDatabase | null> {
           db.createObjectStore('cache', { keyPath: 'key' }).createIndex('savedAt', 'savedAt');
         }
         if (!db.objectStoreNames.contains('downloads')) db.createObjectStore('downloads', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('posters')) db.createObjectStore('posters', { keyPath: 'key' });
       };
       request.onsuccess = () => {
         const db = request.result;
@@ -66,8 +67,39 @@ export function idbGet<T>(store: StoreName, key: string): Promise<T | null> {
   return run<T | undefined>(store, 'readonly', s => s.get(key) as IDBRequest<T | undefined>).then(v => v ?? null);
 }
 
+function isQuotaError(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { name?: string }).name === 'QuotaExceededError';
+}
+
+async function runPut(store: StoreName, value: object): Promise<{ ok: boolean; quota: boolean }> {
+  const db = await openDb();
+  if (!db) return { ok: false, quota: false };
+  return new Promise(resolve => {
+    let settled = false;
+    const done = (ok: boolean, quota = false) => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok, quota });
+    };
+    try {
+      const tx = db.transaction(store, 'readwrite');
+      const request = tx.objectStore(store).put(value);
+      request.onerror = () => done(false, isQuotaError(request.error));
+      tx.oncomplete = () => done(true, false);
+      tx.onabort = () => done(false, isQuotaError(tx.error) || isQuotaError(request.error));
+      tx.onerror = () => done(false, isQuotaError(tx.error) || isQuotaError(request.error));
+    } catch (e) {
+      done(false, isQuotaError(e));
+    }
+  });
+}
+
 export async function idbPut(store: StoreName, value: object): Promise<boolean> {
-  return (await run(store, 'readwrite', s => s.put(value))) !== null;
+  const first = await runPut(store, value);
+  if (first.ok) return true;
+  if (!first.quota || (store !== 'downloads' && store !== 'posters')) return false;
+  await cacheClear();
+  return (await runPut(store, value)).ok;
 }
 
 export async function idbDelete(store: StoreName, key: string): Promise<void> {
@@ -132,7 +164,39 @@ export async function cachePrune(maxAgeMs: number, maxEntries: number): Promise<
   });
 }
 
-/** Empties the cache store (viewed pages, episode lists, details); downloads are kept. */
+/** Empties the cache store (viewed pages, episode lists, details); downloads and posters are kept. */
 export async function cacheClear(): Promise<void> {
   await run('cache', 'readwrite', s => s.clear());
+}
+
+// --------------------------------------------------------------- posters store
+
+interface PosterRow {
+  key: string;
+  value: string;
+  savedAt: number;
+}
+
+export async function posterGet(key: string): Promise<string | null> {
+  const row = await idbGet<PosterRow>('posters', key);
+  if (row) return row.value;
+  const legacy = await cacheRead<string>(key);
+  if (!legacy) return null;
+  void posterPut(key, legacy.value).then(ok => {
+    if (ok) void idbDelete('cache', key);
+  });
+  return legacy.value;
+}
+
+export function posterPut(key: string, value: string): Promise<boolean> {
+  return idbPut('posters', { key, value, savedAt: Date.now() } satisfies PosterRow);
+}
+
+export async function posterDelete(key: string): Promise<void> {
+  await Promise.all([idbDelete('posters', key), idbDelete('cache', key)]);
+}
+
+/** For tests. */
+export function _resetOfflineStoreForTests(): void {
+  dbPromise = null;
 }

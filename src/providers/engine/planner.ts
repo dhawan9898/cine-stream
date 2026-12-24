@@ -88,8 +88,8 @@ export function planRace(providers: StreamExtractor[], title: PlanTitle, inputs:
     }
   }
 
-  // Providers whose breaker is open sit out - unless that would leave nobody.
-  const healthy = usable.filter(e => inputs.admit(e));
+  // Providers whose breaker is open sit out - unless explicitly picked or that would leave nobody.
+  const healthy = usable.filter(e => e.id === title.preferredServerId || inputs.admit(e));
   const active = healthy.length > 0 ? healthy : usable;
 
   // A provider that declared itself strong for the title's language starts at once: it has the original audio.

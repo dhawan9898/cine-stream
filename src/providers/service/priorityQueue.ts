@@ -38,9 +38,10 @@ export class KeyedPriorityQueue<T> {
   push(key: string, payload: T, priority: number): 'added' | 'promoted' | 'duplicate' {
     const existing = this.live.get(key);
     if (existing && existing.priority <= priority) return 'duplicate';
-    const entry: QueueEntry<T> = { key, priority, payload, seq: this.seq++, enqueuedAt: existing?.enqueuedAt ?? this.now() };
+    const entry: QueueEntry<T> = { key, priority, payload, seq: this.seq++, enqueuedAt: this.now() };
     this.live.set(key, entry);
     this.siftUp(this.heap.push(entry) - 1);
+    if (existing) this.compactIfSparse();
     return existing ? 'promoted' : 'added';
   }
 
@@ -70,7 +71,11 @@ export class KeyedPriorityQueue<T> {
     return this.heap[0];
   }
 
-  cancel(key: string): boolean { return this.live.delete(key); }
+  cancel(key: string): boolean {
+    const deleted = this.live.delete(key);
+    if (deleted) this.compactIfSparse();
+    return deleted;
+  }
 
   clear(): void { this.heap = []; this.live.clear(); }
 
@@ -86,7 +91,15 @@ export class KeyedPriorityQueue<T> {
       this.live.delete(worst.key);
       dropped++;
     }
+    this.compactIfSparse();
     return dropped;
+  }
+
+  private compactIfSparse(): void {
+    if (this.heap.length <= 2 * this.live.size) return;
+    if (this.live.size === 0) { this.heap = []; return; }
+    this.heap = Array.from(this.live.values());
+    for (let i = (this.heap.length >> 1) - 1; i >= 0; i--) this.siftDown(i);
   }
 
   /** True when `a` must leave the queue before `b`. */

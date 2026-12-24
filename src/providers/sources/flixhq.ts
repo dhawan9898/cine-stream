@@ -24,6 +24,7 @@ import { isTheaterPrint } from '../core/printClassifier.ts';
 import { traceNote } from '../core/trace.ts';
 
 const SHOW_TTL_MS = 24 * 60 * 60 * 1000;
+const HOP_TIMEOUT_MS = 3000;
 const MAX_SERVERS = 3;
 // Servers whose embeds the sniffer handles best; others (if any) go last.
 const PREFERRED_SERVERS = ['vidcloud', 'upcloud', 'megacloud', 'akcloud'];
@@ -37,9 +38,11 @@ const decode = (s: string) => s
 /** Each <a ...> tag's attributes, in document order (attribute order inside a tag does not matter). */
 function anchors(html: string): Array<Record<string, string>> {
   const out: Array<Record<string, string>> = [];
-  for (const m of html.matchAll(/<a\b([^>]*)>/g)) {
+  for (const m of html.matchAll(/<a\b([^>]*)>/gi)) {
     const attrs: Record<string, string> = {};
-    for (const a of m[1].matchAll(/([a-zA-Z-]+)="([^"]*)"/g)) attrs[a[1].toLowerCase()] = decode(a[2]);
+    for (const a of m[1].matchAll(/([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+      attrs[a[1].toLowerCase()] = decode(a[2] ?? a[3] ?? '');
+    }
     out.push(attrs);
   }
   return out;
@@ -52,22 +55,27 @@ export function searchSlug(q: string): string {
 /** Search page -> titles (lobster: the cards split on class="flw-item"). Theatre-print cards are left out. */
 export function parseSearch(html: string): SiteTitle[] {
   const out: SiteTitle[] = [];
-  for (const card of html.split('class="flw-item"').slice(1)) {
-    const link = card.match(/href="\/((tv|movie)\/watch-[^"]*?-(\d+))"/);
-    if (!link) continue;
-    const titleAttr = card.slice(card.indexOf(link[0])).match(/title="([^"]*)"/);
-    const title = decode((titleAttr?.[1] ?? '').trim());
-    if (!title) continue;
+  for (const card of html.split(/class=["']flw-item["']/).slice(1)) {
+    const cardAnchors = anchors(card);
+    let linkMatch: RegExpMatchArray | null = null;
+    let title = '';
+    for (const a of cardAnchors) {
+      const m = a.href?.match(/^\/((tv|movie)\/watch-[^/?#]*?-(\d+))$/);
+      if (!m) continue;
+      linkMatch ??= m;
+      if (a.title?.trim()) { linkMatch = m; title = a.title.trim(); break; }
+    }
+    if (!linkMatch || !title) continue;
     // The poster badge: HD, SD, or a print kind (CAM, TS, ...). A print is never offered.
     const badge = card.match(/film-poster-quality[^>]*>\s*([^<]*?)\s*</)?.[1];
     if (isTheaterPrint(badge)) continue;
-    const year = [...card.matchAll(/class="fdi-item[^"]*">\s*([^<]*?)\s*</g)].map(m => m[1]).find(t => /^\d{4}$/.test(t));
+    const year = [...card.matchAll(/class=["']fdi-item[^"']*["'][^>]*>\s*([^<]*?)\s*</g)].map(m => m[1]).find(t => /^\d{4}$/.test(t));
     out.push({
-      siteId: link[3],
-      type: link[2] as 'movie' | 'tv',
+      siteId: linkMatch[3],
+      type: linkMatch[2] as 'movie' | 'tv',
       title,
       year: year ? Number(year) : undefined,
-      extra: { path: link[1] }
+      extra: { path: linkMatch[1] }
     });
   }
   return out;
@@ -76,11 +84,11 @@ export function parseSearch(html: string): SiteTitle[] {
 /** Seasons list -> season number -> season id. Accepts data-id or an id at the end of the href. */
 export function parseSeasons(html: string): Record<number, string> {
   const out: Record<number, string> = {};
-  for (const m of html.matchAll(/<a\b([^>]*)>([^<]*)<\/a>/g)) {
+  for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
     const attrs = m[1];
-    const label = m[2];
+    const label = m[2].replace(/<[^>]+>/g, ' ');
     const n = label.match(/(\d+)/);
-    const id = attrs.match(/data-id="(\d+)"/)?.[1] ?? attrs.match(/href="[^"]*-(\d+)"/)?.[1];
+    const id = attrs.match(/data-id\s*=\s*["'](\d+)["']/i)?.[1] ?? attrs.match(/href\s*=\s*["'][^"']*-(\d+)["']/i)?.[1];
     if (n && id) out[Number(n[1])] = id;
   }
   return out;
@@ -154,9 +162,10 @@ export class FlixHQSource extends BaseExtractor {
     let lastError: unknown;
     for (const base of [this.mainUrl, ...this.mirrors.filter(m => m !== this.mainUrl)]) {
       try {
-        const html = await this.httpGet(`${base}/search/${slug}`, { Referer: `${base}/` }, { signal, timeoutMs: 5000 });
-        if (base !== this.mainUrl) this.mainUrl = base;
-        return parseSearch(html);
+        const html = await this.httpGet(`${base}/search/${slug}`, { Referer: `${base}/` }, { signal, timeoutMs: HOP_TIMEOUT_MS });
+        const results = parseSearch(html);
+        if (results.length > 0 && base !== this.mainUrl) this.mainUrl = base;
+        return results;
       } catch (e) {
         lastError = e;
         if (signal?.aborted) break;
@@ -175,26 +184,26 @@ export class FlixHQSource extends BaseExtractor {
 
   private async episodeDataId(siteId: string, season: number, episode: number, signal?: AbortSignal): Promise<string | null> {
     const seasons = await this.cachedMap(`s|${siteId}`, async () =>
-      parseSeasons(await this.httpGet(`${this.mainUrl}/ajax/v2/tv/seasons/${siteId}`, this.ajaxHeaders, { signal })));
+      parseSeasons(await this.httpGet(`${this.mainUrl}/ajax/v2/tv/seasons/${siteId}`, this.ajaxHeaders, { signal, timeoutMs: HOP_TIMEOUT_MS })));
     const seasonId = seasons[season];
     if (!seasonId) return null;
     const episodes = await this.cachedMap(`e|${seasonId}`, async () =>
-      parseEpisodes(await this.httpGet(`${this.mainUrl}/ajax/v2/season/episodes/${seasonId}`, this.ajaxHeaders, { signal })));
+      parseEpisodes(await this.httpGet(`${this.mainUrl}/ajax/v2/season/episodes/${seasonId}`, this.ajaxHeaders, { signal, timeoutMs: HOP_TIMEOUT_MS })));
     return episodes[episode] ?? null;
   }
 
   private async servers(site: SiteTitle, params: ExtractParams): Promise<FlixServer[]> {
     const { signal } = params;
     if (site.type === 'movie') {
-      return parseMovieServers(await this.httpGet(`${this.mainUrl}/ajax/movie/episodes/${site.siteId}`, this.ajaxHeaders, { signal }));
+      return parseMovieServers(await this.httpGet(`${this.mainUrl}/ajax/movie/episodes/${site.siteId}`, this.ajaxHeaders, { signal, timeoutMs: HOP_TIMEOUT_MS }));
     }
     const dataId = await this.episodeDataId(site.siteId, params.season ?? 1, params.episode ?? 1, signal);
     if (!dataId) return [];
-    return parseTvServers(await this.httpGet(`${this.mainUrl}/ajax/v2/episode/servers/${dataId}`, this.ajaxHeaders, { signal }));
+    return parseTvServers(await this.httpGet(`${this.mainUrl}/ajax/v2/episode/servers/${dataId}`, this.ajaxHeaders, { signal, timeoutMs: HOP_TIMEOUT_MS }));
   }
 
   private async embedLink(server: FlixServer, signal?: AbortSignal): Promise<string | null> {
-    const body = await this.httpGet(`${this.mainUrl}/ajax/episode/sources/${server.id}`, this.ajaxHeaders, { signal });
+    const body = await this.httpGet(`${this.mainUrl}/ajax/episode/sources/${server.id}`, this.ajaxHeaders, { signal, timeoutMs: HOP_TIMEOUT_MS });
     try {
       const link = (JSON.parse(body) as { link?: unknown }).link;
       return typeof link === 'string' && /^https?:\/\//.test(link) ? link : null;
@@ -207,26 +216,42 @@ export class FlixHQSource extends BaseExtractor {
     const { signal } = params;
     if (signal?.aborted || !params.title) return [];
     const ref = { tmdbId: params.id, type: params.type, title: params.title, originalTitle: params.originalTitle, year: params.year };
-    const site = await idMapper.map(this.id, ref, q => this.search(q, signal), signal).catch(() => null);
-    if (!site || signal?.aborted) { if (!signal?.aborted) traceNote(this.id, 'title not on the site'); return []; }
+    let searchErr: string | undefined;
+    const site = await idMapper.map(this.id, ref, async q => {
+      try {
+        return await this.search(q, signal);
+      } catch (e) {
+        searchErr = (e as Error).message;
+        throw e;
+      }
+    }, signal).catch(e => { searchErr = (e as Error).message; return null; });
+    if (!site || signal?.aborted) {
+      if (!signal?.aborted) traceNote(this.id, searchErr ? `search: ${searchErr}` : 'title not on the site');
+      return [];
+    }
 
     let servers: FlixServer[];
     try {
       servers = orderServers(await this.servers(site, params)).slice(0, MAX_SERVERS);
-    } catch {
+    } catch (e) {
+      if (!signal?.aborted) traceNote(this.id, `servers: ${(e as Error).message}`);
       return [];
     }
     if (servers.length === 0) { traceNote(this.id, 'no servers'); return []; }
 
     // Every server at once: its embed link, returned for the registry to sniff.
+    let sourceErr: string | undefined;
     const results = await Promise.all(servers.map(async (server): Promise<ExtractedStream | null> => {
       let link: string | null;
-      try { link = await this.embedLink(server, signal); } catch { return null; }
+      try { link = await this.embedLink(server, signal); } catch (e) {
+        if (!signal?.aborted) sourceErr = (e as Error).message;
+        return null;
+      }
       if (!link) return null;
       return { url: link, format: 'hls', isFallbackEmbed: true, serverId: this.id, serverName: `${this.name} ${server.name}` };
     }));
     const found = results.filter((r): r is ExtractedStream => r !== null);
-    if (found.length === 0) traceNote(this.id, 'no embed link from any server');
+    if (found.length === 0 && !signal?.aborted) traceNote(this.id, sourceErr ? `sources: ${sourceErr}` : 'no embed link from any server');
     return found;
   }
 

@@ -3,6 +3,7 @@
 import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
 import { HttpError } from '../core/http.ts';
+import { traceNote } from '../core/trace.ts';
 import { titlePath } from './common.ts';
 
 export class FlixeoExtractor extends BaseExtractor {
@@ -11,22 +12,29 @@ export class FlixeoExtractor extends BaseExtractor {
   mainUrl = 'https://vixsrc.to';
   manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 3000, strongFor: { kinds: ['tv'] }, trust: 'scraper' } satisfies SourceManifest;
 
+  embedUrl(params: { id: number; type: 'movie' | 'tv'; season?: number; episode?: number }): string | null {
+    return `${this.mainUrl.replace(/\/+$/, '')}/${titlePath(params)}`;
+  }
+
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     if (params.signal?.aborted) return null;
-    const page = `${this.mainUrl}/${titlePath(params)}`;
+    const base = this.mainUrl.replace(/\/+$/, '');
+    const page = `${base}/${titlePath(params)}`;
     try {
       const html = await this.httpGet(page, { Referer: 'https://flixeo.tv/', Accept: 'text/html,application/xhtml+xml' }, { signal: params.signal, timeoutMs: 3000 });
       const url = parseMasterPlaylist(html);
       if (url) {
-        return { url, format: 'hls', headers: { Referer: `${this.mainUrl}/`, Origin: this.mainUrl }, serverId: this.id, serverName: this.name };
+        return { url, format: 'hls', headers: { Referer: `${base}/`, Origin: base, 'User-Agent': this.defaultUserAgent }, serverId: this.id, serverName: this.name };
       }
       // The page loaded but builds its player with script: a browser gets the stream.
       return this.embed(page);
     } catch (e) {
+      if (params.signal?.aborted) return null;
       // vixsrc sits behind a Cloudflare browser challenge that a plain request cannot pass (it refused
       // every request from CI and from servers). The app's WebView sniffer is a real browser: on the
       // phone it loads the page, passes the challenge and captures the playlist the player asks for.
-      if (e instanceof HttpError && e.edgeChallenge && !params.signal?.aborted) return this.embed(page);
+      if (e instanceof HttpError && e.edgeChallenge) return this.embed(page);
+      traceNote(this.id, (e as Error).message);
     }
     return null;
   }

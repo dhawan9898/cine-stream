@@ -52,6 +52,13 @@ test('qualities: deduped, tallest first, from height, quality and renditions', (
   assert.deepEqual(o.qualities, ['4K', '1080p', '720p']);
 });
 
+test('qualities: unnamed labels are deduped case-insensitively', () => {
+  const [o] = buildServerOptions([
+    s('a', { quality: 'Auto', qualities: [{ quality: 'auto', url: 'u' }, { quality: ' AUTO ', url: 'v' }, { quality: 'Source', url: 'w' }] })
+  ]);
+  assert.deepEqual(o.qualities, ['Auto', 'Source']);
+});
+
 test('one row per server: its sharpest, then fastest, link; best health first; one recommended', () => {
   const out = buildServerOptions([
     s('slow', { resolveMs: 9000, height: 1080 }),

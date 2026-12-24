@@ -101,3 +101,128 @@ test('addLinks adds other providers\' streams, keeps the played one, skips known
   assert.equal(addLinks('k-add', [link('b', 'b3')]), 0);
   assert.equal(addLinks('missing', [link('z')]), 0);
 });
+
+test('markLinkChecked preserves dead status on both links and records', async () => {
+  const { markLinkChecked } = await import('./streamStore.ts');
+  const a = { url: 'https://a.test/1.m3u8', format: 'hls' as const, serverId: 'a' };
+  const b = { url: 'https://b.test/2.m3u8', format: 'hls' as const, serverId: 'b' };
+  putStream('k-dead-link', a, [], undefined, [a, b]);
+  markStreamDead('k-dead-link');
+  markLinkChecked('k-dead-link', a.url, true);
+  markLinkChecked('k-dead-link', b.url, true);
+  const r = getStreamRecord('k-dead-link')!;
+  assert.equal(r.status, 'dead');
+  assert.equal(r.links?.[0].status, 'dead');
+  assert.equal(r.links?.[1].status, 'alive');
+});
+
+test('openDb resets on failure/close, tx errors warn cleanly, and hydrate validates record shape', async () => {
+  const g = globalThis as { indexedDB?: unknown };
+  const savedIdb = Object.getOwnPropertyDescriptor(g, 'indexedDB');
+  const savedWarn = console.warn;
+  const warnings: unknown[][] = [];
+  console.warn = (...args: unknown[]) => { warnings.push(args); };
+
+  let openCount = 0;
+  let fakeDb: {
+    objectStoreNames: { contains: () => boolean };
+    createObjectStore: () => void;
+    close: () => void;
+    onversionchange: (() => void) | null;
+    onclose: (() => void) | null;
+    transaction: () => unknown;
+  } | null = null;
+  let txErr: (() => void) | null = null;
+
+  Object.defineProperty(g, 'indexedDB', {
+    configurable: true,
+    value: {
+      open: () => {
+        openCount++;
+        const req: Record<string, unknown> = {
+          result: undefined,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+          onupgradeneeded: null
+        };
+        queueMicrotask(() => {
+          if (openCount === 1) {
+            (req.onerror as () => void)();
+            return;
+          }
+          fakeDb = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore: () => {},
+            close: () => {},
+            onversionchange: null,
+            onclose: null,
+            transaction: () => {
+              const tx: Record<string, unknown> = {
+                error: new Error('quota'),
+                onerror: null,
+                onabort: null,
+                objectStore: () => ({
+                  getAll: () => {
+                    const gr: Record<string, unknown> = {
+                      result: [
+                        { key: 'good', value: { url: 'https://ok.test/1.m3u8' }, embeds: [], links: [{ stream: { url: 'https://ok.test/1.m3u8' }, status: 'alive', checkedAt: 10 }, { broken: true }], savedAt: NaN, checkedAt: NaN, status: 'alive' },
+                        { key: 'no-value', embeds: [], checkedAt: 10, status: 'alive' },
+                        { key: 'bad-value', value: 'nope', embeds: [], checkedAt: 10, status: 'alive' },
+                        { key: 'bad-embeds', value: { url: 'https://x.test' }, embeds: 'bad', checkedAt: 10, status: 'alive' },
+                        { key: 'bad-links', value: { url: 'https://x.test' }, embeds: [], links: 'bad', checkedAt: 10, status: 'alive' }
+                      ],
+                      onsuccess: null,
+                      onerror: null
+                    };
+                    queueMicrotask(() => (gr.onsuccess as () => void)());
+                    return gr;
+                  },
+                  put: () => { queueMicrotask(() => { txErr = tx.onerror as (() => void) | null; txErr?.(); }); },
+                  delete: () => { queueMicrotask(() => { (tx.onabort as (() => void) | null)?.(); }); }
+                })
+              };
+              return tx;
+            }
+          };
+          req.result = fakeDb;
+          (req.onsuccess as () => void)();
+        });
+        return req;
+      }
+    }
+  });
+  try {
+    const fresh = await import('./streamStore.ts?idb=1') as typeof import('./streamStore.ts');
+    await fresh.streamStoreReady;
+    assert.equal(openCount, 1, 'initial failed open attempted once');
+    // Reset happened, so a write retries openDb and succeeds.
+    fresh.putStream('retry-key', { url: 'https://retry.test/1.m3u8' });
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(openCount, 2, 'dbPromise reset after open failure');
+    assert.ok(warnings.length >= 1, 'tx.onerror logged a warning');
+
+    // Simulate db.onclose and verify next persist re-opens.
+    fakeDb!.onclose?.();
+    fresh.putStream('after-close', { url: 'https://retry.test/2.m3u8' });
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(openCount, 3, 'dbPromise reset on db.onclose');
+
+    // Test hydrate validation with a second fresh module where open succeeds immediately.
+    openCount = 1; // so next open (count -> 2) returns the hydrated dataset
+    const hydrated = await import('./streamStore.ts?idb=2') as typeof import('./streamStore.ts');
+    await hydrated.streamStoreReady;
+    const good = hydrated.getStreamRecord('good');
+    assert.ok(good);
+    assert.equal(good.checkedAt, 0);
+    assert.equal(good.savedAt, 0);
+    assert.equal(good.links?.length, 1);
+    assert.equal(hydrated.getStreamRecord('no-value'), undefined);
+    assert.equal(hydrated.getStreamRecord('bad-value'), undefined);
+    assert.equal(hydrated.getStreamRecord('bad-embeds'), undefined);
+    assert.equal(hydrated.getStreamRecord('bad-links'), undefined);
+  } finally {
+    console.warn = savedWarn;
+    if (savedIdb) Object.defineProperty(g, 'indexedDB', savedIdb); else delete g.indexedDB;
+  }
+});

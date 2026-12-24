@@ -6,15 +6,17 @@ import { BaseExtractor } from './base.ts';
 import type { ExtractedStream, SourceManifest, ExtractParams } from '../core/types.ts';
 import { byQualityDesc, distinctRenditions, formatOf, hedgedWalk, setBounded, titlePath, toSubtitles } from './common.ts';
 import { hostLimiter } from '../core/hostLimiter.ts';
-import { BROWSER_UA, HttpError, isRateLimited } from '../core/http.ts';
-import { decryptMovyPayload } from './movyCrypto.ts';
+import { BROWSER_UA, HttpError } from '../core/http.ts';
+import { decryptMovyPayload, MovyDecryptError } from './movyCrypto.ts';
 import { restingNote, traceNote } from '../core/trace.ts';
 
 const API = 'https://api.wecollege.net';
+hostLimiter.configure(new URL(API).hostname, { rps: 3, burst: 4 });
 const REFERER = 'https://www.movy.sx/';
 const ORIGIN = 'https://www.movy.sx';
 // The site's own picker order (as in Kunai). atlanta, orlando and tampa were dropped there: dead lanes.
-const LANES = ['berlin', 'paris', 'dallas', 'boise', 'miami', 'phoenix', 'munich', 'seattle', 'portland', 'cancun', 'austin', 'delhi'];
+const LANES = ['berlin', 'paris', 'dallas', 'boise', 'miami', 'phoenix', 'delhi', 'munich', 'seattle', 'portland', 'cancun', 'austin'];
+const INDIAN_LANGS = new Set(['hi', 'te', 'ta', 'ml', 'kn', 'bn', 'mr', 'pa']);
 // One lane at a time, the next after LANE_HEDGE_MS if the current one is slow. Three at once (as
 // before) drew a 429 within a few titles, and a 429 closes the whole API for minutes.
 const LANES_AT_ONCE = 1;
@@ -40,7 +42,7 @@ export class MovyExtractor extends BaseExtractor {
   name = 'Movy';
   mainUrl = API;
   // Rate limited (a 429 closes its host for a while, see hostLimiter.ts): last of the Kunai APIs.
-  manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 2600, linkTtlMs: 2 * 60 * 1000, trust: 'api', maxConcurrent: 1 } satisfies SourceManifest;
+  manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 2600, linkTtlMs: 2 * 60 * 1000, deepProbe: true, trust: 'api', maxConcurrent: 1 } satisfies SourceManifest;
 
   private get headers() {
     return { 'User-Agent': BROWSER_UA, Referer: REFERER, Origin: ORIGIN, Accept: '*/*' };
@@ -48,23 +50,25 @@ export class MovyExtractor extends BaseExtractor {
 
   private async seed(mediaId: number, signal?: AbortSignal, fresh = false): Promise<string> {
     const hit = seeds.get(mediaId);
-    if (!fresh && hit && hit.expires - 5000 > Date.now()) return hit.seed;
+    if (!fresh && hit && hit.expires > Date.now()) return hit.seed;
     const body = await this.httpGetJson<{ seed?: string; ttlMs?: number }>(`${API}/seed?mediaId=${mediaId}`, this.headers, { signal, timeoutMs: 3000 });
     if (!body?.seed) throw new Error('no seed');
-    setBounded(seeds, mediaId, { seed: body.seed, expires: Date.now() + (body.ttlMs && body.ttlMs > 0 ? body.ttlMs : 30_000) }, SEED_CACHE_MAX);
+    const ttlMs = body.ttlMs && body.ttlMs > 0 ? body.ttlMs : 30_000;
+    const margin = Math.min(5000, ttlMs / 2);
+    setBounded(seeds, mediaId, { seed: body.seed, expires: Date.now() + ttlMs - margin }, SEED_CACHE_MAX);
     return body.seed;
   }
 
   private async lane(lane: string, p: Record<string, string>, mediaId: number, signal?: AbortSignal): Promise<Payload | null> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const seed = await this.seed(mediaId, signal, attempt > 0);
-      const q = new URLSearchParams({ ...p, enc: '2', seed });
       try {
+        const seed = await this.seed(mediaId, signal, attempt > 0);
+        const q = new URLSearchParams({ ...p, enc: '2', seed });
         const cipher = await this.httpGet(`${API}/${lane}/sources?${q}`, this.headers, { signal, timeoutMs: 5000 });
         return JSON.parse(decryptMovyPayload(cipher, seed, mediaId)) as Payload;
       } catch (e) {
         if (!signal?.aborted) traceNote(this.id, `${lane}: ${e instanceof Error ? e.message.slice(0, 80) : 'failed'}`);
-        if (isRateLimited(e) || attempt === 1 || signal?.aborted) return null;
+        if (!(e instanceof MovyDecryptError) || attempt === 1 || signal?.aborted) return null;
       }
     }
     return null;
@@ -97,9 +101,11 @@ export class MovyExtractor extends BaseExtractor {
       traceNote(this.id, `seed: ${e instanceof Error ? e.message.slice(0, 80) : 'failed'}`);
       return null;
     }
-    const hit = await hedgedWalk(LANES.slice(0, MAX_LANES_TRIED), async lane => {
+    const lang = (params.language ?? '').toLowerCase().split(/[-_]/)[0];
+    const orderedLanes = INDIAN_LANGS.has(lang) ? ['delhi', ...LANES.filter(l => l !== 'delhi')] : LANES;
+    const hit = await hedgedWalk(orderedLanes.slice(0, MAX_LANES_TRIED), async lane => {
       const payload = await this.lane(lane, laneParams, id, signal);
-      const rows = (payload?.sources ?? []).filter(r => r.url?.startsWith('http'));
+      const rows = (payload?.sources ?? []).filter(r => typeof r.url === 'string' && /^https:\/\//i.test(r.url));
       if (!payload || rows.length === 0) {
         if (payload) traceNote(this.id, `${lane}: no sources`);
         return null;

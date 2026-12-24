@@ -9,7 +9,8 @@ import { LANGUAGE_NAMES } from '../core/language.ts';
 import { isTheaterPrint } from '../core/printClassifier.ts';
 import { parseReleases, releasesOf, streamLinks, type Release } from './movierulzSite.ts';
 import { TtlStore } from '../core/ttlStore.ts';
-import { firstSuccess, setBounded, unlessAborted } from './common.ts';
+import { traceNote } from '../core/trace.ts';
+import { firstSuccess, isPreviewClip, setBounded, unlessAborted } from './common.ts';
 
 const PAGE_TIMEOUT_MS = 2500;
 const HOSTER_TIMEOUT_MS = 3500;
@@ -73,13 +74,15 @@ export class MovierulzExtractor extends BaseExtractor {
     if (override.mirrors?.length) this.mirrors = override.mirrors;
     this.origin = null;
     this.listings.clear();
+    this.pages.clear();
   }
 
-  private async get(url: string, referer: string, signal?: AbortSignal, timeoutMs = PAGE_TIMEOUT_MS): Promise<string | null> {
+  private async get(url: string, referer: string, signal?: AbortSignal, timeoutMs = PAGE_TIMEOUT_MS, onError?: (e: unknown) => void): Promise<string | null> {
     if (signal?.aborted) return null;
     try {
       return await this.httpGet(url, { Referer: referer }, { signal, timeoutMs });
-    } catch {
+    } catch (e) {
+      if (!signal?.aborted) onError?.(e);
       return null;
     }
   }
@@ -112,7 +115,8 @@ export class MovierulzExtractor extends BaseExtractor {
     let pending = this.listings.get(key);
     if (!pending) {
       pending = (async () => {
-        const body = await this.get(`${origin}/category/${category}-movies-${year}/page/${page}`, `${origin}/`, signal);
+        const body = await this.get(`${origin}/category/${category}-movies-${year}/page/${page}`, `${origin}/`, undefined, PAGE_TIMEOUT_MS,
+          e => traceNote(this.id, `listing ${key}: ${(e as Error).message}`));
         if (body === null) {
           this.listings.delete(key);
           return null;
@@ -122,7 +126,7 @@ export class MovierulzExtractor extends BaseExtractor {
       })();
       setBounded(this.listings, key, pending, LISTINGS_MAX);
     }
-    return pending;
+    return unlessAborted(pending, signal);
   }
 
   /** Walks a category from its newest page until the title turns up. */
@@ -167,20 +171,24 @@ export class MovierulzExtractor extends BaseExtractor {
 
   /** Every language release of a title. */
   private async findReleases(title: string, year: number | undefined, language: string | undefined, signal?: AbortSignal): Promise<Release[]> {
-    const key = `${title.toLowerCase()}|${year ?? ''}`;
+    const key = `${title.toLowerCase()}|${year ?? ''}|${(language ?? '').toLowerCase()}`;
     const known = this.found.get(key);
     if (known.has && known.value) return known.value;
 
     const origin = await this.siteOrigin(signal);
-    if (!origin || signal?.aborted) return [];
+    if (!origin || signal?.aborted) {
+      if (!signal?.aborted) traceNote(this.id, 'site unreachable');
+      return [];
+    }
 
     // Clean search title (remove colons, dashes, extra spaces)
     const cleanTitle = title.replace(/[:-]/g, ' ').replace(/\s+/g, ' ').trim();
 
     // The site's own search lists every language at once, when it lets a plain request through.
-    let search = await this.get(`${origin}/search_movies?s=${encodeURIComponent(cleanTitle)}`, `${origin}/`, signal, 3500);
+    const noteSearchErr = (e: unknown) => traceNote(this.id, `search: ${(e as Error).message}`);
+    let search = await this.get(`${origin}/search_movies?s=${encodeURIComponent(cleanTitle)}`, `${origin}/`, signal, 3500, noteSearchErr);
     if (!search && cleanTitle !== title) {
-      search = await this.get(`${origin}/search_movies?s=${encodeURIComponent(title)}`, `${origin}/`, signal, 3500);
+      search = await this.get(`${origin}/search_movies?s=${encodeURIComponent(title)}`, `${origin}/`, signal, 3500, noteSearchErr);
     }
     let releases = search ? releasesOf(parseReleases(search, false, origin), title, year) : [];
     if (releases.length === 0 && search) {
@@ -198,25 +206,28 @@ export class MovierulzExtractor extends BaseExtractor {
         releases = releasesOf([...releases, ...siblings.flat()], cleanTitle, year);
       }
     }
-    // "Not found" is remembered only when every listing page really loaded: pages shared with another
-    // lookup that was cancelled (or that timed out) come back empty and prove nothing.
-    if (!signal?.aborted && (releases.length > 0 || !scan.incomplete)) {
+    if (releases.length === 0 && !signal?.aborted) traceNote(this.id, 'not on the site');
+    // "Not found" or partial scan results are not remembered for 7 days if any page or search failed.
+    if (!signal?.aborted && !scan.incomplete && (releases.length > 0 || search !== null)) {
       this.found.set(key, releases, releases.length ? FOUND_TTL_MS : NOT_FOUND_TTL_MS);
     }
     return releases;
   }
 
-  private playerLinks(release: Release, signal?: AbortSignal): Promise<string[]> {
+  private async playerLinks(release: Release, signal?: AbortSignal): Promise<string[]> {
     let pending = this.pages.get(release.url);
     if (!pending) {
       pending = (async () => {
-        const body = await this.get(release.url, new URL(release.url).origin + '/', signal);
+        let origin = '';
+        try { origin = new URL(release.url).origin + '/'; } catch { /* ignore */ }
+        const body = await this.get(release.url, origin, undefined, PAGE_TIMEOUT_MS,
+          e => traceNote(this.id, `release page: ${(e as Error).message}`));
         if (body === null) this.pages.delete(release.url);
         return body ? streamLinks(body) : [];
       })();
       setBounded(this.pages, release.url, pending, RELEASE_PAGES_MAX);
     }
-    return pending;
+    return (await unlessAborted(pending, signal)) ?? [];
   }
 
   private async resolveRelease(release: Release, hoster: (typeof HOSTERS)[number], signal?: AbortSignal): Promise<ExtractedStream | null> {
@@ -224,9 +235,11 @@ export class MovierulzExtractor extends BaseExtractor {
     if (!link || signal?.aborted) return null;
     try {
       const stream = await this.resolveFromPage(link, { referer: release.url, maxDepth: 2, maxPages: 3, signal, timeoutMs: HOSTER_TIMEOUT_MS });
-      if (stream && hoster.plainHeaders) stream.headers = { Referer: new URL(link).origin + '/', 'User-Agent': this.defaultUserAgent };
+      if (!stream || isPreviewClip(stream.url)) return null;
+      if (hoster.plainHeaders) stream.headers = { Referer: new URL(link).origin + '/', 'User-Agent': this.defaultUserAgent };
       return stream;
-    } catch {
+    } catch (e) {
+      if (!signal?.aborted) traceNote(this.id, `hoster: ${(e as Error).message}`);
       return null;
     }
   }
@@ -246,33 +259,38 @@ export class MovierulzExtractor extends BaseExtractor {
       const winningIdx = streams[primaryIdx] ? primaryIdx : streams.findIndex(Boolean);
       if (winningIdx === -1) continue;
       const stream = streams[winningIdx];
-      if (!stream || !(await this.probe(stream, signal))) continue;
+      if (!stream || isPreviewClip(stream.url) || !(await this.probe(stream, signal))) continue;
 
       const actualLang = releases[winningIdx].language;
-      const audios: AudioVariant[] = releases.flatMap((r, i) =>
-        streams[i] ? [{ label: r.language, language: r.language, url: streams[i]!.url }] : []
-      );
+      const audios: AudioVariant[] = releases.flatMap((r, i) => {
+        const s = streams[i];
+        return s && !isPreviewClip(s.url)
+          ? [{ label: r.language, language: r.language, url: s.url, ...(s.headers ? { headers: s.headers } : {}) }]
+          : [];
+      });
       return {
         ...stream,
         // Each language is its own release on the site, so the playing one's language is known.
         languages: [actualLang],
         releaseName: releaseTail(releases[winningIdx]),
-        audios: audios.length > 0 ? audios : [{ label: actualLang, language: actualLang, url: stream.url }]
+        audios: audios.length > 0 ? audios : [{ label: actualLang, language: actualLang, url: stream.url, ...(stream.headers ? { headers: stream.headers } : {}) }]
       };
     }
     // None of the known players: whatever link of the wanted language resolves, without audio choices.
     for (const link of (await this.playerLinks(primary, signal)).filter(l => !HOSTERS.some(h => h.match.test(l))).slice(0, 3)) {
       if (signal?.aborted) return null;
-      const stream = await this.resolveFromPage(link, { referer: primary.url, maxDepth: 2, maxPages: 3, signal, timeoutMs: HOSTER_TIMEOUT_MS }).catch(() => null);
-      if (stream && (await this.probe(stream, signal))) {
+      const stream = await this.resolveFromPage(link, { referer: primary.url, maxDepth: 2, maxPages: 3, signal, timeoutMs: HOSTER_TIMEOUT_MS })
+        .catch(e => { if (!signal?.aborted) traceNote(this.id, `hoster: ${(e as Error).message}`); return null; });
+      if (stream && !isPreviewClip(stream.url) && (await this.probe(stream, signal))) {
         return {
           ...stream,
           languages: [primary.language],
           releaseName: releaseTail(primary),
-          audios: [{ label: primary.language, language: primary.language, url: stream.url }]
+          audios: [{ label: primary.language, language: primary.language, url: stream.url, ...(stream.headers ? { headers: stream.headers } : {}) }]
         };
       }
     }
+    if (!signal?.aborted) traceNote(this.id, 'no playable hoster link');
     return null;
   }
 
@@ -290,8 +308,8 @@ export class MovierulzExtractor extends BaseExtractor {
         const releases = await this.findReleases(title, year, params.language, signal);
         const stream = releases.length ? await this.streamOf(releases, params.language, signal) : null;
         if (stream) return { ...stream, serverId: this.id, serverName: this.name };
-      } catch {
-        // fall through to the embed
+      } catch (e) {
+        if (!signal?.aborted) traceNote(this.id, (e as Error).message);
       }
     }
     if (signal?.aborted) return null;

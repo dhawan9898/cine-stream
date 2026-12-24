@@ -37,7 +37,7 @@ function load(): TimingEvent[] {
   try {
     const parsed = JSON.parse(localStorage.getItem(KEY) || '[]');
     events = Array.isArray(parsed)
-      ? parsed.filter((e): e is TimingEvent => !!e && typeof e === 'object' && typeof e.ms === 'number')
+      ? parsed.filter((e): e is TimingEvent => !!e && typeof e === 'object' && typeof e.ms === 'number' && Number.isFinite(e.ms))
       : [];
   } catch {
     events = [];
@@ -65,6 +65,7 @@ export function getTimings(): TimingEvent[] {
 }
 
 export function clearTimings(): void {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined; }
   events = [];
   try { localStorage.removeItem(KEY); } catch { /* storage unavailable */ }
 }

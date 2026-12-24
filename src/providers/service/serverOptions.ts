@@ -70,9 +70,17 @@ function audioOf(s: ExtractedStream): { count: number; languages: string[] } {
 function qualitiesOf(s: ExtractedStream): string[] {
   const byHeight = new Map<number, string>();
   const unnamed: string[] = [];
+  const seenUnnamed = new Set<string>();
   const add = (q: string | number | undefined) => {
     const h = heightOf(q);
-    if (h === undefined) { if (typeof q === 'string' && q.trim() && !unnamed.includes(q.trim())) unnamed.push(q.trim()); return; }
+    if (h === undefined) {
+      const trimmed = typeof q === 'string' ? q.trim() : '';
+      if (trimmed && !seenUnnamed.has(norm(trimmed))) {
+        seenUnnamed.add(norm(trimmed));
+        unnamed.push(trimmed);
+      }
+      return;
+    }
     if (!byHeight.has(h)) byHeight.set(h, h >= 2160 ? '4K' : `${h}p`);
   };
   add(s.height);

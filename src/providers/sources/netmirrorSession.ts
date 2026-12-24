@@ -5,6 +5,7 @@
 import { Capacitor } from '@capacitor/core';
 import { SiteSession } from '../../plugins/siteSessionPlugin.ts';
 import { http } from '../core/http.ts';
+import { firstSuccess } from './common.ts';
 
 export interface NetMirrorSession {
   /** The site's address the session belongs to (https origin). */
@@ -62,7 +63,7 @@ export function otherCookies(all: string | undefined): string {
   return all
     .split(';')
     .map((p) => p.trim())
-    .filter((p) => /^[A-Za-z0-9_\-.]+=[^;\r\n,\s]*$/.test(p) && !OWN_COOKIES.has(p.slice(0, p.indexOf('='))))
+    .filter((p) => /^[A-Za-z0-9_\-.]+=[^;\r\n,]*$/.test(p) && !OWN_COOKIES.has(p.slice(0, p.indexOf('=')).toLowerCase()))
     .join('; ');
 }
 
@@ -119,16 +120,15 @@ export function forgetNetMirrorSession(): void {
 // ---- verify -----------------------------------------------------------------------------
 
 async function mobileOrigin(): Promise<string> {
-  for (const site of DISCOVERY) {
+  const origin = await firstSuccess(DISCOVERY.map(async site => {
     try {
       const body = await http.text(`${site}/check.php`, { headers: { Accept: 'application/json' }, timeoutMs: 3500 });
-      const origin = originFromToken((JSON.parse(body) as { token_hash?: string }).token_hash);
-      if (origin) return origin;
+      return originFromToken((JSON.parse(body) as { token_hash?: string }).token_hash);
     } catch {
-      // the next discovery page
+      return null;
     }
-  }
-  return DEFAULT_ORIGIN;
+  }));
+  return origin ?? DEFAULT_ORIGIN;
 }
 
 export type VerifyOutcome = { ok: true; session: NetMirrorSession } | { ok: false; reason: 'unsupported' | 'cancelled' | 'timedOut' | 'failed' };

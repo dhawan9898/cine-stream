@@ -14,7 +14,8 @@
 import { BaseExtractor } from './base.ts';
 import type { AudioVariant, ExtractedStream, ExtractorSubtitle, ExtractParams, QualityVariant, SourceManifest } from '../core/types.ts';
 import { forgetNetMirrorSession, getNetMirrorSession, type NetMirrorSession } from './netmirrorSession.ts';
-import { setBounded, unlessAborted } from './common.ts';
+import { firstSuccess, unlessAborted } from './common.ts';
+import { TtlStore } from '../core/ttlStore.ts';
 import { traceNote } from '../core/trace.ts';
 import { HttpError } from '../core/http.ts';
 import { LANGUAGE_NAMES, languageName } from '../core/language.ts';
@@ -39,6 +40,7 @@ const OTT_COOKIE: Record<NetMirrorOtt, string> = { nf: 'nf', pv: 'pv', hs: 'dp' 
 const OTT_PATH: Record<NetMirrorOtt, string> = { nf: '', pv: 'pv/', hs: 'hs/' };
 const MAX_EPISODE_PAGES = 8;
 const REQUEST_TIMEOUT_MS = 4500;
+const EDGE_BLOCK_COOLDOWN_MS = 60_000;
 const INDIAN_LANGUAGES = ['te', 'ta', 'ml', 'kn', 'hi', 'bn', 'mr', 'pa', 'gu'];
 
 interface SearchAnswer { searchResult?: { id?: string | number; t?: string }[] }
@@ -68,10 +70,10 @@ export function titleKey(text: string | undefined): string {
 /** A search hit for the title asked for; `language` when the site lists each dub as its own title ("Salaar (Telugu )"). */
 export interface Hit { id: string; language?: string }
 
-/** A title without a trailing "(Telugu)" dub marker, and that marker's language. */
+/** A title without a trailing "(Telugu)" or "(Hindi Dubbed)" dub marker, and that marker's language. */
 export function splitDubMarker(text: string | undefined): { title: string; language?: string } {
   const t = (text ?? '').trim();
-  const m = t.match(/^(.*?)\s*\(\s*([A-Za-z]+)\s*\)$/);
+  const m = t.match(/^(.*?)\s*\(\s*([^)]+?)\s*\)$/);
   const language = m ? languageName(m[2]) : undefined;
   return language ? { title: m![1], language } : { title: t };
 }
@@ -110,7 +112,8 @@ export function numberIn(value: string | number | undefined): number | undefined
 export function postFits(post: PostAnswer, type: 'movie' | 'tv', year?: number): boolean {
   const isSeries = (post.season?.length ?? 0) > 0;
   if (isSeries !== (type === 'tv')) return false;
-  const y = numberIn(post.year);
+  const yearMatch = String(post.year ?? '').match(/\b(?:19|20)\d\d\b/);
+  const y = yearMatch ? Number(yearMatch[0]) : undefined;
   return !year || !y || Math.abs(y - year) <= 1;
 }
 
@@ -119,8 +122,8 @@ export function seasonIdOf(post: PostAnswer, season: number): string | undefined
   return row?.id == null ? undefined : String(row.id);
 }
 
-export function episodeIdOf(rows: EpisodeRow[] | undefined, episode: number): string | undefined {
-  const row = rows?.find(r => numberIn(r.ep) === episode);
+export function episodeIdOf(rows: EpisodeRow[] | undefined, episode: number, season?: number): string | undefined {
+  const row = rows?.find(r => numberIn(r.ep) === episode && (season === undefined || r.s === undefined || numberIn(r.s) === season));
   return row?.id == null ? undefined : String(row.id);
 }
 
@@ -176,7 +179,11 @@ export function ottOrder(language: string | undefined): NetMirrorOtt[] {
 }
 
 function playHeaders(referer: string): Record<string, string> {
-  return { Referer: referer, Origin: new URL(referer).origin };
+  try {
+    return { Referer: referer, Origin: new URL(referer).origin };
+  } catch {
+    return { Referer: referer };
+  }
 }
 
 /** What the two ways into the site have in common. */
@@ -204,12 +211,25 @@ export class NetMirrorSource extends BaseExtractor {
   private configuredBase = false;
   private discovered: { base: string; until: number } | null = null;
   private discovering: Promise<string> | null = null;
-  // Post pages per (catalog, id): a series' episodes are asked one after another.
-  private posts = new Map<string, PostAnswer>();
+  // Post pages per (origin, catalog, id): a series' episodes are asked one after another.
+  private posts = new TtlStore<PostAnswer>('cs_netmirror_posts_v1', POST_CACHE_MAX);
+  private blockedUntil = new Map<string, number>();
 
   applyConfig(override: { mainUrl?: string; mirrors?: string[] }): void {
     super.applyConfig(override);
     if (override.mainUrl) this.configuredBase = true;
+    this.posts.clear();
+    this.blockedUntil.clear();
+  }
+
+  private isCoolingDown(routeKey: string): boolean {
+    return (this.blockedUntil.get(routeKey) ?? 0) > Date.now();
+  }
+
+  private markBlocked(routeKey: string, e: unknown): void {
+    if (e instanceof HttpError && e.edgeBlocked) {
+      this.blockedUntil.set(routeKey, Date.now() + EDGE_BLOCK_COOLDOWN_MS);
+    }
   }
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
@@ -220,12 +240,19 @@ export class NetMirrorSource extends BaseExtractor {
   async extractAll(params: ExtractParams): Promise<ExtractedStream[]> {
     if (!params.title) return [];
     const session = getNetMirrorSession();
+    const routeKey = session ? session.origin : await this.apiBase(params.signal);
+    if (params.signal?.aborted) return [];
+    if (this.isCoolingDown(routeKey)) {
+      traceNote(this.id, 'blocked by site firewall (cooling down)');
+      return [];
+    }
     // Without a session the TV-app API is still asked: it answers when the site lets it.
-    const route = session ? this.mobileRoute(session, params.signal) : this.tvRoute(await this.apiBase(params.signal), params.signal);
+    const route = session ? this.mobileRoute(session, params.signal) : this.tvRoute(routeKey, params.signal);
     if (!session) traceNote(this.id, 'not verified (Settings > Sources > NetMirror)');
     const order = ottOrder(params.language);
-    const found = await Promise.all(order.map(ott => this.fromCatalog(route, ott, params).catch(e => {
+    const found = await Promise.all(order.map(ott => this.fromCatalog(route, routeKey, ott, params).catch(e => {
       if (params.signal?.aborted) throw e;
+      this.markBlocked(routeKey, e);
       traceNote(this.id, `${OTT_NAMES[ott]}: ${(e as Error).message}`);
       return null;
     })));
@@ -279,7 +306,7 @@ export class NetMirrorSource extends BaseExtractor {
         const { 'X-Requested-With': _ajax, ...rest } = headersFor(ott);
         const headers: Record<string, string> = { ...rest, Referer: `${origin}/`, Origin: origin, Accept: '*/*' };
         // An unverified (or expired) session gets the teaser in place of the title.
-        const text = await this.httpGet(pl.url, headers, { signal, timeoutMs: REQUEST_TIMEOUT_MS }).catch(() => '');
+        const text = await this.httpGet(pl.url, headers, { signal, timeoutMs: REQUEST_TIMEOUT_MS, memoMs: 20_000 }).catch(() => '');
         if (isTeaserPlaylist(text)) {
           forgetNetMirrorSession();
           traceNote(this.id, 'session no longer accepted; verify again in Settings');
@@ -290,8 +317,9 @@ export class NetMirrorSource extends BaseExtractor {
     };
   }
 
-  private async fromCatalog(route: Route, ott: NetMirrorOtt, params: ExtractParams): Promise<ExtractedStream | null> {
+  private async fromCatalog(route: Route, routeKey: string, ott: NetMirrorOtt, params: ExtractParams): Promise<ExtractedStream | null> {
     const { type, season = 1, episode = 1, signal } = params;
+    if (this.isCoolingDown(routeKey)) return null;
 
     const hits = matchingHits(await route.search(ott, params.title!), [params.title, params.originalTitle]);
     const wanted = params.language ? LANGUAGE_NAMES[params.language] : undefined;
@@ -303,9 +331,16 @@ export class NetMirrorSource extends BaseExtractor {
     let postId: string | undefined;
     let post: PostAnswer | undefined;
     for (const { id } of candidates) {
-      const key = `${ott}:${id}`;
-      const p = this.posts.get(key) ?? await route.post(ott, id);
-      setBounded(this.posts, key, p, POST_CACHE_MAX);
+      if (this.isCoolingDown(routeKey)) return null;
+      const key = `${routeKey}|${ott}:${id}`;
+      const cached = this.posts.get(key);
+      let p: PostAnswer;
+      if (cached.has && cached.value) {
+        p = cached.value;
+      } else {
+        p = await route.post(ott, id);
+        this.posts.set(key, p, DISCOVERY_TTL_MS);
+      }
       if (postFits(p, type, params.year)) { postId = id; post = p; break; }
     }
     if (!postId || !post) { traceNote(this.id, `${OTT_NAMES[ott]}: no hit of the right kind and year`); return null; }
@@ -316,16 +351,18 @@ export class NetMirrorSource extends BaseExtractor {
       const seasonId = seasonIdOf(post, season);
       if (!seasonId) return null;
       // The post carries the first season's first page of episodes.
-      let episodeId = seasonId === seasonIdOf(post, 1) ? episodeIdOf(post.episodes, episode) : undefined;
+      let episodeId = seasonId === seasonIdOf(post, 1) ? episodeIdOf(post.episodes, episode, season) : undefined;
       for (let page = 1; page <= MAX_EPISODE_PAGES && !episodeId; page++) {
+        if (this.isCoolingDown(routeKey)) return null;
         const list = await route.episodes(ott, seasonId, postId, page);
-        episodeId = episodeIdOf(list.episodes, episode);
+        episodeId = episodeIdOf(list.episodes, episode, season);
         if (!list.nextPageShow) break;
       }
       if (!episodeId) return null;
       playId = episodeId;
     }
 
+    if (this.isCoolingDown(routeKey)) return null;
     const title = post.title || params.title!;
     const link = await route.play(ott, playId, title);
     if (!link) { traceNote(this.id, `${OTT_NAMES[ott]}: player refused (verification or teaser)`); return null; }
@@ -362,17 +399,17 @@ export class NetMirrorSource extends BaseExtractor {
   }
 
   private async discover(): Promise<string> {
-    for (const site of DISCOVERY) {
+    const base = await firstSuccess(DISCOVERY.map(async site => {
       try {
         const answer = await this.httpGetJson<{ token_hash?: string }>(`${site}/checknewtv.php`, APP_HEADERS, { timeoutMs: 3000 });
-        const base = apiBaseFromToken(answer.token_hash);
-        if (base) {
-          this.discovered = { base, until: Date.now() + DISCOVERY_TTL_MS };
-          return base;
-        }
+        return apiBaseFromToken(answer.token_hash);
       } catch {
-        // try the next discovery page
+        return null;
       }
+    }));
+    if (base) {
+      this.discovered = { base, until: Date.now() + DISCOVERY_TTL_MS };
+      return base;
     }
     // Not cached: the next lookup tries discovery again.
     return this.mainUrl;

@@ -36,6 +36,28 @@ test('cancel and trim drop the right entries', () => {
   assert.deepEqual(drain(q), ['a', 'b']);
 });
 
+test('promotion refreshes enqueuedAt so freshly promoted jobs are not stale', () => {
+  let t = 10;
+  const q = new KeyedPriorityQueue<string>(() => 'fifo', () => t);
+  q.push('a', 'poster', Priority.POSTER);
+  t = 50_000;
+  assert.equal(q.push('a', 'rail', Priority.RAIL), 'promoted');
+  assert.equal(q.pop()?.enqueuedAt, 50_000);
+});
+
+test('heap compacts zombies on promotion, cancel, and trim', () => {
+  const q = new KeyedPriorityQueue<number>();
+  for (let i = 0; i < 40; i++) q.push(`k${i}`, i, 10);
+  for (let i = 0; i < 30; i++) q.cancel(`k${i}`);
+  const heapOf = () => (q as unknown as { heap: unknown[] }).heap;
+  assert.ok(heapOf().length <= 2 * q.size, `expected heap <= ${2 * q.size}, got ${heapOf().length}`);
+  for (let i = 10; i > 1; i--) q.push('k30', i, i);
+  assert.ok(heapOf().length <= 2 * q.size, `expected heap <= ${2 * q.size}, got ${heapOf().length}`);
+  q.trim(2);
+  assert.ok(heapOf().length <= 2 * q.size, `expected heap <= ${2 * q.size}, got ${heapOf().length}`);
+  assert.equal(q.size, 2);
+});
+
 const tick = (ms = 5) => new Promise(r => setTimeout(r, ms));
 
 test('scheduler runs highest priority first, limited by concurrency', async () => {
