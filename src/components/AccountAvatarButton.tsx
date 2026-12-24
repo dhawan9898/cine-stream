@@ -60,6 +60,7 @@ export const AccountAvatarButton: React.FC<{ size?: number; className?: string }
           ref={dialogRef}
           role="dialog"
           aria-modal="true"
+          aria-label={status.user ? 'Account & Sync' : 'Sign In'}
           data-modal-root="true"
           style={{
             position: 'fixed',
@@ -98,7 +99,7 @@ export const AccountAvatarButton: React.FC<{ size?: number; className?: string }
               </h3>
               <button
                 onClick={() => setOpen(false)}
-                className="interactive"
+                className="interactive hit-6"
                 aria-label="Close"
                 style={{
                   width: '32px',

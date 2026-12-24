@@ -86,7 +86,7 @@ export function Dock<T extends string>({ tabs: TABS, currentTab, hidden, hasOver
   const shouldSwitch = (tab: T) => tab !== currentTab || hasOverlay;
 
   return (
-    <div ref={wrapRef} className={`dock-wrap${hidden ? ' hidden' : ''}${rail ? ' rail' : ''}`} style={bottom && !rail ? { bottom } : undefined} aria-hidden={hidden}>
+    <div ref={wrapRef} className={`dock-wrap${hidden ? ' hidden' : ''}${rail ? ' rail' : ''}`} style={bottom && !rail ? { bottom } : undefined} aria-hidden={hidden} inert={hidden}>
       <nav
         ref={dockRef}
         className="glass-dock"

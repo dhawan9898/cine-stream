@@ -12,7 +12,7 @@ import type { MediaItem, EpisodeItem } from './services/tmdb.ts';
 import { personSource, type BrowseSource } from './services/browseSources.ts';
 import { getMediaWatchHistory, getWatchHistory, isEpisodeFinished, setPlaybackActive } from './services/historyService.ts';
 import { nextEpisodeAfter, tmdbEpisodes } from './services/nextEpisode.ts';
-import { getSavedTheme, applyTheme } from './services/themeService.ts';
+import { getSavedTheme, applyTheme, holdDarkBars } from './services/themeService.ts';
 import { handleLayerBack } from 'streamkit/core/backStack.ts';
 import { useTvNavigation } from './services/tvNavigationService.ts';
 import { PosterFlight } from 'streamkit/ui/PosterFlight.tsx';
@@ -72,6 +72,8 @@ interface ActivePlayerState {
 
 // Matches --dur-leave in stage.css.
 const LEAVE_MS = 240;
+// Matches --dur-enter in stage.css, plus a moment.
+const ENTER_FOCUS_MS = 500;
 // How long playing a finished episode waits to learn which one follows it.
 const NEXT_EPISODE_WAIT_MS = 2500;
 let layerSeq = 0;
@@ -89,6 +91,14 @@ export const App: React.FC = () => {
   useEffect(() => { setPlaybackActive(playerOpen); setStreamPlaying(playerOpen); }, [playerOpen]);
   // A downloaded app update waits for the video to close.
   useEffect(() => (playerOpen ? holdUpdateInstall() : undefined), [playerOpen]);
+  // The player is black: light status bar icons over it, whatever the theme.
+  useEffect(() => (playerOpen ? holdDarkBars() : undefined), [playerOpen]);
+  // Closing the player puts focus back on what started it (the screens under it are inert meanwhile).
+  const wasPlayingRef = useRef(false);
+  useEffect(() => {
+    if (wasPlayingRef.current && !playerOpen) restoreFocus('player');
+    wasPlayingRef.current = playerOpen;
+  }, [playerOpen]);
 
   // Launch update check & What's new modal
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
@@ -209,6 +219,8 @@ export const App: React.FC = () => {
     const next: Layer = { ...layer, id: `layer-${++layerSeq}`, shared: !!rect };
     if (rect && layer.kind === 'detail') startSharedTransition(rect, { poster: layer.media.poster, banner: layer.media.backdrop }, next.id);
     rememberFocus(next.id);
+    // `inert` only takes focus away at the next frame: a second Enter in between would open the page twice.
+    (document.activeElement as HTMLElement | null)?.blur();
     const stack = [...layersRef.current, next];
     setLayers(stack);
     window.history.pushState({ screen: 'layer', depth: stack.length }, '');
@@ -270,6 +282,7 @@ export const App: React.FC = () => {
         resolvedEpisode = saved.episode;
       }
     }
+    rememberFocus('player');
     setActivePlayer({ media, season: resolvedSeason, episode: resolvedEpisode, episodeList });
     window.history.pushState({ screen: 'player', id: media.id }, '');
   }, []);
@@ -344,8 +357,29 @@ export const App: React.FC = () => {
   const covered = layers.length > 0 || activePlayer !== null;
   const dockHidden = activePlayer !== null || layers.some(l => l.kind === 'detail');
 
+  // Focus moves into a newly opened page, so a remote or screen reader is not left on the screen under
+  // it. Only once the page has settled: a second Enter meant for the poster must not press its Play.
+  const topId = layers[layers.length - 1]?.id;
+  const enteredRef = useRef(0);
+  useEffect(() => {
+    const seq = Number(topId?.split('-')[1] ?? 0);
+    if (seq <= enteredRef.current) return; // no page, or one that is showing again after Back
+    enteredRef.current = seq;
+    let tries = 0;
+    let timer = window.setTimeout(function enter() {
+      const page = document.querySelector<HTMLElement>(`[data-layer="${topId}"]`);
+      if (!page || page.contains(document.activeElement) || page.inert) return;
+      // A dialog opened meanwhile keeps the focus.
+      if (document.activeElement?.closest('[data-modal-root="true"]')) return;
+      const target = page.querySelector<HTMLElement>('.detail-play:not([disabled])') ?? page.querySelector<HTMLElement>('button:not([disabled])');
+      if (target) target.focus({ preventScroll: true });
+      else if (++tries < 30) timer = window.setTimeout(enter, 100); // still loading
+    }, ENTER_FOCUS_MS);
+    return () => window.clearTimeout(timer);
+  }, [topId]);
+
   const renderLayer = (layer: Layer, leaving: boolean) => (
-    <div key={layer.id} className={`overlay${leaving ? ' leaving' : ''}${layer.shared ? ' shared-open' : ''}${layer.flownBack ? ' shared-back' : ''}`}>
+    <div key={layer.id} data-layer={layer.id} inert={leaving || playerOpen || layer.id !== topId} className={`overlay${leaving ? ' leaving' : ''}${layer.shared ? ' shared-open' : ''}${layer.flownBack ? ' shared-back' : ''}`}>
       <ScreenBoundary onBack={leaving ? undefined : closeTopLayer}>
       {layer.kind === 'detail' ? (
         <MediaDetailScreen
@@ -369,7 +403,7 @@ export const App: React.FC = () => {
 
   const pane = (id: Tab, node: React.ReactNode) => (
     mounted[id] ? (
-      <div key={id} className="tab-pane" data-active={tab === id}>
+      <div key={id} className="tab-pane" data-active={tab === id} inert={tab !== id || covered}>
         <ScreenBoundary><Suspense fallback={<div className="skeleton" style={{ flex: 1, borderRadius: 0 }} />}>{node}</Suspense></ScreenBoundary>
       </div>
     ) : null

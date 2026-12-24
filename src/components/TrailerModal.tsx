@@ -38,6 +38,7 @@ export const TrailerModal: React.FC<TrailerModalProps> = ({
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
+      aria-label={trailer.name || `${title} - Trailer`}
       data-modal-root="true"
       style={{
         position: 'fixed',
@@ -84,7 +85,7 @@ export const TrailerModal: React.FC<TrailerModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="interactive"
+            className="interactive hit-4"
             style={{
               width: 36,
               height: 36,

@@ -85,7 +85,7 @@ export const QuickPreview: React.FC<QuickPreviewProps> = ({ media, onClose, onPl
           <button
             onClick={onClose}
             aria-label="Close preview"
-            className="interactive"
+            className="interactive hit-6"
             style={{ position: 'absolute', top: '12px', right: '12px', width: '34px', height: '34px', borderRadius: '50%', border: 'none', backgroundColor: 'rgba(0,0,0,0.65)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           >
             <X size={18} />
