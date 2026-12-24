@@ -104,7 +104,7 @@ export class StreamScheduler<P> {
       // The queue is in priority order: a title page opened meanwhile is served, the rest waits.
       const quiet = this.quietUntil - this.opts.now();
       if (quiet > 0 && next.priority >= Priority.FOCUS) {
-        this.quietTimer ??= setTimeout(() => { this.quietTimer = undefined; this.pump(); }, quiet);
+        if (this.quietTimer === undefined) this.quietTimer = setTimeout(() => { this.quietTimer = undefined; this.pump(); }, quiet);
         return;
       }
       this.queue.pop();

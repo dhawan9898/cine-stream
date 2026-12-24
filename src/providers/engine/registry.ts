@@ -57,12 +57,6 @@ export class ExtractorRegistry {
     this.runtimeLookup = fn;
   }
 
-  /** Providers that mostly add dubbed releases (Movierulz): they start playback only when nothing else ties with them. */
-  private languagesOnly(s: ExtractedStream): boolean {
-    const e = s.serverId ? this.extractors.find(x => x.id === s.serverId) : undefined;
-    return Boolean(e && manifestOf(e).languagesOnly);
-  }
-
   /**
    * The fixed order the election falls back on when streams tie on print, resolution and language:
    * suits the title (kind / language), trust, the manifest's expected speed (with the remote-config
