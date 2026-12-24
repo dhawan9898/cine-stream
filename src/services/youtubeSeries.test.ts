@@ -93,3 +93,18 @@ test('a show takes one search, reads every page of its playlist, and is kept', a
   setYouTubeKey('');
   assert.equal(await findYouTubeSeries({ ...show, id: 2 }, 'IN'), null);
 });
+
+test('an answer cut short by a failed request is not kept', async () => {
+  let failing = true;
+  globalThis.fetch = (async (input: string) => {
+    const path = new URL(input).pathname.split('/').pop()!;
+    if (path === 'playlistItems' && failing) return new Response('{}', { status: 500 });
+    const body = path === 'search' ? { items: [{ id: { playlistId: 'PLall' }, snippet: { title: 'Amrutham All Episodes', channelId: AMRUTHAM } }] }
+      : path === 'playlistItems' ? { items: REAL.map(([videoId, title]) => ({ snippet: { title, resourceId: { videoId }, videoOwnerChannelId: AMRUTHAM } })) }
+      : { items: videos };
+    return new Response(JSON.stringify(body));
+  }) as unknown as typeof fetch;
+  assert.equal((await findYouTubeSeries({ ...show, id: 7 }, 'IN'))?.episodes.length, 0);
+  failing = false;
+  assert.equal((await findYouTubeSeries({ ...show, id: 7 }, 'IN'))?.episodes.length, 6);
+});

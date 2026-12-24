@@ -118,7 +118,8 @@ export function uploadOf(episodes: YouTubeEpisode[], seasons: Array<{ seasonNumb
   return episodes.find(e => e.season === undefined && e.number === before + at.episode);
 }
 
-async function lookUp(show: Show, region: string, key: string): Promise<YouTubeEpisode[]> {
+/** `complete`: no playlist was left out because a request failed. */
+async function lookUp(show: Show, region: string, key: string): Promise<{ episodes: YouTubeEpisode[]; complete: boolean }> {
   const found = await api<{ items?: PlaylistFound[] }>('search', { part: 'snippet', type: 'playlist', q: `${show.titles[0]} all episodes`, maxResults: '25', regionCode: region }, key);
   const playlists = (found.items ?? [])
     .filter(p => p.id?.playlistId && !NOT_AN_EPISODE.test(p.snippet.title) && namesShow(p.snippet.title, show.titles))
@@ -126,11 +127,18 @@ async function lookUp(show: Show, region: string, key: string): Promise<YouTubeE
     .slice(0, MAX_PLAYLISTS);
   const uploads: PlaylistUpload[] = [];
   let pages = 0;
+  let complete = true;
   for (const [playlist, p] of playlists.entries()) {
     let pageToken = '';
     do {
       const page = await api<{ nextPageToken?: string; items?: Array<{ snippet: { title: string; resourceId?: { videoId?: string }; videoOwnerChannelId?: string } }> }>('playlistItems',
-        { part: 'snippet', playlistId: p.id!.playlistId!, maxResults: '50', ...(pageToken && { pageToken }) }, key).catch(e => { if ((e as { stop?: boolean }).stop) throw e; return null; });
+        { part: 'snippet', playlistId: p.id!.playlistId!, maxResults: '50', ...(pageToken && { pageToken }) }, key).catch(e => {
+          const { stop, status } = e as { stop?: boolean; status?: number };
+          if (stop) throw e;
+          // A playlist that is gone (404) is an answer; anything else may work next time.
+          if (status !== 404) complete = false;
+          return null;
+        });
       for (const { snippet: s } of page?.items ?? []) {
         const videoId = s.resourceId?.videoId;
         // The show must be named by the upload, or by a playlist of the upload's own channel.
@@ -143,7 +151,7 @@ async function lookUp(show: Show, region: string, key: string): Promise<YouTubeE
   const ids = [...new Set(uploads.map(u => u.videoId))];
   const batches = Array.from({ length: Math.ceil(ids.length / 50) }, (_, i) => ids.slice(i * 50, (i + 1) * 50));
   const videos = await Promise.all(batches.map(b => api<{ items?: VideoItem[] }>('videos', { part: 'snippet,contentDetails,status', id: b.join(',') }, key)));
-  return episodesAmong(uploads, playlists.map(p => p.snippet.title), videos.flatMap(v => v.items ?? []), show, region);
+  return { episodes: episodesAmong(uploads, playlists.map(p => p.snippet.title), videos.flatMap(v => v.items ?? []), show, region), complete };
 }
 
 /** A show's episodes on its rights holder's channel; null without a key. */
@@ -155,8 +163,8 @@ export async function findYouTubeSeries(show: Show, region: string): Promise<You
   if (Array.isArray(saved)) return { episodes: saved };
   if (isPaused(key)) return { episodes: [], problem: pausedReason() };
   try {
-    const episodes = await lookUp(show, region, key);
-    writePersisted(cacheKey, episodes, KEEP_MS);
+    const { episodes, complete } = await lookUp(show, region, key);
+    if (complete) writePersisted(cacheKey, episodes, KEEP_MS);
     return { episodes };
   } catch (e) { return { episodes: [], problem: pause(e) }; }
 }
