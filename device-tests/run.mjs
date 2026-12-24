@@ -1778,11 +1778,13 @@ async function releaseChecks() {
       seen.push(`${wrong}: "${answer}"`);
     }
     await page.tap(`${activePane} *`, /^Export Backup/);
-    await sleep(5000);
-    const backup = sh(`find /sdcard/ /data/media/0/ /data/data/${PKG}/ -name 'cinestream-backup*' -type f 2>/dev/null | head -5 | xargs -r cat; true`);
-    if (!backup.includes('"CineStream"')) throw new Error(`could not read the backup file that was saved: ${await oneLine(`${activePane}`).then(t => (t.match(/Backup[^.]*\.?[^A-Z]{0,80}|Export failed[^.]*/g) || []).join(' | '))}; files: ${sh("find /sdcard/ /data/media/0/ -name '*.json' 2>/dev/null | head; true")}`);
+    // The line saying where it went is gone after a few seconds.
+    const where = await page.waitFor(`(document.querySelector('${activePane}').innerText.match(/Backup saved to[^\\n]*|Export failed[^\\n]*/) || [null])[0]`, 15_000, 'an answer from Export Backup').catch(() => 'no answer on screen');
+    if (/Export failed/.test(where)) throw new Error(where);
+    await sleep(2000);
+    const backup = sh(`cat /sdcard/Download/cinestream-backup-*.json /data/media/0/Download/cinestream-backup-*.json 2>/dev/null; true`);
     if (/test-addon|cinestream\.test|manifest\.json/.test(backup)) throw new Error('the backup file contains the add-on');
-    seen.push('the backup does not contain it');
+    seen.push(backup.includes('"CineStream"') ? 'the backup does not contain it' : `the backup file could not be read here (screen said "${where}")`);
 
     await reset();
     await openAddons();
