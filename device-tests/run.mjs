@@ -1943,6 +1943,29 @@ async function releaseChecks() {
    return report;
   });
 
+  if (CINE) await step('backup.1', 'Export Backup says where the file went, and the file is there', async () => {
+    uninstall();
+    adb(['install', 'apks/current.apk']);
+    await reset();
+    await goTab('Settings');
+    sh('logcat -c');
+    await page.tap(`${activePane} *`, /^Export Backup/);
+    const seen = [];
+    for (let i = 0; i < 16; i++) {
+      const line = await page.eval(`(document.querySelector('${activePane}').innerText.match(/Backup (saved|exported)[^\\n]*|Export failed[^\\n]*/) || [''])[0]`);
+      if (line && !seen.includes(line)) { seen.push(line); shot('backup-answer'); }
+      await sleep(500);
+    }
+    const files = sh(`content query --uri content://media/external/downloads --projection _display_name:_size 2>&1; ls -l /data/media/0/Download/ 2>&1; true`).replace(/\s+/g, ' ').slice(0, 300);
+    const report = `screen: ${seen.join(' | ') || 'no answer'}; downloads: ${files}`;
+    if (!/cinestream-backup/.test(files)) {
+      shot('backup-none');
+      console.log(sh('logcat -d -v time').split('\n').filter(l => /saveTextFile|Downloads|MediaStore|MediaProvider|Capacitor|chromium.*(Error|Uncaught)/i.test(l)).slice(-15).map(l => `CRASH ${l.slice(0, 260)}`).join('\n'));
+      throw new Error(report);
+    }
+    return report;
+  });
+
   await step('update.5', `${target.previous} offers ${target.version} as an update`, async () => {
     uninstall();
     adb(['install', 'apks/previous.apk']);
