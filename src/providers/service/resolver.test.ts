@@ -279,3 +279,35 @@ test('upgrade path does not start lookUpProviders if signal aborts while waiting
     extractorRegistry.resolveAllStreams = origResolveAll;
   }
 });
+
+test('Jellyfin: a failed original leaves its transcode, and a new lookup does not bring it back', async () => {
+  const { JellyfinSource } = await import('../sources/jellyfin.ts');
+  const direct = 'https://jf.test/Videos/m/stream.mkv?static=true';
+  let session = 0;
+  (JellyfinSource.prototype as { extractAll: unknown }).extractAll = async () => [
+    { url: direct, format: 'mp4' as const, serverId: 'jellyfin' },
+    { url: `https://jf.test/Videos/m/master.m3u8?a=1&PlaySessionId=${++session}&api_key=k`, format: 'hls' as const, serverId: 'jellyfin' }
+  ];
+  saveUserPreferences({ jellyfinUrl: 'https://jf.test', jellyfinApiKey: 'k' });
+  const params = { id: 950, type: 'movie' as const, title: 'Mine', preferredServerId: 'jellyfin' };
+  assert.equal((await resolveStream(params, { fresh: true })).url, direct);
+
+  assert.equal(forgetStream(params, 'jellyfin', direct), true);
+  assert.match((await resolveStream(params)).url, /master\.m3u8/);
+  const again = await resolveStream(params, { fresh: true });
+  assert.match(again.url, /master\.m3u8/);
+  // The transcode fails too: nothing of this server is left to try.
+  assert.equal(forgetStream(params, 'jellyfin', again.url), false);
+});
+
+test('changing the Jellyfin server drops the links saved for the old one', async () => {
+  const key = 'v16|movie|951|0|0|sub|';
+  const own = { url: 'https://jf.test/Videos/n/stream.mp4', format: 'mp4' as const, serverId: 'jellyfin' };
+  const other = { url: 'https://cdn.test/vidlink/951.m3u8', format: 'hls' as const, serverId: 'vidlink' };
+  putStream(key, other, [], { id: 951, type: 'movie' }, [other, own]);
+  putStream('v16|movie|952|0|0|sub|', own, [], { id: 952, type: 'movie' }, [own]);
+  saveUserPreferences({ jellyfinUrl: 'https://new.test', jellyfinApiKey: 'k' });
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(getStreamRecord(key)!.links!.map(l => l.stream.serverId), ['vidlink']);
+  assert.equal(getStreamRecord('v16|movie|952|0|0|sub|'), undefined);
+});

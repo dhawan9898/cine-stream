@@ -170,3 +170,19 @@ test('aborted providers after race ends do not record extract none timings', asy
   assert.equal(getTimings().some(e => e.serverId === 'hang-t' && e.phase === 'extract' && e.outcome === 'none'), false);
 });
 
+
+test('a partial catalog is not failed by an empty answer, only by an error or a time-out', async () => {
+  const run = async (extract: StreamExtractor['extract']) => {
+    const results: boolean[] = [];
+    const own: StreamExtractor = {
+      id: 'own', name: 'own', mainUrl: '', extract,
+      manifest: { idKind: 'tmdb', costHint: 'instant', trust: 'self-hosted', partialCatalog: true }
+    };
+    const plan = { head: [own], rest: [], headStartMs: 0, blockedEmbeds: new Set<string>() };
+    await new Race(plan, { id: 1, type: 'movie', allowSniff: false }, { ...deps, recordResult: (_id, ok) => results.push(ok) }, { ...RACE_LIMITS, providerTimeoutMs: 30 }).run();
+    return results;
+  };
+  assert.deepEqual(await run(async () => null), []);
+  assert.deepEqual(await run(async () => { throw new HttpError(401); }), [false]);
+  assert.deepEqual(await run(() => new Promise(() => undefined)), [false]);
+});

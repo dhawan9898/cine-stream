@@ -11,7 +11,7 @@
 // checked (briefly) before it is handed out; a dead link falls over to the next saved one.
 import { Capacitor } from '@capacitor/core';
 import { getMediaDetails, type MediaType } from '../../services/tmdb.ts';
-import { getUserPreferences } from '../../services/historyService.ts';
+import { getUserPreferences, subscribeLibraryChanges } from '../../services/historyService.ts';
 import {
   addLinks, dropLinksOfUnusedServers, dropRecordsWithout, getStreamRecord, markLinkChecked, markStreamDead, putStream, streamStoreReady, updateStreamValue,
   type StreamRecord
@@ -28,6 +28,7 @@ import { FailureMemo, LookupCache, abortError } from './lookupCache.ts';
 import { buildServerOptions, type ServerOption } from './serverOptions.ts';
 import { dropPicksOfUnusedServers } from './serverPicks.ts';
 import { subscribeProviderConfig } from '../core/providerConfig.ts';
+import { jellyfinConfig } from '../sources/jellyfin.ts';
 
 // The film's runtime lets the registry tell a stream of another title by its length. The details are
 // usually cached already (the title page loaded them).
@@ -125,6 +126,37 @@ function onSourcesChanged(): void {
 subscribeProviderConfig(onSourcesChanged);
 subscribeUserAddons(onSourcesChanged);
 
+// ---- the viewer's own server -----------------------------------------------------------------
+
+// Jellyfin gives one server's file two ways (as it is, and transcoded): one failing says nothing about
+// the other, so only the failed address is dropped.
+const OWN_SERVER = 'jellyfin';
+const FAILED_URL_MS = 10 * 60_000;
+/** Addresses that failed to play, so that a new lookup does not bring them straight back. */
+const failedUrls = new Map<string, number>();
+// A transcode's session id is new on every lookup.
+const sameFile = (url: string) => url.replace(/&PlaySessionId=[^&]*/, '');
+const failedToPlay = (s: ExtractedStream) => s.serverId === OWN_SERVER && (failedUrls.get(sameFile(s.url)) ?? 0) > Date.now();
+
+const ownServerSettings = () => { const cfg = jellyfinConfig(); return cfg ? `${cfg.url}\n${cfg.apiKey}` : ''; };
+let ownServer = ownServerSettings();
+
+// Saved links carry the old server's address and key: they go when either changes.
+subscribeLibraryChanges(() => {
+  const now = ownServerSettings();
+  if (now === ownServer) return;
+  ownServer = now;
+  failedUrls.clear();
+  discoveredAt.clear();
+  failed.clear();
+  // Lookups still running were asked with the old settings and must not save their links.
+  storeTurn.clear();
+  void streamStoreReady.then(() => {
+    dropLinksOfUnusedServers(id => id !== OWN_SERVER);
+    lookups.clearSettled();
+  });
+});
+
 // ---- presenting saved links ---------------------------------------------------------------
 
 /**
@@ -136,7 +168,8 @@ export function pickAlternates(chosen: ExtractedStream, all: ExtractedStream[]):
   const candidates = all.filter(s => s.url && !s.isFallbackEmbed && !seen.has(s.url) && (seen.add(s.url), true));
   const otherServers = candidates.filter(s => s.serverId !== chosen.serverId);
   const sameServer = candidates.filter(s => s.serverId === chosen.serverId);
-  return [...otherServers, ...sameServer].slice(0, MAX_ALTERNATES).map(s => ({
+  // The viewer's own server: its transcode is the surest backup of its original file.
+  return (chosen.serverId === OWN_SERVER ? [...sameServer, ...otherServers] : [...otherServers, ...sameServer]).slice(0, MAX_ALTERNATES).map(s => ({
     url: s.url, format: s.format, headers: s.headers, serverId: s.serverId, serverName: s.serverName
   }));
 }
@@ -255,7 +288,7 @@ export async function discoverMoreServers(params: StreamParams, signal?: AbortSi
     if (!current) return;
     for (const l of current.links ?? []) if (l.status === 'dead' && l.stream.serverId) dead.add(l.stream.serverId);
     if (current.status === 'dead' && current.value.serverId) dead.add(current.value.serverId);
-    const usable = found.filter(s => !s.serverId || !dead.has(s.serverId));
+    const usable = found.filter(s => (!s.serverId || !dead.has(s.serverId)) && !failedToPlay(s));
     if (addLinks(key, usable) > 0) {
       serverListeners.get(key)?.forEach(fn => {
         try { fn(); } catch (err) { console.warn('[resolver] server listener error:', err); }
@@ -273,21 +306,38 @@ export async function discoverMoreServers(params: StreamParams, signal?: AbortSi
 
 /**
  * A stream failed to play: neither a retry nor the next visit is handed the same link. `failedServerId`
- * names the server that failed when the player knows it (it may have failed over by itself).
+ * names the server that failed when the player knows it (it may have failed over by itself), `failedUrl`
+ * the address it was playing. True when that server still has another address to try (only the viewer's
+ * own server does): it must then not be left out of the next lookup.
  */
-export function forgetStream(params: StreamParams, failedServerId?: string): void {
+export function forgetStream(params: StreamParams, failedServerId?: string, failedUrl?: string): boolean {
   const key = storeKey(params);
   lookups.deleteByPrefix(`${key}|`);
   // A lookup still running from before this failure must not save the failed link back.
   // Deleting (rather than inserting a tombstone) avoids unbounded map growth while still
   // failing the `storeTurn.get(key) !== turn` check for any in-flight lookup.
   storeTurn.delete(key);
+  if (failedServerId === OWN_SERVER && failedUrl) failedUrls.set(sameFile(failedUrl), Date.now() + FAILED_URL_MS);
   const record = getStreamRecord<ResolvedStream>(key);
-  if (!record) return;
+  if (!record) return false;
   const serverId = failedServerId ?? params.preferredServerId ?? record.value.serverId;
+  if (serverId === OWN_SERVER) return forgetOwnLink(key, record, failedUrl ?? record.value.url);
   // Kept (flagged dead) rather than deleted: the next lookup replaces it.
   for (const l of record.links ?? []) if (l.stream.serverId === serverId) markLinkChecked(key, l.stream.url, false);
   if (record.value.serverId === serverId) markStreamDead(key);
+  return false;
+}
+
+/** Drops one address of the viewer's own server; its other one takes over as the saved stream. */
+function forgetOwnLink(key: string, record: StreamRecord<ResolvedStream>, url: string): boolean {
+  markLinkChecked(key, url, false);
+  const other = getStreamRecord<ResolvedStream>(key)?.links?.find(l =>
+    l.status !== 'dead' && l.stream.serverId === OWN_SERVER && sameFile(l.stream.url) !== sameFile(url) && !failedToPlay(l.stream))?.stream;
+  if (record.value.url === url) {
+    if (other) putStream(key, { ...record.value, ...other });
+    else markStreamDead(key);
+  }
+  return Boolean(other);
 }
 
 // ---- lookup -------------------------------------------------------------------------------
@@ -370,6 +420,7 @@ async function lookUpProviders(params: StreamParams, signal: AbortSignal): Promi
       console.warn('[resolver] lookup error:', err);
     }
     if (signal.aborted) throw abortError();
+    all = all.filter(s => !failedToPlay(s));
 
     const embeds = [...foundEmbeds, ...(previous?.embeds ?? [])].filter((e, i, a) => a.findIndex(x => x.url === e.url) === i);
     // The race asked every provider (the picked server first): what it found is all there is.

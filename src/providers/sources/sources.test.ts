@@ -15,6 +15,7 @@ const { TtlStore } = await import('../core/ttlStore.ts');
 const { JellyfinSource, streamsFor } = await import('./jellyfin.ts');
 const { saveUserPreferences } = await import('../../services/historyService.ts');
 const { setProviderConfig, DEFAULT_PROVIDER_CONFIG } = await import('../core/providerConfig.ts');
+const { HttpError } = await import('../core/http.ts');
 const { ExtractorRegistry } = await import('../engine/registry.ts');
 const { pickAlternates } = await import('../service/resolver.ts');
 import type { ExtractedStream, StreamExtractor } from '../core/types.ts';
@@ -248,4 +249,29 @@ test('a provider that reports every server hands all of them over, embeds includ
   assert.deepEqual(out.map(s => s.url), ['https://multi/a.m3u8', 'https://multi/b.m3u8']);
   assert.ok(out.every(s => s.serverId === 'multi'));
   assert.deepEqual(embeds, ['https://multi/embed/1']);
+});
+
+test('Jellyfin: a server that cannot answer is an error, a missing title is not, and a miss is kept only minutes', async () => {
+  saveUserPreferences({ jellyfinUrl: 'https://jf-err.test', jellyfinApiKey: 'secret' });
+  const src = new JellyfinSource();
+  const answer = (get: Get) => { (src as unknown as { httpGet: Get }).httpGet = get; };
+  const ask = (id: number) => src.extractAll({ id, type: 'movie', title: 'Dune', year: 2021 });
+  answer(async () => { throw new HttpError(401); });
+  await assert.rejects(ask(1), /401/);
+  answer(async () => { throw new TypeError('Failed to fetch'); });
+  await assert.rejects(ask(2), /Failed to fetch/);
+  answer(async () => { throw new HttpError(404); });
+  assert.deepEqual(await ask(3), []);
+  answer(async () => JSON.stringify({ Items: [] }));
+  assert.deepEqual(await ask(4), []);
+  const saved = JSON.parse(mem.get('cinestream_id_map_v1')!) as Record<string, { at: number; exp: number }>;
+  const miss = saved['jellyfin:https://jf-err.test|movie|4'];
+  assert.equal(miss.exp - miss.at, 5 * 60_000);
+});
+
+test('alternates: the viewer\'s own server keeps its transcode as the first backup', () => {
+  const s = (serverId: string, n: number): ExtractedStream => ({ url: `https://${serverId}/${n}.m3u8`, format: 'hls', serverId });
+  const chosen = s('jellyfin', 1);
+  const alts = pickAlternates(chosen, [chosen, s('b', 1), s('c', 1), s('d', 1), s('e', 1), s('jellyfin', 2)]);
+  assert.equal(alts[0].url, 'https://jellyfin/2.m3u8');
 });

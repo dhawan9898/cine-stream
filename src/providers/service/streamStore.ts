@@ -256,11 +256,13 @@ export function markLinkChecked(key: string, url: string, alive: boolean | undef
 export function addLinks(key: string, streams: ExtractedStream[]): number {
   const r = records.get(key);
   if (!r) return 0;
-  const have = new Set((r.links ?? []).filter(l => l.status !== 'dead').map(l => l.stream.serverId));
+  // One link per server, except the viewer's own, whose original and transcode are both kept.
+  const slot = (s: { url: string; serverId?: string }) => (s.serverId === 'jellyfin' ? s.url : s.serverId);
+  const have = new Set((r.links ?? []).filter(l => l.status !== 'dead').map(l => slot(l.stream as ExtractedStream)));
   const now = Date.now();
   const fresh: StoredLink[] = [];
   for (const stream of streams) {
-    if (!stream.url || stream.isFallbackEmbed || have.has(stream.serverId) || fresh.some(f => f.stream.serverId === stream.serverId)) continue;
+    if (!stream.url || stream.isFallbackEmbed || have.has(slot(stream)) || fresh.some(f => slot(f.stream) === slot(stream))) continue;
     fresh.push({ stream, status: 'alive', checkedAt: now });
   }
   if (fresh.length === 0) return 0;

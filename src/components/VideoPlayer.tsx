@@ -373,9 +373,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           const failedKey = !isNaN(reqEp) && (reqEp !== L.episode || reqSeason !== L.season)
             ? `${L.media.mediaType}|${L.media.id}|${reqSeason}|${reqEp}`
             : L.contentKey;
-          markServerFailed(failedServer, failedKey);
-          noteFailed(failedServer, { type: L.media.mediaType, id: L.media.id });
-          forgetStream({ id: L.media.id, type: L.media.mediaType, season: reqSeason, episode: !isNaN(reqEp) ? reqEp : L.episode, languageMode: L.langMode, language: L.media.language, title: L.media.title, preferredServerId: L.selectedServerId }, failedServer);
+          const failedUrl = isPrefetched ? prefetchedSourceRef.current?.source.url : sourceRef.current?.url;
+          const hasOtherLink = forgetStream({ id: L.media.id, type: L.media.mediaType, season: reqSeason, episode: !isNaN(reqEp) ? reqEp : L.episode, languageMode: L.langMode, language: L.media.language, title: L.media.title, preferredServerId: L.selectedServerId }, failedServer, failedUrl);
+          if (!hasOtherLink) {
+            markServerFailed(failedServer, failedKey);
+            noteFailed(failedServer, { type: L.media.mediaType, id: L.media.id });
+          }
           setSelectedServerId(undefined);
           setAttempt(n => n + 1);
         });
@@ -383,8 +386,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         // lookup skips it) and which one now plays (a later failure is pinned on the right one).
         const h7 = await ExoPlayerPlugin.addListener('serverSwitched', (e) => {
           const L = latestRef.current;
-          markServerFailed(e.failedServerId, L.contentKey);
-          noteFailed(e.failedServerId, { type: L.media.mediaType, id: L.media.id });
+          // Switched to the same server's other address: only the one that failed is dropped.
+          const sameServer = e.failedServerId !== undefined && e.failedServerId === e.serverId;
+          const hasOtherLink = sameServer && forgetStream({ id: L.media.id, type: L.media.mediaType, season: L.season, episode: L.episode, languageMode: L.langMode, language: L.media.language, title: L.media.title }, e.failedServerId, sourceRef.current?.url);
+          if (!hasOtherLink) {
+            markServerFailed(e.failedServerId, L.contentKey);
+            noteFailed(e.failedServerId, { type: L.media.mediaType, id: L.media.id });
+          }
           if (sourceRef.current) sourceRef.current = { ...sourceRef.current, url: e.url, serverId: e.serverId };
         });
         // The viewer picked a server in the player's Servers tile: look the title up on that one

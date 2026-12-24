@@ -14,7 +14,7 @@ export class PublicDomainSource extends BaseExtractor {
   id = 'publicdomain';
   name = 'Internet Archive';
   mainUrl = 'https://archive.org';
-  manifest = { idKind: 'tmdb', costHint: 'instant', priorMs: 300, trust: 'api' } satisfies SourceManifest;
+  manifest = { idKind: 'tmdb', costHint: 'instant', priorMs: 300, trust: 'api', partialCatalog: true } satisfies SourceManifest;
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     if (params.type !== 'movie' || params.signal?.aborted) return null;
