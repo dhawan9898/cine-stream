@@ -12,7 +12,7 @@ import type { MediaItem, MediaType } from './tmdb.ts';
 import { chooseStartAudio, subtitlesForPlayer } from './playbackPrefs.ts';
 import { getUserPreferences } from './historyService.ts';
 import { idbDelete, idbPut, idbReadAll, posterDelete, posterGet, posterPut } from './offlineStore.ts';
-import { forgetStream, resolveStream } from '../providers/index.ts';
+import { forgetStream, resolveStream, type ResolvedStream } from '../providers/index.ts';
 import { fetchTimed } from 'streamkit/core/http.ts';
 import { createDownloadQueue, type DownloadSettings, type DownloadState, type QueueRecord } from 'streamkit/core/downloadQueue.ts';
 
@@ -46,6 +46,17 @@ const lookup = (rec: DownloadRecord) => ({
 
 const isDownloadable = (url: string): boolean => /^https?:\/\//i.test(url) && /\.(m3u8|mpd|mp4)(\?|$)/i.test(url);
 
+/**
+ * The address to save of a resolved stream. The viewer's own Jellyfin server offers originals the
+ * downloader cannot read (MKV, WebM): its HLS transcode is saved instead.
+ */
+export function downloadable(stream: Pick<ResolvedStream, 'url' | 'serverId' | 'headers' | 'alternates'>, url: string): { url: string; headers?: Record<string, string> } | null {
+  if (isDownloadable(url)) return { url, headers: stream.headers };
+  if (stream.serverId !== 'jellyfin') return null;
+  const other = stream.alternates?.find(a => a.serverId === 'jellyfin' && isDownloadable(a.url));
+  return other ? { url: other.url, headers: other.headers } : null;
+}
+
 async function findStream(rec: DownloadRecord, signal?: AbortSignal) {
   // A fresh, live link: a remembered one may have expired.
   forgetStream(lookup(rec));
@@ -53,13 +64,14 @@ async function findStream(rec: DownloadRecord, signal?: AbortSignal) {
   const resolved = await resolveStream({ ...lookup(rec), fresh: true }, { fresh: true, signal });
   // The same language playback would start in (see chooseStartAudio).
   const url = chooseStartAudio(resolved, prefs.audioLanguage, rec.media.language).url;
-  if (resolved.isFallbackEmbed || !isDownloadable(url)) {
+  const found = resolved.isFallbackEmbed ? null : downloadable(resolved, url);
+  if (!found) {
     throw new Error('This title only has an embedded player right now, which can\'t be downloaded.');
   }
   return {
-    url,
-    referer: resolved.headers?.Referer || resolved.headers?.referer || '',
-    headers: resolved.headers,
+    url: found.url,
+    referer: found.headers?.Referer || found.headers?.referer || '',
+    headers: found.headers,
     subtitles: subtitlesForPlayer(resolved.subtitles, prefs.subtitleLanguage)
   };
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { downloadId, formatBytes, findCompletedDownload, completedEpisodes, downloadsSupported, getOfflinePoster } from './downloadService.ts';
+import { downloadId, formatBytes, findCompletedDownload, completedEpisodes, downloadsSupported, getOfflinePoster, downloadable } from './downloadService.ts';
 import { _resetOfflineStoreForTests, cacheClear, cacheWrite, idbGet, idbPut, idbReadAll, posterDelete, posterGet, posterPut } from './offlineStore.ts';
 
 function fakeIndexedDb(opts: { failNextQuotaOn?: Set<string> } = {}) {
@@ -165,4 +165,13 @@ test('an unreadable store is not an empty one', async () => {
     _resetOfflineStoreForTests();
     (globalThis as { indexedDB?: unknown }).indexedDB = prevIdb;
   }
+});
+
+test('a Jellyfin original the downloader cannot read is saved as its transcode', () => {
+  const hls = 'https://jf.test/Videos/m/master.m3u8?api_key=k';
+  const mkv = 'https://jf.test/Videos/m/stream.mkv?static=true';
+  const alternates = [{ url: hls, format: 'hls' as const, serverId: 'jellyfin' }];
+  assert.equal(downloadable({ url: mkv, serverId: 'jellyfin', alternates }, mkv)?.url, hls);
+  assert.equal(downloadable({ url: mkv, serverId: 'vidlink', alternates }, mkv), null);
+  assert.equal(downloadable({ url: hls }, hls)?.url, hls);
 });
