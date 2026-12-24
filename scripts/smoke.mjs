@@ -279,7 +279,9 @@ await step('an episode on an official YouTube channel plays from its row', async
 await step('hero Info opens a title page', async () => {
   await goTab('Home');
   // The carousel holds still while the pointer is over it, so the Info button is stable to click.
-  await page.locator('.hero-actions:not([inert])').getByText('Info', { exact: true }).first().click();
+  // The first title: only the slide on screen can be clicked, and the carousel may have moved on.
+  await page.locator('.hero-dot').first().click();
+  await page.locator('.hero-slide').first().locator('.hero-actions:not([inert])').getByText('Info', { exact: true }).click();
   await titlePage().waitFor();
 });
 
