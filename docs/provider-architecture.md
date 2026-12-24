@@ -46,6 +46,7 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
 | | `flixeo.ts`, `flixhq.ts` | Player-page scraping; FlixHQ's embeds are always sniffed (no decrypt service) |
 | | `publicDomain.ts` | Public domain films on the Internet Archive, from a list checked in advance (`publicDomainFilms.json`, rebuilt by hand with `scripts/public-domain-films.ts`, which holds the rules for what may be on it) |
 | | `catalog.ts` | **The one list of built-in sources**, read by the registry and the benchmark |
+| | `stremioAddon.ts` | A Stremio add-on the viewer added in Settings > Sources (`service/userAddons.ts` keeps them on the device, `service/addonManifest.ts` checks the address). None come with the app, and the remote config cannot add one |
 | | `jellyfin.ts`, `apiProvider.ts` | The viewer's own server; JSON APIs described by remote config |
 | | `base.ts` | What every source extends: HTTP helpers (`httpGetJson` names the host when a site answers with a block page instead of JSON), the playability probe, the page walker, `embed()` |
 | | `common.ts` | Shared helpers: `titlePath` (movie/tv paths), `byQualityDesc`, `isPreviewClip`, `formatOf`, `toSubtitles`, `distinctRenditions`, lane walks (`hedgedWalk`, `firstSuccess`), `setBounded` for session caches, `unlessAborted` for work shared by several lookups |

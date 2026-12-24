@@ -1,7 +1,7 @@
 // SettingsScreen.tsx - Laid out like AniStream's and Mangapill's: Appearance, Playback, Sources,
 // Downloads, Haptic Feedback, Data, About (with updates and stream diagnostics).
-import React, { useState, useEffect, useRef } from 'react';
-import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical, ShieldCheck, Stethoscope, Wifi } from 'lucide-react';
+import React, { lazy, Suspense, useState, useEffect, useRef } from 'react';
+import { SkipForward, Gauge, Database, Vibrate, Droplets, Zap, Bookmark, ChevronRight, ChevronDown, Server, RefreshCw, DownloadCloud, Bug, Upload, Download, Clock, Captions, AudioLines, Film, Info, Activity, Wind, ThumbsDown, AlertTriangle, FlaskConical, ShieldCheck, Stethoscope, Wifi, Puzzle } from 'lucide-react';
 import { SettingsSection, SettingsRow, ChoiceRow, Switch, RowValue, SettingsNote, UpdateRows, AdvancedSettings } from 'streamkit/ui/Settings.tsx';
 import { CategoryPicker } from 'streamkit/ui/CategoryPicker.tsx';
 import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, saveUserPreferences, getWatchHistory, getEpisodeLogCount, exportBackup, importBackup, subscribeLibraryChanges } from '../services/historyService.ts';
@@ -25,6 +25,8 @@ import { stateFromCounts, type SourceStatusRow } from 'streamkit/core/sourceStat
 import { clearRecentProblems, errorReportsOn, recentProblems, setErrorReportsOn } from '../services/errorReporter.ts';
 import { getYouTubeKey, setYouTubeKey } from '../services/youtubeKey.ts';
 import { ProviderHealthCheck } from '../components/ProviderHealthCheck.tsx';
+
+const AddonSettings = lazy(() => import('../components/AddonSettings.tsx').then(m => ({ default: m.AddonSettings })));
 
 const THEMES: { id: Theme; label: string }[] = [
   { id: 'dark', label: 'Dark' },
@@ -101,6 +103,7 @@ export const SettingsScreen: React.FC = () => {
   const [reportCopied, setReportCopied] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [showJellyfin, setShowJellyfin] = useState(false);
+  const [showAddons, setShowAddons] = useState(false);
   const [showHealthCheck, setShowHealthCheck] = useState(false);
   const [jfUrl, setJfUrl] = useState(() => getUserPreferences().jellyfinUrl ?? '');
   const [jfKey, setJfKey] = useState(() => getUserPreferences().jellyfinApiKey ?? '');
@@ -380,6 +383,14 @@ export const SettingsScreen: React.FC = () => {
               </div>
             </div>
           )}
+          <SettingsRow
+            icon={<Puzzle size={18} />}
+            title="Stremio Add-ons"
+            hint="Play from add-ons you add by their address"
+            onClick={() => { hapticLight(); setShowAddons(v => !v); }}
+            trailing={showAddons ? <ChevronDown size={16} color="var(--text-muted)" /> : <ChevronRight size={16} color="var(--text-muted)" />}
+          />
+          {showAddons && <Suspense fallback={null}><AddonSettings inputStyle={inputStyle} /></Suspense>}
           <SettingsRow
             icon={<ShieldCheck size={18} />}
             title="NetMirror"

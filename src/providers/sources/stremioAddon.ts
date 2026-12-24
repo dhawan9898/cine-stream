@@ -1,9 +1,7 @@
 // stremioAddon.ts - Speaks the open Stremio Addon HTTP protocol (MIT, stremio-addon-sdk):
 //   GET {base}/stream/{movie|series}/{imdbId}[:season:episode].json
-// Lets users connect any community or self-hosted direct-stream addon (e.g. EinthusanTV,
-// DesiStremio, MediaFusion, tamilstream-addon, Asian drama addons, CinePro Core) via
-// `stremioAddons` in provider config. Direct https streams only; torrents/magnets and theatre
-// prints (CAM/TS/PreDVD) are skipped.
+// Plays from an add-on the viewer added in Settings (service/userAddons.ts). Direct https streams only;
+// torrents/magnets and theatre prints (CAM/TS/PreDVD) are skipped.
 import { BaseExtractor, NotJsonError } from './base.ts';
 import type { ExtractedStream, ExtractParams, SourceManifest } from '../core/types.ts';
 import { formatOf, toSubtitles } from './common.ts';
@@ -11,7 +9,7 @@ import { imdbIdOf } from '../core/externalIds.ts';
 import { isRateLimited, HttpError } from '../core/http.ts';
 import { isTheaterPrint } from '../core/printClassifier.ts';
 import { traceNote } from '../core/trace.ts';
-import type { StremioAddonSpec } from '../core/providerConfig.ts';
+import type { UserAddon } from '../service/userAddons.ts';
 
 const TIMEOUT_MS = 4500;
 const MAX_STREAMS = 8;
@@ -80,35 +78,22 @@ function cleanRequestHeaders(raw: Record<string, string> | undefined): Record<st
   return Object.keys(out).length ? out : undefined;
 }
 
-function stripManifestSuffix(url: string): string {
-  return url.replace(/\/manifest\.json(?:[?#].*)?$/i, '').replace(/\/+$/, '');
-}
-
 export class StremioAddonSource extends BaseExtractor {
   id: string;
   name: string;
   mainUrl: string;
-  manifest: SourceManifest;
-  private readonly spec: StremioAddonSpec;
+  manifest = { idKind: 'tmdb', costHint: 'api', priorMs: 2200, trust: 'api' } satisfies SourceManifest;
 
-  constructor(spec: StremioAddonSpec) {
+  constructor(addon: Pick<UserAddon, 'id' | 'name' | 'address'>) {
     super();
-    this.spec = spec;
-    this.id = spec.id;
-    this.name = spec.name;
-    this.mainUrl = stripManifestSuffix(spec.manifestUrl);
-    this.manifest = {
-      idKind: 'tmdb',
-      costHint: 'api',
-      priorMs: 2200,
-      trust: 'api',
-      strongFor: spec.languages?.length ? { languages: spec.languages } : undefined
-    };
+    this.id = addon.id;
+    this.name = addon.name;
+    this.mainUrl = addon.address;
   }
 
   async extractAll(params: ExtractParams): Promise<ExtractedStream[]> {
     const { id, type, season = 1, episode = 1, signal } = params;
-    if (signal?.aborted || !this.mainUrl) return [];
+    if (signal?.aborted) return [];
     const imdb = await imdbIdOf(id, type, signal);
     if (!imdb || signal?.aborted) return [];
 
@@ -117,7 +102,7 @@ export class StremioAddonSource extends BaseExtractor {
 
     let data: StremioStreamResponse;
     try {
-      data = await this.httpGetJson<StremioStreamResponse>(url, this.spec.headers ?? {}, { signal, timeoutMs: TIMEOUT_MS });
+      data = await this.httpGetJson<StremioStreamResponse>(url, {}, { signal, timeoutMs: TIMEOUT_MS });
     } catch (e) {
       if (signal?.aborted) return [];
       if (isRateLimited(e)) throw e;

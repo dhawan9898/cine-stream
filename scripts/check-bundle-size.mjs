@@ -14,7 +14,7 @@ const FILM_LISTS = /^(publicDomainFilms|youtubeFilmList)-.*\.js$/;
 const BUDGETS = [
   // 155 -> 157: slow-network fallback for the catalog, stalled-answer timeouts and safer account sync.
   // 157 -> 162: history in the phone's database and merging between devices, both needed at launch.
-  // 162 -> 170: provider hardening (rate-limit/breaker isolation, safe JSON/abort handling, cache bounds), Stremio addon adapter, offline poster store, and error-reporter reliability.
+  // 162 -> 170: provider hardening (rate-limit/breaker isolation, safe JSON/abort handling, cache bounds), Stremio add-ons, offline poster store, and error-reporter reliability.
   { name: 'Main chunk (first screen)', match: /^index-.*\.js$/, maxGzip: 170 * KB },
   { name: 'Web player chunk (hls.js)', match: /^WebPlayer-.*\.js$/, maxGzip: 205 * KB },
   { name: 'Main stylesheet', match: /^index-.*\.css$/, maxGzip: 12 * KB }, // 9 before the redesign: light, rows and transitions are plain CSS (stage.css)

@@ -1,6 +1,6 @@
 // registry.ts - The providers, what has been learned about them, and the lookup that uses them.
 //
-// It owns the provider list (built-in sources plus the remote config's), their learned speed and
+// It owns the provider list (built-in sources, the remote config's and the viewer's add-ons), their learned speed and
 // health (providerStats.ts), and which provider played each title last time. A lookup is planned
 // (planner.ts), run (race.ts), and its streams checked (right film, real quality and languages) and
 // elected (election.ts).
@@ -15,6 +15,7 @@ import { ProviderStats } from '../core/providerStats.ts';
 import { getProviderOverride, isProviderEnabled, subscribeProviderConfig, type ProviderConfig } from '../core/providerConfig.ts';
 import { ApiExtractor } from '../sources/apiProvider.ts';
 import { StremioAddonSource } from '../sources/stremioAddon.ts';
+import { subscribeUserAddons, type UserAddon } from '../service/userAddons.ts';
 import { SOURCES } from '../sources/catalog.ts';
 import { filterBestPrintStreams } from '../core/printClassifier.ts';
 import { inspectStream, isWrongLength } from '../core/streamCheck.ts';
@@ -55,12 +56,6 @@ export class ExtractorRegistry {
 
   setRuntimeLookup(fn: (id: number) => Promise<number | undefined>) {
     this.runtimeLookup = fn;
-  }
-
-  /** Providers that mostly add dubbed releases (Movierulz): they start playback only when nothing else ties with them. */
-  private languagesOnly(s: ExtractedStream): boolean {
-    const e = s.serverId ? this.extractors.find(x => x.id === s.serverId) : undefined;
-    return Boolean(e && manifestOf(e).languagesOnly);
   }
 
   /**
@@ -128,6 +123,7 @@ export class ExtractorRegistry {
     for (const source of SOURCES) this.register(source.create());
     // Remote config: kill switch, new hosts, API providers (see providerConfig.ts).
     subscribeProviderConfig(cfg => this.applyConfig(cfg));
+    subscribeUserAddons(addons => this.applyAddons(addons));
   }
 
   private configured = new Set<string>();
@@ -139,12 +135,7 @@ export class ExtractorRegistry {
       (e as { applyConfig?: (o: { mainUrl?: string; mirrors?: string[] }) => void }).applyConfig?.(o ?? {});
     }
     // Providers that exist only in the config: add new ones, drop ones that were removed.
-    const addons = cfg.stremioAddons ?? [];
-    const wantedIds = [
-      ...cfg.apiProviders.map(a => a.id),
-      ...addons.map(a => a.id)
-    ];
-    const wanted = new Set(wantedIds.filter(id => !this.extractors.some(e => e.id === id && !this.configured.has(id))));
+    const wanted = new Set(cfg.apiProviders.map(a => a.id).filter(id => !this.extractors.some(e => e.id === id && !this.configured.has(id))));
     this.extractors = this.extractors.filter(e => !this.configured.has(e.id) || wanted.has(e.id));
     this.configured = new Set([...this.configured].filter(id => wanted.has(id)));
     for (const spec of cfg.apiProviders) {
@@ -153,12 +144,14 @@ export class ExtractorRegistry {
       this.extractors.push(new ApiExtractor(spec));
       this.configured.add(spec.id);
     }
-    for (const spec of addons) {
-      if (!wanted.has(spec.id)) continue;
-      this.extractors = this.extractors.filter(e => e.id !== spec.id);
-      this.extractors.push(new StremioAddonSource(spec));
-      this.configured.add(spec.id);
-    }
+  }
+
+  /** The viewer's own add-ons, after every other source. Theirs is the only way in: the config cannot add one. */
+  private applyAddons(addons: UserAddon[]) {
+    this.extractors = [
+      ...this.extractors.filter(e => !(e instanceof StremioAddonSource)),
+      ...addons.filter(a => a.enabled).map(a => new StremioAddonSource(a))
+    ];
   }
 
   register(extractor: StreamExtractor) {
