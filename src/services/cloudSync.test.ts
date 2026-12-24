@@ -748,3 +748,37 @@ test('concurrent token refresh calls coalesce into one request under refresh-tok
   assert.equal(sync.getStatus().user?.id, 'u1');
   await sync.signOut();
 });
+
+test('a large list may take longer than 15 s to travel; the first check may not', async t => {
+  const server = fakeSupabase();
+  server.rows.set('history', [{ id: 9, at: 99 }]);
+  const held: Array<() => void> = [];
+  let hold = '';
+  const slow = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (hold && String(input).includes(hold)) await new Promise<void>(resolve => { held.push(resolve); });
+    return server.fetchImpl(input, init);
+  }) as typeof fetch;
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const until = async (ready: () => boolean) => { for (let i = 0; i < 200 && !ready(); i++) await flush(); };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const first = expiredDevice(slow);
+  hold = 'select=kind,data';
+  const running = first.sync.syncNow();
+  await until(() => held.length > 0);
+  t.mock.timers.tick(30_000);
+  await flush();
+  hold = '';
+  held.splice(0).forEach(release => release());
+  await running;
+  assert.equal(first.sync.getStatus().error, null);
+
+  const second = expiredDevice(slow);
+  hold = 'select=kind,updated_at';
+  const stuck = second.sync.syncNow();
+  await until(() => held.length > 0);
+  t.mock.timers.tick(15_000);
+  await stuck;
+  assert.ok(second.sync.getStatus().error);
+  second.sync.signOut().catch(() => undefined);
+});
