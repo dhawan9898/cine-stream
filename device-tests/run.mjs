@@ -7,7 +7,8 @@
 // Expects apks/current.apk (under test), apks/previous.apk (the published version it updates), apks/versions.json
 // with their version names, clip/ (a test stream made by the workflow) and writes results/. It never stops at the first failure: every step runs and is recorded.
 import { createServer } from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
+import { networkInterfaces } from 'node:os';
 import { Readable } from 'node:stream';
 import { createReadStream, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, normalize, extname } from 'node:path';
@@ -297,7 +298,7 @@ async function common() {
     await sleep(20_000);
     const up = !!pid(PKG);
     const front = resumedActivity();
-    adb(['uninstall', PKG]);
+    uninstall();
     if (!up) throw new Error(`no process 20 s after launch; in front: ${front || 'unknown'}`);
     return `process up after 20 s; in front: ${front}`;
   });
@@ -600,6 +601,8 @@ async function phone() {
   await featureChecks();
   await catalogueChecks();
   await deviceChecks();
+  await platformChecks();
+  await releaseChecks();
 }
 
 // ---- offline accounts, audio languages, catalogue features --------------------------------------------------------
@@ -615,7 +618,7 @@ async function featureChecks() {
     const signIn = 'button[aria-label="Sign In"]';
     if (!(await page.eval(`!!document.querySelector('${signIn}')`))) throw new Error('no Sign In button on Home: this build may have no accounts set up');
     // Start clean: the upgrades before this left their own data behind.
-    adb(['uninstall', PKG]);
+    uninstall();
     adb(['install', 'apks/current.apk']);
     allowNotices();
     await start();
@@ -761,6 +764,7 @@ async function deviceChecks() {
     await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.start({ id: '${id}', url: 'http://10.0.2.2:8000/slow/360/index.m3u8', maxHeight: 720, subtitles: [] }).then(() => true)`, 60_000);
     await sleep(10_000);
     const before = await state();
+    const notified = sh('dumpsys notification --noredact').includes(`pkg=${PKG}`);
     key('KEYCODE_APP_SWITCH');
     await sleep(2500);
     sh('input swipe 540 1200 540 100 200');
@@ -774,9 +778,9 @@ async function deviceChecks() {
     const away = now;
     const end = Date.now() + 240_000;
     while (now && Math.round(now.percent) < 100 && Date.now() < end) { await sleep(5000); now = await state(); }
-    const report = `before ${JSON.stringify(before)}; after 30 s away ${JSON.stringify(away)} (process ${alive ? 'alive' : 'gone'}, foreground services ${foreground}); at the end ${JSON.stringify(now)}`;
+    const report = `before ${JSON.stringify(before)}; after 30 s away ${JSON.stringify(away)} (process ${alive ? 'alive' : 'gone'}, foreground services ${foreground}); notification while downloading: ${notified ? 'shown' : 'none'}; at the end ${JSON.stringify(now)}`;
     await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.remove({ id: '${id}' }).then(() => true)`).catch(() => undefined);
-    if (!before || !away || away.percent <= before.percent || !now || Math.round(now.percent) < 100) throw new Error(report);
+    if (!notified || !before || !away || away.percent <= before.percent || !now || Math.round(now.percent) < 100) throw new Error(report);
     return report;
   });
 
@@ -1178,6 +1182,8 @@ async function kept(had, run) {
   if (lost.length) throw new Error(`lost after the update (${run} start): ${lost.join(', ')}`);
 }
 
+// A check run on its own has nothing to remove yet.
+const uninstall = () => { try { adb(['uninstall', PKG]); } catch { /* not installed */ } };
 const renderers = () => sh('ps -A -o PID,NAME').split('\n').filter(l => /sandboxed_process/.test(l)).map(l => l.trim().split(/\s+/)[0]);
 
 async function killRenderer() {
@@ -1263,7 +1269,7 @@ async function updates() {
   // cannot be driven there. What that run is for, whether the old signing key is accepted and data survives,
   // is checked without them.
   const upgradeUnseen = async (from, to) => {
-    adb(['uninstall', PKG]);
+    uninstall();
     adb(['install', from]);
     await start();
     await sleep(8000);
@@ -1282,7 +1288,7 @@ async function updates() {
   const upgrade = async (from, to) => {
     if (Page.clickInPage) return upgradeUnseen(from, to);
     const oomBefore = oomLines();
-    adb(['uninstall', PKG]);
+    uninstall();
     adb(['install', from]);
     allowNotices();
     await start();
@@ -1329,6 +1335,718 @@ async function updates() {
     return answer;
   });
 
+}
+
+// ---- what a new Android target or a new app foundation can break -------------------------------------------
+
+const navigation = mode => sh(`cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.${mode} 2>&1; true`);
+const backSwipe = async () => { sh('input swipe 2 1200 700 1200 150'); await sleep(2000); };
+
+async function platformChecks() {
+  // Run on the published version too: a gesture that is injected, not made by a finger, can miss.
+  await step('back.3', 'the back gesture closes a title page and leaves the player, as in the published version', async () => {
+    navigation('gestural');
+    await sleep(8000);
+    const swipeUntil = async done => {
+      for (let n = 1; n <= 3; n++) { await backSwipe(); if (await done()) return n; }
+      return 0;
+    };
+    const attempt = async (file, label) => {
+      uninstall();
+      adb(['install', file]);
+      allowNotices();
+      await start();
+      await dismissFirstRun();
+      await waitForHome();
+      await searchFor(CINE ? 'his girl friday' : 'frieren');
+      await openResult(CINE ? '/his girl friday/i' : '/frieren/i');
+      shot(`back-${label}-title`);
+      const title = await swipeUntil(async () => !(await overlayShown()));
+      let titleButton = '';
+      if (!title) {
+        await back();
+        titleButton = (await overlayShown()) ? ', nor with the Back key' : ' (the Back key does close it)';
+      }
+      await reset();
+      await playClip('master.m3u8');
+      await waitForPlayback();
+      // With the system bars hidden, Android may use the first swipe to show them.
+      const player = await swipeUntil(async () => !playerUp());
+      if (!player) { shot(`back-${label}-player`); await closePlayer(); }
+      return { title, player, text: `title page ${title ? `closed on swipe ${title}` : `did not close${titleButton}`}, player ${player ? `left on swipe ${player}` : 'did not leave'}` };
+    };
+    const before = await attempt('apks/previous.apk', 'published');
+    const after = await attempt('apks/current.apk', 'new');
+    const report = `${target.previous}: ${before.text}; ${target.version}: ${after.text}`;
+    if ((before.title && !after.title) || (before.player && !after.player)) throw new Error(report);
+    if (!after.title && !after.player) return { skip: `the injected gesture did nothing in either version. ${report}` };
+    return report;
+  });
+
+  await step('tabs.2', 'Library tab names are shown in full, also with large text and on a narrow screen', async () => {
+    await reset();
+    if (!CINE) {
+      const entries = Array.from({ length: 128 }, (_, i) => ({ animeId: `devicetest-${i + 1}`, animeTitle: seededTitle(i + 1), poster: '', episodeId: String(i + 1), episodeNumber: String(i + 1), currentTime: 600, duration: 1400, updatedAt: Date.now() - i * 60_000, mode: 'sub' }));
+      await page.eval(`window.Capacitor.Plugins.Preferences.set({ key: 'anistream_watch_history', value: ${JSON.stringify(JSON.stringify(entries))} }).then(() => true)`);
+    }
+    const seen = [], cut = [];
+    try {
+      for (const [name, scale, density] of [['normal', '1.0', 0], ['large-text', '1.3', 0], ['360dp', '1.0', 480], ['360dp-large-text', '1.3', 480], ['narrow', '1.0', 540], ['narrow-large-text', '1.3', 540]]) {
+        sh(`settings put system font_scale ${scale}`);
+        sh(density ? `wm density ${density}` : 'wm density reset');
+        await sleep(3000);
+        await start({ fresh: true });
+        await waitForHome();
+        await goTab('Library');
+        await sleep(1000);
+        const tabs = await page.eval(`[...document.querySelectorAll('${activePane} .seg-track .seg-pill')].map(b => {
+          const box = b.getBoundingClientRect(); let over = b.scrollWidth > b.clientWidth + 1;
+          const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+          for (let t; (t = walk.nextNode());) {
+            const range = document.createRange(); range.selectNodeContents(t); const r = range.getBoundingClientRect();
+            const p = t.parentElement;
+            if (r.width && (r.left < box.left - 1 || r.right > box.right + 1 || (getComputedStyle(p).textOverflow === 'ellipsis' && p.scrollWidth > p.clientWidth + 1))) over = true;
+          }
+          return { text: b.innerText.replace(/\\s+/g, ' ').trim(), over };
+        })`);
+        shot(`library-tabs-${name}`);
+        if (!tabs.length) throw new Error('no tabs found in Library');
+        seen.push(`${name}: ${tabs.map(t => t.text).join(' | ')}`);
+        cut.push(...tabs.filter(t => t.over).map(t => `${name}: "${t.text}"`));
+      }
+    } finally {
+      sh('settings put system font_scale 1.0; wm density reset');
+      await sleep(3000);
+    }
+    if (cut.length) throw new Error(`cut off: ${cut.join(', ')}. ${seen.join('; ')}`);
+    return seen.join('; ');
+  });
+
+  // The network rules allow unencrypted video only from the addresses the app names, so the test server is
+  // also asked for under the computer's own address. What matters is that the new version does the same as
+  // the published one.
+  await step('http.1', 'the player treats an http:// address the same as the published version does', async () => {
+    const own = Object.values(networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal)?.address;
+    if (!own) return { skip: 'this computer has no address besides its own loopback' };
+    const attempt = async file => {
+      uninstall();
+      adb(['install', file]);
+      allowNotices();
+      await start();
+      await dismissFirstRun();
+      await waitForHome();
+      sh('logcat -c');
+      let outcome = 'plays';
+      try {
+        await playClip('clip.mp4', { url: `http://${own}:8000/clip.mp4` });
+        await waitForPlayback(30_000);
+      } catch {
+        outcome = /cleartext.*not permitted|CleartextNotPermitted/i.test(sh('logcat -d')) ? 'refused as unencrypted' : 'does not play';
+      }
+      await closePlayer().catch(() => undefined);
+      return outcome;
+    };
+    const before = await attempt('apks/previous.apk');
+    const after = await attempt('apks/current.apk');
+    const report = `${target.previous}: ${before}; ${target.version}: ${after}`;
+    if (before !== after) throw new Error(report);
+    return report;
+  });
+
+  // Only once the version under test is the published one: before that the updater has nothing to fetch,
+  // and it takes files from GitHub alone.
+  await step('update.3', `${target.previous} updates itself to ${target.version} from GitHub`, async () => {
+    const latest = JSON.parse(execFileSync('gh', ['api', `repos/${target.repo}/releases/latest`], { encoding: 'utf8' })).tag_name;
+    if (latest !== `v${target.version}`) return { skip: `the published release is still ${latest}` };
+    uninstall();
+    adb(['install', 'apks/previous.apk']);
+    sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
+    allowNotices();
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
+    await checkForUpdates();
+    await page.tap('button', /^Download & update/);
+    // Android ignores a tap on its install question for a moment, so the app's "open it again" button is used too.
+    let asked = 0;
+    for (let turn = 0; turn < 3 && installedVersion(PKG).name !== target.version; turn++) {
+      if (turn) await tapSystem(/^Open the install screen$/i, 10_000);
+      await sleep(3000);
+      if (!(await tapSystem(/^(Update|Install)$/i, turn ? 20_000 : 150_000))) continue;
+      asked++;
+      for (let i = 0; i < 15 && installedVersion(PKG).name !== target.version; i++) await sleep(3000);
+    }
+    const now = installedVersion(PKG).name;
+    if (now !== target.version) throw new Error(`still ${now} after ${asked} taps on the install question: ${screenText().slice(0, 300)}`);
+    await sleep(10_000);
+    await start({ fresh: true }).catch(async () => { await sleep(15_000); await start({ fresh: true }); });
+    await dismissFirstRun();
+    await waitForHome();
+    return `now ${now} (install question answered ${asked} time${asked === 1 ? '' : 's'}), and it starts`;
+  });
+}
+
+// ---- downloads and saved data across an update, and server switching ----------------------------------------
+
+const downloadRows = () => page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads.map(d => d.id + ' ' + d.state + ' ' + Math.round(d.percent) + '%'))`, 30_000);
+const openDownloads = async () => {
+  for (let i = 0; i < 3 && await overlayShown(); i++) await back();
+  await goTab('Library');
+  await page.tap('[role="tab"], button.seg-pill', /^Downloads/);
+  await sleep(1500);
+};
+const paneText = () => page.eval(`document.querySelector('${activePane}').innerText.replace(/\\s+/g, ' ').slice(0, 400)`);
+const rowButton = async prefix => {
+  await page.eval(`(() => { const b = document.querySelector('${activePane} button[aria-label^="${prefix} "]'); if (!b) throw new Error('no ${prefix} button'); b.click(); return true; })()`);
+  await sleep(1500);
+};
+const startDownload = async (query, pattern) => {
+  await reset();
+  await searchFor(query);
+  await openResult(pattern);
+  // A slow line, so that the lookup for the stream is still going when the next button is pressed.
+  adb(['emu', 'network', 'delay', '4000']);
+  await page.tap('.overlay:not(.leaving) button', /^Download$/);
+  await openDownloads();
+};
+const noDelay = () => { try { adb(['emu', 'network', 'delay', 'none']); } catch { /* only speed */ } };
+const percentShown = async () => Number(((await paneText()).match(/(\d+)%/) || [])[1] ?? -1);
+
+async function releaseChecks() {
+  if (CINE) {
+    await step('download.4', 'a download can be paused, resumed and removed, also while its stream is being looked for', async () => {
+      uninstall();
+      adb(['install', 'apks/current.apk']);
+      allowNotices();
+      await start();
+      const seen = [];
+      try {
+        await startDownload('his girl friday', '/his girl friday/i');
+        const lookingAs = (await paneText()).match(/Waiting…|Paused[^A-Z]*|\d+%/)?.[0];
+        await rowButton('Pause');
+        noDelay();
+        await sleep(30_000);
+        const held = await paneText();
+        seen.push(`paused while showing "${lookingAs}"; 30 s later: ${held.match(/Paused( at \d+%)?|Waiting…|\d+%|Failed[^.]*/)?.[0]}`);
+        if (!/Paused/.test(held)) throw new Error(`did not stay paused: ${held}`);
+        adb(['emu', 'network', 'speed', '8000']);
+        await rowButton('Resume');
+        await page.waitFor(`/[1-9]\\d*%/.test(document.querySelector('${activePane}').innerText)`, 120_000, 'progress after Resume');
+        await rowButton('Pause');
+        await sleep(3000);
+        const a = await percentShown();
+        await sleep(12_000);
+        const b = await percentShown();
+        if (a !== b) throw new Error(`moved while paused: ${a}% -> ${b}%`);
+        await rowButton('Resume');
+        await sleep(20_000);
+        const c = await percentShown();
+        if (!(c > b)) throw new Error(`did not go on after Resume: ${b}% -> ${c}%`);
+        seen.push(`paused at ${b}% and held, resumed to ${c}%`);
+        await rowButton('Cancel');
+        await page.tap('button', /^Delete$/);
+        await sleep(15_000);
+        const left = await downloadRows();
+        if (left.length || /His Girl Friday/.test(await paneText())) throw new Error(`still there after removing: ${left.join(', ')}`);
+        seen.push('removed');
+        await startDownload('night of the living dead', '/night of the living dead/i');
+        await rowButton('Cancel');
+        await page.tap('button', /^Delete$/).catch(() => undefined); // asked only once something is saved
+        noDelay();
+        await sleep(45_000);
+        const after = await downloadRows();
+        if (after.length || /Night of the Living Dead/.test(await paneText())) throw new Error(`a download removed while looking came back: ${after.join(', ')}; ${await paneText()}`);
+        seen.push('removed while looking, and it did not come back');
+        return seen.join('; ');
+      } finally {
+        noDelay();
+        try { adb(['emu', 'network', 'speed', 'full']); } catch { /* only speed */ }
+      }
+    });
+
+    await step('update.4', `downloads made on ${target.previous} are listed with their posters and play with no network after the update`, async () => {
+      uninstall();
+      adb(['install', 'apks/previous.apk']);
+      allowNotices();
+      await start();
+      await dismissFirstRun();
+      await waitForHome();
+      // A film the old version looks up and saves by itself, with its own poster.
+      await searchFor('his girl friday');
+      await openResult('/his girl friday/i');
+      adb(['emu', 'network', 'speed', '8000']);
+      await page.tap('.overlay:not(.leaving) button', /^Download$/);
+      await openDownloads();
+      await page.waitFor(`/[1-9]\\d*%/.test(document.querySelector('${activePane}').innerText)`, 120_000, 'the film to start downloading');
+      await rowButton('Pause');
+      adb(['emu', 'network', 'speed', 'full']);
+      // And a finished one, from the test stream, recorded the way the app records its own.
+      await page.eval(`(async () => {
+        const id = 'movie|990001|0|0', url = 'http://10.0.2.2:8000/master.m3u8';
+        await window.Capacitor.Plugins.DownloadsPlugin.start({ id, url, maxHeight: 720, subtitles: [] });
+        const c = document.createElement('canvas'); c.width = 40; c.height = 60; const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 40, 60);
+        const db = await new Promise((ok, no) => { const r = indexedDB.open('cinestream-offline'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+        await new Promise((ok, no) => { const tx = db.transaction(['downloads', 'cache'], 'readwrite');
+          tx.objectStore('downloads').put({ id, media: { id: 990001, title: 'Device Test Film', mediaType: 'movie', poster: '' }, state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] });
+          tx.objectStore('cache').put({ key: 'poster:movie:990001', value: c.toDataURL(), savedAt: Date.now() });
+          tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+        db.close(); return true;
+      })()`);
+      await sleep(30_000);
+      await start({ fresh: true });
+      await dismissFirstRun();
+      await waitForHome();
+      await openDownloads();
+      const before = await paneText();
+      shot('downloads-before-update');
+      const playSaved = async () => {
+        await openDownloads();
+        await page.tap(`${activePane} div.interactive`, /Device Test Film/);
+        try {
+          await waitForPlayback(45_000);
+          return `plays (${await positionAdvances(6)})`;
+        } catch (e) {
+          return `does not play: ${e.message.slice(0, 120)}`;
+        } finally {
+          await closePlayer().catch(() => undefined);
+          await attach();
+        }
+      };
+      // The same download on the old version first, so that a fault can be told apart from this test's own.
+      offline(true);
+      await sleep(5000);
+      await start({ fresh: true });
+      await sleep(8000);
+      await dismissFirstRun().catch(() => undefined);
+      const oldPlay = await playSaved();
+      offline(false);
+      await sleep(8000);
+      sh(`am force-stop ${PKG}`);
+      adb(['install', '-r', 'apks/current.apk']);
+      offline(true);
+      try {
+        await sleep(5000);
+        await start({ fresh: true });
+        await sleep(8000);
+        await dismissFirstRun().catch(() => undefined);
+        const home = await page.eval(`document.body.innerText.replace(/\\s+/g, ' ').slice(0, 200)`);
+        shot('offline-home-after-update');
+        if (home.trim().length < 20) throw new Error('blank Home with no network');
+        await openDownloads();
+        await sleep(3000);
+        shot('offline-downloads-after-update');
+        const list = await paneText();
+        const posters = await page.eval(`[...document.querySelectorAll('${activePane} img')].map(i => (i.src.startsWith('data:') ? 'saved' : 'web') + (i.complete && i.naturalWidth > 1 ? '' : ' not loaded'))`);
+        const report = `before: ${before.slice(0, 160)}; after, offline: ${list.slice(0, 160)}; posters: ${posters.join(', ')}`;
+        if (!/Device Test Film/.test(list) || !/His Girl Friday/.test(list)) throw new Error(`a download is missing. ${report}`);
+        if (posters.filter(p => p === 'saved').length < 2) throw new Error(`posters are not shown from the phone. ${report}`);
+        const newPlay = await playSaved();
+        const played = `offline, on ${target.previous} it ${oldPlay}; on ${target.version} it ${newPlay}`;
+        if (newPlay.startsWith('does not') && !oldPlay.startsWith('does not')) throw new Error(`${played}. ${report}`);
+        if (newPlay.startsWith('does not')) return { skip: `the test download plays on neither version. ${played}. ${report}` };
+        return `${report}; ${played}; Home offline: ${home.slice(0, 80)}`;
+      } finally {
+        offline(false);
+        await sleep(8000);
+      }
+    });
+
+    await step('player.13', 'picking another server in the player switches and keeps the place (test streams)', async () => {
+      uninstall();
+      adb(['install', 'apks/current.apk']);
+      await reset();
+      const servers = playing => JSON.stringify(['a', 'b'].map(id => ({ serverId: id, serverName: `Server ${id.toUpperCase()}`, playing: id === playing })));
+      // The app's part (looking the server up) is stood in for: the clip is handed back as that server's stream.
+      await page.eval(`(async () => { await window.Capacitor.Plugins.ExoPlayerPlugin.addListener('serverSelected', e => {
+        window.__picked = e;
+        window.Capacitor.Plugins.ExoPlayerPlugin.play({ url: 'http://10.0.2.2:8000/clip.mp4', title: e.title, episode: e.episode, serverId: e.serverId, startPositionMs: e.positionMs, servers: ${servers('b')} }).catch(x => console.error(x.message));
+      }); return true; })()`);
+      await playClip('master.m3u8', { serverId: 'a', servers: JSON.parse(servers('a')) });
+      await waitForPlayback();
+      await sleep(15_000);
+      key('KEYCODE_MEDIA_PAUSE');
+      await sleep(2000);
+      const before = mediaSession(PKG).position;
+      for (const button of [/^Quality/, /^Servers/, /^Server B/]) {
+        if (!(await tapSystem(button, 8_000))) {
+          sh('input tap 300 300');
+          await sleep(1500);
+          if (!(await tapSystem(button, 8_000))) throw new Error(`no ${button} in the player: ${screenText().slice(0, 300)}`);
+        }
+        await sleep(2000);
+      }
+      key('KEYCODE_MEDIA_PLAY');
+      await sleep(8000);
+      const now = await waitForPlayback();
+      const asked = await page.eval('window.__picked?.serverId || null').catch(() => null);
+      shot('after-server-switch');
+      await closePlayer();
+      const report = `asked for server ${asked}; place ${before} ms before, ${now.position} ms after`;
+      if (asked !== 'b' || now.position < before - 5000) throw new Error(report);
+      return report;
+    });
+  }
+
+  // Both versions from a clean install: how soon Home shows posters and how many of its rows fill.
+  await step('home.3', 'Home and its rows fill from a cold start, no worse than the published version', async () => {
+    const measure = async (file, label) => {
+      uninstall();
+      adb(['install', file]);
+      const t = Date.now();
+      await start();
+      await dismissFirstRun();
+      await waitForHome();
+      const first = Math.round((Date.now() - t) / 1000);
+      const titles = new Set();
+      let loaded = 0;
+      for (let i = 0; i < 14; i++) {
+        const seen = await page.eval(`({ titles: [...document.querySelectorAll('${activePane} h2, ${activePane} h3')].map(h => h.innerText.trim()).filter(Boolean),
+          images: [...document.querySelectorAll('${activePane} img')].filter(x => x.complete && x.naturalWidth > 1).length })`);
+        seen.titles.forEach(x => titles.add(x));
+        loaded = Math.max(loaded, seen.images);
+        sh('input swipe 540 1800 540 700 500');
+        await sleep(2500);
+      }
+      shot(`home-end-${label}`);
+      return { first, rows: titles.size, loaded, text: `posters after ${first} s, ${titles.size} rows, ${loaded} pictures` };
+    };
+    const before = await measure('apks/previous.apk', 'published');
+    const after = await measure('apks/current.apk', 'new');
+    const report = `${target.previous}: ${before.text}; ${target.version}: ${after.text}`;
+    if (after.rows < before.rows || after.loaded < before.loaded * 0.7) throw new Error(report);
+    return report;
+  });
+
+  if (CINE) await step('addon.1', 'a Stremio add-on can be added by its address, played from, switched off and removed', async () => {
+    const address = 'https://raw.githubusercontent.com/dhawan9898/cine-stream/e621c1d8df6d24cf3e2d5a312cdafdfc7e6245a2/scripts/test-addon/manifest.json';
+    const name = 'CineStream Test';
+    const openAddons = async () => {
+      for (let i = 0; i < 3 && await overlayShown(); i++) await back();
+      await goTab('Settings');
+      if (!(await page.eval(`!!document.querySelector('${activePane} .addon-settings')`))) await page.tap(`${activePane} *`, /^Stremio Add-ons/);
+      await page.waitFor(`!!document.querySelector('${activePane} .addon-settings input')`, 15_000, 'the add-on settings');
+    };
+    const rows = () => page.eval(`[...document.querySelectorAll('${activePane} .addon-row strong')].map(e => e.innerText)`);
+    const add = async url => {
+      await page.tap(`${activePane} .addon-settings input`);
+      await page.eval(`(() => { const i = document.querySelector('${activePane} .addon-settings input'); i.focus(); i.select(); })()`);
+      await page.type(url);
+      await sleep(500);
+      await page.eval(`(document.querySelector('${activePane} .addon-add button').click(), true)`);
+      return page.waitFor(`(() => { const e = document.querySelector('${activePane} .addon-add [role="status"]'); return e && e.innerText; })()`, 40_000, 'an answer about the add-on');
+    };
+    const inPlayer = async button => {
+      if (await tapSystem(button, 6_000)) { await sleep(2000); return true; }
+      sh('input tap 300 300');
+      await sleep(1500);
+      const found = !!(await tapSystem(button, 6_000));
+      await sleep(2000);
+      return found;
+    };
+    // Plays the film and opens the list of servers; leaves the player paused. True if the add-on is in it.
+    const offered = async (tap, label) => {
+      await reset();
+      await searchFor('his girl friday');
+      await openResult('/his girl friday/i');
+      await page.tap('.overlay:not(.leaving) button', /^(Play|Resume|Rewatch)/);
+      await waitForPlayback(90_000);
+      await sleep(25_000); // servers go on arriving after the film starts
+      key('KEYCODE_MEDIA_PAUSE');
+      await sleep(2000);
+      let found = false, list = '';
+      if (await inPlayer(/^Quality/) && await inPlayer(/^Servers/)) {
+        for (let i = 0; i < 4 && !found; i++) {
+          list += ' ' + screenText();
+          shot(`servers-${label}-${i}`);
+          found = tap ? !!(await tapSystem(new RegExp(name), 3_000)) : screenText().includes(name);
+          if (!found) { sh('input swipe 1600 800 1600 300 400; input swipe 800 1900 800 1200 400'); await sleep(1500); }
+        }
+      }
+      return { found, list: list.replace(/\s+/g, ' ').slice(0, 300) };
+    };
+
+    uninstall();
+    adb(['install', 'apks/current.apk']);
+    await reset();
+    await openAddons();
+    const said = await add(address);
+    if (said !== `${name} is added.` || !(await rows()).includes(name)) throw new Error(`adding said: "${said}"`);
+    const seen = [`added: "${said}"`];
+    for (const wrong of ['http://10.0.2.2:8000/manifest.json', 'https://example.com']) {
+      const answer = await add(wrong);
+      if ((await rows()).length !== 1 || /is added/.test(answer)) throw new Error(`${wrong} was accepted: "${answer}"`);
+      seen.push(`${wrong}: "${answer}"`);
+    }
+    await page.tap(`${activePane} *:not(:has(*))`, /^Export Backup$/);
+    // The line saying where it went is gone after a few seconds.
+    const where = await page.waitFor(`(document.querySelector('${activePane}').innerText.match(/Backup saved to[^\\n]*|Export failed[^\\n]*/) || [null])[0]`, 15_000, 'an answer from Export Backup').catch(() => 'no answer on screen');
+    if (/Export failed/.test(where)) throw new Error(where);
+    await sleep(2000);
+    const backup = sh(`cat /sdcard/Download/cinestream-backup-*.json /data/media/0/Download/cinestream-backup-*.json 2>/dev/null; true`);
+    if (/test-addon|cinestream\.test|manifest\.json/.test(backup)) throw new Error('the backup file contains the add-on');
+    seen.push(backup.includes('"CineStream"') ? 'the backup does not contain it' : `the backup file could not be read here (screen said "${where}")`);
+
+    await reset();
+    await openAddons();
+    if (!(await rows()).includes(name)) throw new Error('gone after a restart');
+    seen.push('still there after a restart');
+
+    const picked = await offered(true, 'on');
+    if (!picked.found) { await closePlayer(); throw new Error(`no "${name}" among the servers: ${picked.list}`); }
+    await sleep(3000);
+    key('KEYCODE_MEDIA_PLAY');
+    await sleep(10_000);
+    await waitForPlayback(60_000);
+    const moved = await positionAdvances(6);
+    const notice = screenText();
+    shot('playing-from-addon');
+    if (/didn't (start|answer)/i.test(notice)) throw new Error(`the add-on's stream did not start: ${notice.slice(0, 200)}`);
+    await closePlayer();
+    seen.push(`picked as server and played (${moved})`);
+
+    await attach();
+    await openAddons();
+    await page.eval(`(document.querySelector('${activePane} button[aria-label="Use ${name}"]').click(), true)`);
+    await sleep(6000);
+    const off = await offered(false, 'off');
+    await closePlayer();
+    if (off.found) throw new Error(`switched off, but still offered: ${off.list}`);
+    seen.push('switched off: not offered, the film still plays');
+
+    await attach();
+    await openAddons();
+    await page.eval(`(document.querySelector('${activePane} button[aria-label="Remove ${name}"]').click(), true)`);
+    await sleep(6000);
+    if ((await rows()).length) throw new Error('still listed after removing');
+    const gone = await offered(false, 'removed');
+    await closePlayer();
+    if (gone.found) throw new Error(`removed, but still offered: ${gone.list}`);
+    seen.push('removed: not offered');
+    return seen.join('; ');
+  });
+
+  // The same download played with and without its other qualities, to see what the player reaches for offline.
+  await step('offline.4', 'saved videos play with no network after a restart, each on its own: one quality, several qualities, a plain file', async () => {
+    const items = [['one-quality HLS', 'http://10.0.2.2:8000/360/index.m3u8'], ['several-quality HLS', 'http://10.0.2.2:8000/master.m3u8'], ['MP4 file', 'http://10.0.2.2:8000/clip.mp4']];
+    const results = [];
+    // A clean install for each: another download of the same test stream would supply the missing pieces.
+    // The published version too: what users have now.
+    for (const [version, file] of [[target.previous, 'apks/previous.apk'], [target.version, 'apks/current.apk']]) for (const [label, url] of items) {
+      uninstall();
+      adb(['install', file]);
+      allowNotices();
+      await start();
+      await dismissFirstRun();
+      await waitForHome();
+      // With the app's own record of it: a saved file the app does not know is cleared away at the next start.
+      const id = CINE ? 'movie|990001|0|0' : 'devicetest-1|1|sub';
+      const record = CINE
+        ? { id, media: { id: 990001, title: 'Device Test Film', mediaType: 'movie', poster: '' }, state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] }
+        : { id, anime: { id: 'devicetest-1', title: seededTitle(1), poster: '' }, episode: { id: '1', number: '1' }, mode: 'sub', state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] };
+      await page.eval(`(async () => {
+        await window.Capacitor.Plugins.DownloadsPlugin.start({ id: '${id}', url: '${url}', maxHeight: 720, subtitles: [] });
+        const db = await new Promise((ok, no) => { const r = indexedDB.open('${CINE ? 'cinestream' : 'anistream'}-offline'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+        await new Promise((ok, no) => { const tx = db.transaction('downloads', 'readwrite'); tx.objectStore('downloads').put(${JSON.stringify(record)}); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+        db.close(); return true;
+      })()`, 60_000);
+      let done = null;
+      for (let i = 0; i < 40 && done?.state !== 'completed'; i++) { await sleep(3000); done = (await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000))[0]; }
+      await sleep(15_000); // the app saves what it knows a few seconds later
+      sh(`am force-stop ${PKG}`);
+      offline(true);
+      try {
+        await sleep(8000);
+        await start();
+        await sleep(8000);
+        await dismissFirstRun().catch(() => undefined);
+        const kept = (await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000))[0];
+        sh('logcat -c');
+        let outcome = 'plays';
+        try {
+          await playClip('clip.mp4', { url, offline: true });
+          await waitForPlayback(40_000);
+          await positionAdvances(6);
+        } catch {
+          outcome = 'does not play';
+          shot(`offline-${version}-${label.replace(/\W+/g, '-')}`);
+          console.log(sh('logcat -d -v time').split('\n').filter(l => /ExoPlayer|PlaybackException|Source error|UnknownHost|ConnectException|HttpDataSource|10\.0\.2\.2/i.test(l)).slice(-12).map(l => `CRASH ${l.slice(0, 260)}`).join('\n'));
+        }
+        await closePlayer().catch(() => undefined);
+        results.push(`${version} ${label}: ${outcome} (saved ${done?.state}; after restart ${kept?.state ?? 'gone'})`);
+      } finally {
+        offline(false);
+        await sleep(8000);
+      }
+    }
+    const report = results.join('; ');
+    if (report.includes('does not')) throw new Error(report);
+    return report;
+  });
+
+  // The same three kinds, played the way a viewer does it: from the Downloads list, after the app was closed.
+  if (CINE) await step('offline.5', 'saved films play from the Downloads list with no network, after the app was closed', async () => {
+   // On the published version too: what users have now.
+   const attempt = async file => {
+    uninstall();
+    adb(['install', file]);
+    allowNotices();
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
+    const items = [['one-quality HLS', 990001, 'http://10.0.2.2:8000/360/index.m3u8'], ['several-quality HLS', 990002, 'http://10.0.2.2:8000/master.m3u8'],
+      ['MP4 file', 990003, 'http://10.0.2.2:8000/clip.mp4']];
+    for (const [label, id, url] of items) await page.eval(`(async () => {
+      const id = 'movie|${id}|0|0';
+      await window.Capacitor.Plugins.DownloadsPlugin.start({ id, url: '${url}', maxHeight: 720, subtitles: [] });
+      const db = await new Promise((ok, no) => { const r = indexedDB.open('cinestream-offline'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      await new Promise((ok, no) => { const tx = db.transaction('downloads', 'readwrite');
+        tx.objectStore('downloads').put({ id, media: { id: ${id}, title: '${label}', mediaType: 'movie', poster: '' }, state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: '${url}', referer: '', subtitles: [] });
+        tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+      db.close(); return true;
+    })()`, 60_000);
+    await sleep(40_000);
+    sh(`am force-stop ${PKG}`);
+    offline(true);
+    const results = [];
+    try {
+      await sleep(8000);
+      await start();
+      await sleep(8000);
+      await dismissFirstRun().catch(() => undefined);
+      for (const [label] of items) {
+        await openDownloads();
+        sh('logcat -c');
+        let outcome = 'plays';
+        try {
+          await page.tap(`${activePane} div.interactive`, new RegExp(label));
+          await waitForPlayback(30_000);
+          await positionAdvances(6);
+        } catch {
+          outcome = 'does not play';
+          shot(`saved-${label.replace(/\W+/g, '-')}`);
+          console.log(sh('logcat -d -v time').split('\n').filter(l => /ExoPlayer|PlaybackException|Source error|UnknownHost|ConnectException|Cache|CINE|Cine|HttpDataSource|10\.0\.2\.2/i.test(l)).slice(-25).map(l => `CRASH ${l.slice(0, 260)}`).join('\n'));
+        }
+        await closePlayer().catch(() => undefined);
+        await attach();
+        results.push(`${label}: ${outcome}`);
+      }
+    } finally {
+      offline(false);
+      await sleep(8000);
+    }
+    return results.join('; ');
+   };
+   const before = await attempt('apks/previous.apk');
+   const after = await attempt('apks/current.apk');
+   const report = `${target.previous}: ${before} | ${target.version}: ${after}`;
+   if (report.includes('does not')) throw new Error(report);
+   return report;
+  });
+
+  if (CINE) await step('backup.1', 'Export Backup says where the file went, and the file is there', async () => {
+    uninstall();
+    adb(['install', 'apks/current.apk']);
+    await reset();
+    await goTab('Settings');
+    sh('logcat -c');
+    await page.tap(`${activePane} *:not(:has(*))`, /^Export Backup$/);
+    const seen = [];
+    for (let i = 0; i < 16; i++) {
+      const line = await page.eval(`(document.querySelector('${activePane}').innerText.match(/Backup (saved|exported)[^\\n]*|Export failed[^\\n]*/) || [''])[0]`);
+      if (line && !seen.includes(line)) { seen.push(line); shot('backup-answer'); }
+      await sleep(500);
+    }
+    const files = sh(`content query --uri content://media/external/downloads --projection _display_name:_size 2>&1; ls -l /data/media/0/Download/ 2>&1; true`).replace(/\s+/g, ' ').slice(0, 300);
+    const report = `screen: ${seen.join(' | ') || 'no answer'}; downloads: ${files}`;
+    if (!/cinestream-backup/.test(files)) {
+      shot('backup-none');
+      console.log(sh('logcat -d -v time').split('\n').filter(l => /saveTextFile|Downloads|MediaStore|MediaProvider|Capacitor|chromium.*(Error|Uncaught)/i.test(l)).slice(-15).map(l => `CRASH ${l.slice(0, 260)}`).join('\n'));
+      throw new Error(report);
+    }
+    return report;
+  });
+
+  // A download made before the update is what viewers already have on their phones.
+  await step('offline.6', 'a several-quality video saved on the published version plays with no network after the update', async () => {
+    const url = 'http://10.0.2.2:8000/master.m3u8';
+    uninstall();
+    adb(['install', 'apks/previous.apk']);
+    allowNotices();
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
+    const id = CINE ? 'movie|990001|0|0' : 'devicetest-1|1|sub';
+    const record = CINE
+      ? { id, media: { id: 990001, title: 'Device Test Film', mediaType: 'movie', poster: '' }, state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] }
+      : { id, anime: { id: 'devicetest-1', title: seededTitle(1), poster: '' }, episode: { id: '1', number: '1' }, mode: 'sub', state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] };
+    await page.eval(`(async () => {
+      await window.Capacitor.Plugins.DownloadsPlugin.start({ id: '${id}', url: '${url}', maxHeight: 720, subtitles: [] });
+      const db = await new Promise((ok, no) => { const r = indexedDB.open('${CINE ? 'cinestream' : 'anistream'}-offline'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      await new Promise((ok, no) => { const tx = db.transaction('downloads', 'readwrite'); tx.objectStore('downloads').put(${JSON.stringify(record)}); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+      db.close(); return true;
+    })()`, 60_000);
+    let done = null;
+    for (let i = 0; i < 40 && done?.state !== 'completed'; i++) { await sleep(3000); done = (await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000))[0]; }
+    await sleep(15_000);
+    sh(`am force-stop ${PKG}`);
+    adb(['install', '-r', 'apks/current.apk']);
+    offline(true);
+    try {
+      await sleep(8000);
+      await start();
+      await sleep(8000);
+      await dismissFirstRun().catch(() => undefined);
+      const kept = (await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000))[0];
+      await playClip('clip.mp4', { url, offline: true });
+      await waitForPlayback(40_000);
+      const moved = await positionAdvances(8);
+      await closePlayer();
+      return `saved on ${target.previous} (${done?.state}), after the update ${kept?.state ?? 'gone'}, plays on ${target.version} (${moved})`;
+    } finally {
+      await closePlayer().catch(() => undefined);
+      offline(false);
+      await sleep(8000);
+    }
+  });
+
+  // Online, every quality the stream offers must still be there to pick.
+  await step('quality.1', 'a several-quality stream plays online and its quality menu lists every quality', async () => {
+    uninstall();
+    adb(['install', 'apks/current.apk']);
+    await reset();
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    await sleep(3000);
+    key('KEYCODE_MEDIA_PAUSE');
+    await sleep(2000);
+    if (!(await tapSystem(/^Quality/, 8_000))) {
+      sh('input tap 300 300');
+      await sleep(1500);
+      if (!(await tapSystem(/^Quality/, 8_000))) throw new Error(`no Quality button: ${screenText().slice(0, 300)}`);
+    }
+    await sleep(2000);
+    const text = screenText().replace(/\s+/g, ' ');
+    shot('quality-menu');
+    await closePlayer();
+    if (!/720p/.test(text) || !/360p/.test(text)) throw new Error(`not both qualities: ${text.slice(0, 400)}`);
+    return `720p and 360p listed`;
+  });
+
+  await step('update.5', `${target.previous} offers ${target.version} as an update`, async () => {
+    uninstall();
+    adb(['install', 'apks/previous.apk']);
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
+    await answerUpdateCheck({
+      tag_name: `v${target.version}`, name: target.version, body: 'Requires Android 8.0 or later', draft: false, prerelease: false,
+      assets: [{ name: `${target.apk}-v${target.version}.apk`, browser_download_url: `https://github.com/${target.repo}/releases/download/v${target.version}/${target.apk}-v${target.version}.apk` }]
+    });
+    await checkForUpdates();
+    const said = await settled();
+    if (!/Download & update/.test(said)) throw new Error(`it says: ${said}`);
+    return `"${said}" for ${target.version}`;
+  });
 }
 
 // ---- TV --------------------------------------------------------------------------------------------

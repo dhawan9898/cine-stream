@@ -26,13 +26,16 @@ on:
       phone_checks:
         description: Run only these phone checks, on a phone only (ids from run.mjs, comma separated)
         type: string
+      previous:
+        description: Published version to update from, e.g. 4.3.187 (empty = the newest release older than the build)
+        type: string
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-${{ inputs.phone_checks }}-${{ inputs.phone_api }}
+  group: device-tests-${{ inputs.cine_run }}-${{ inputs.anistream_run }}-${{ inputs.suite }}-${{ inputs.phone_checks }}-${{ inputs.phone_api }}-${{ inputs.previous }}
   cancel-in-progress: true
 
 jobs:
@@ -69,7 +72,7 @@ jobs:
               tv, atv];
           // The oldest Android each app has run on. Its WebView is too old for the screens, so only installing,
           // updating and the native player are checked there.
-          const oldest = { cine: ['26'], anistream: ['24', '26'] };
+          const oldest = { cine: ['26'], anistream: ['26'] };
           const include = [];
           for (const [app, run] of [['cine', CINE_RUN], ['anistream', ANISTREAM_RUN]]) {
             if (!run) continue;
@@ -85,7 +88,7 @@ jobs:
     name: ${{ matrix.app }} on a virtual ${{ matrix.form }} (API ${{ matrix.api }})
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -102,6 +105,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP: ${{ matrix.app }}
           RUN: ${{ matrix.run }}
+          PREVIOUS: ${{ inputs.previous }}
         run: |
           set -euo pipefail
           read -r repo apk pkg < <(node -p "const t=require('./device-tests/targets.json')[process.env.APP]; [t.repo,t.apk,t.pkg].join(' ')")
@@ -125,6 +129,7 @@ jobs:
           version="$(field apks/current.apk versionName)"
           tags="$(gh api "repos/$repo/releases?per_page=60" --jq '.[] | select(.prerelease or .draft | not) | .tag_name | select(test("^v[0-9.]+$")) | ltrimstr("v")')"
           previous="$({ echo "$tags"; echo "$version"; } | sort -Vu | awk -v v="$version" '$0 == v { exit } { print }' | tail -1)"
+          previous="${PREVIOUS:-$previous}"
           [ -n "$previous" ] || { echo "::error::no published release older than $version"; exit 1; }
           gh release download "v$previous" --repo "$repo" --pattern "$apk-v$previous.apk" --output apks/previous.apk
           minSdk="$("$tools/aapt" dump badging apks/current.apk | sed -n "s/^sdkVersion:'\([0-9]*\)'.*/\1/p")"
