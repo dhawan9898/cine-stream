@@ -71,18 +71,12 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      # Both apps carry a copy of streamkit; when one copy gets a fix the other has not, the apps drift
-      # apart (this happened once: CineStream ran for weeks without three of AniStream's network fixes).
-      # Warns rather than fails, so a release is not held while the other app is being synced.
-      - name: Shared streamkit matches AniStream's copy
+      # Both apps carry a copy of the same files; when one copy gets a fix the other has not, the apps drift
+      # apart (this happened twice). Warns here, so a build can be tested while the other app is being
+      # brought in line; "Release to everyone" refuses to go out like that.
+      - name: Shared code matches AniStream's copy
         continue-on-error: true
-        run: |
-          git clone --quiet --depth 1 https://github.com/dhawan9898/Anistream.git "$RUNNER_TEMP/sibling"
-          if diff -rq streamkit "$RUNNER_TEMP/sibling/streamkit" -x node_modules; then
-            echo "streamkit is identical in both apps"
-          else
-            echo "::warning title=streamkit drift::streamkit differs from AniStream's copy. Copy the newer one across so both apps get the same fixes."
-          fi
+        run: bash .github/scripts/check-shared.sh
 
       - name: Build Web Production Bundle
         run: |

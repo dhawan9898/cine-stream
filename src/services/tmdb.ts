@@ -1,6 +1,6 @@
 // tmdb.ts - The movie and TV catalog (TMDB API) and its media models. Not a stream provider: it lives
 // with the app's services; the provider layer only reads a title's details (runtime) and the API key from it.
-import { request, HttpError } from 'streamkit/core/http.ts';
+import { request, setHostLimit, HttpError } from 'streamkit/core/http.ts';
 import { cacheClearedAt, readPersisted, readPersistedAsync, writePersisted } from './persistentCache.ts';
 import { cachePrune, cacheRead, cacheWrite, type CachedValue } from './offlineStore.ts';
 
@@ -333,6 +333,9 @@ async function tmdbFetchOnce<T>(endpoint: string, params: Record<string, string 
   }
 }
 
+// Home asks for a screenful of rows at once, and TMDB takes far more than this.
+setHostLimit('api.themoviedb.org', 6);
+
 // Requests on their way, shared by everyone who asks meanwhile (also after a saved copy stood in).
 const onTheWay = new Map<string, Promise<unknown>>();
 
@@ -346,7 +349,7 @@ function fromNetwork<T>(url: string, endpoint: string): Promise<T> {
     // Shared HTTP layer: per-attempt timeout, retry with backoff on network
     // errors / 408 / 429 / 5xx (4xx fails fast), and a cap on concurrent requests.
     try {
-      const res = await request(url, undefined, { timeoutMs: 12000, retries: 2 });
+      const res = await request(url, undefined, { timeoutMs: 12000, retries: 2, maxRetryAfterMs: 5000 });
       const json = (await res.json()) as T;
       saveStale(url, json);
       return json;
