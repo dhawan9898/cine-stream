@@ -298,7 +298,7 @@ async function common() {
     await sleep(20_000);
     const up = !!pid(PKG);
     const front = resumedActivity();
-    adb(['uninstall', PKG]);
+    uninstall();
     if (!up) throw new Error(`no process 20 s after launch; in front: ${front || 'unknown'}`);
     return `process up after 20 s; in front: ${front}`;
   });
@@ -618,7 +618,7 @@ async function featureChecks() {
     const signIn = 'button[aria-label="Sign In"]';
     if (!(await page.eval(`!!document.querySelector('${signIn}')`))) throw new Error('no Sign In button on Home: this build may have no accounts set up');
     // Start clean: the upgrades before this left their own data behind.
-    adb(['uninstall', PKG]);
+    uninstall();
     adb(['install', 'apks/current.apk']);
     allowNotices();
     await start();
@@ -1182,6 +1182,8 @@ async function kept(had, run) {
   if (lost.length) throw new Error(`lost after the update (${run} start): ${lost.join(', ')}`);
 }
 
+// A check run on its own has nothing to remove yet.
+const uninstall = () => { try { adb(['uninstall', PKG]); } catch { /* not installed */ } };
 const renderers = () => sh('ps -A -o PID,NAME').split('\n').filter(l => /sandboxed_process/.test(l)).map(l => l.trim().split(/\s+/)[0]);
 
 async function killRenderer() {
@@ -1267,7 +1269,7 @@ async function updates() {
   // cannot be driven there. What that run is for, whether the old signing key is accepted and data survives,
   // is checked without them.
   const upgradeUnseen = async (from, to) => {
-    adb(['uninstall', PKG]);
+    uninstall();
     adb(['install', from]);
     await start();
     await sleep(8000);
@@ -1286,7 +1288,7 @@ async function updates() {
   const upgrade = async (from, to) => {
     if (Page.clickInPage) return upgradeUnseen(from, to);
     const oomBefore = oomLines();
-    adb(['uninstall', PKG]);
+    uninstall();
     adb(['install', from]);
     allowNotices();
     await start();
@@ -1350,7 +1352,7 @@ async function platformChecks() {
       return 0;
     };
     const attempt = async (file, label) => {
-      adb(['uninstall', PKG]);
+      uninstall();
       adb(['install', file]);
       allowNotices();
       await start();
@@ -1427,7 +1429,7 @@ async function platformChecks() {
     const own = Object.values(networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal)?.address;
     if (!own) return { skip: 'this computer has no address besides its own loopback' };
     const attempt = async file => {
-      adb(['uninstall', PKG]);
+      uninstall();
       adb(['install', file]);
       allowNotices();
       await start();
@@ -1456,7 +1458,7 @@ async function platformChecks() {
   await step('update.3', `${target.previous} updates itself to ${target.version} from GitHub`, async () => {
     const latest = JSON.parse(execFileSync('gh', ['api', `repos/${target.repo}/releases/latest`], { encoding: 'utf8' })).tag_name;
     if (latest !== `v${target.version}`) return { skip: `the published release is still ${latest}` };
-    adb(['uninstall', PKG]);
+    uninstall();
     adb(['install', 'apks/previous.apk']);
     sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
     allowNotices();
@@ -1505,7 +1507,7 @@ const percentShown = async () => Number(((await paneText()).match(/(\d+)%/) || [
 async function releaseChecks() {
   if (CINE) {
     await step('download.4', 'a download can be paused, resumed and removed, also while its stream is being looked for', async () => {
-      adb(['uninstall', PKG]);
+      uninstall();
       adb(['install', 'apks/current.apk']);
       allowNotices();
       await start();
@@ -1555,7 +1557,7 @@ async function releaseChecks() {
     });
 
     await step('update.4', `downloads made on ${target.previous} are listed with their posters and play with no network after the update`, async () => {
-      adb(['uninstall', PKG]);
+      uninstall();
       adb(['install', 'apks/previous.apk']);
       allowNotices();
       await start();
@@ -1642,7 +1644,7 @@ async function releaseChecks() {
     });
 
     await step('player.13', 'picking another server in the player switches and keeps the place (test streams)', async () => {
-      adb(['uninstall', PKG]);
+      uninstall();
       adb(['install', 'apks/current.apk']);
       await reset();
       const servers = playing => JSON.stringify(['a', 'b'].map(id => ({ serverId: id, serverName: `Server ${id.toUpperCase()}`, playing: id === playing })));
@@ -1680,7 +1682,7 @@ async function releaseChecks() {
   // Both versions from a clean install: how soon Home shows posters and how many of its rows fill.
   await step('home.3', 'Home and its rows fill from a cold start, no worse than the published version', async () => {
     const measure = async (file, label) => {
-      adb(['uninstall', PKG]);
+      uninstall();
       adb(['install', file]);
       const t = Date.now();
       await start();
@@ -1755,7 +1757,7 @@ async function releaseChecks() {
       return { found, list: list.replace(/\s+/g, ' ').slice(0, 300) };
     };
 
-    adb(['uninstall', PKG]);
+    uninstall();
     adb(['install', 'apks/current.apk']);
     await reset();
     await openAddons();
@@ -1814,7 +1816,7 @@ async function releaseChecks() {
   });
 
   await step('update.5', `${target.previous} offers ${target.version} as an update`, async () => {
-    adb(['uninstall', PKG]);
+    uninstall();
     adb(['install', 'apks/previous.apk']);
     await start();
     await dismissFirstRun();
