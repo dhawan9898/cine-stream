@@ -127,6 +127,8 @@ async function step(name, fn) {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   await page.screenshot({ path: `smoke-shots/${String(++shotNo).padStart(2, '0')}-${slug}.png` }).catch(() => undefined);
   if (error) problems.push(`${name}: ${error.message.split('\n')[0]}`);
+  // What a click or a wait was held up by.
+  if (error?.message.includes('\n')) console.log(error.message.split('\n').slice(1, 14).join('\n'));
   const added = problems.length - before;
   if (added) failed++;
   console.log(`${added ? 'FAIL' : 'ok  '}  ${name}${added ? `  (${problems.slice(before).join('; ')})` : ''}`);
@@ -281,6 +283,7 @@ await step('hero Info opens a title page', async () => {
   // The carousel holds still while the pointer is over it, so the Info button is stable to click.
   // The first title: only the slide on screen can be clicked, and the carousel may have moved on.
   await page.locator('.hero-dot').first().click();
+  await page.waitForFunction(() => document.querySelector('.hero-slide').parentElement.scrollLeft < 1);
   await page.locator('.hero-slide').first().locator('.hero-actions:not([inert])').getByText('Info', { exact: true }).click();
   await titlePage().waitFor();
 });
