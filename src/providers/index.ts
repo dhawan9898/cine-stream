@@ -23,6 +23,7 @@ export { streamStoreSize } from './service/streamStore.ts';
 export { setStreamPlaying, startStreamRevalidator } from './service/revalidator.ts';
 export { initSpeculation } from './service/speculation.ts';
 export { clearTimings, formatTimingReport, getTimings, summarize } from './service/timings.ts';
+export { removeUserAddon, setAddonEnabled, subscribeUserAddons, type UserAddon } from './service/userAddons.ts';
 export { loadProviderConfig } from './core/providerConfig.ts';
 export {
   formatHealthReport, runHealthCheck, sortReports, SPEED_LABELS, VERDICT_LABELS,
@@ -42,6 +43,11 @@ export async function clearProviderCaches(): Promise<void> {
   clearHttpMemo();
   TtlStore.clearAll();
   await clearStreamStore();
+}
+
+/** Settings > Sources > Stremio Add-ons: checks the address and adds the add-on, or says what is wrong. */
+export async function addAddon(address: string): Promise<{ ok: boolean; message: string }> {
+  return (await import('./service/addonManifest.ts')).addAddon(address);
 }
 
 /** Settings > Sources > Jellyfin "Test": the server's name, or what went wrong. */

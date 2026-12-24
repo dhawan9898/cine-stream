@@ -16,6 +16,7 @@ import {
   addLinks, dropLinksOfUnusedServers, dropRecordsWithout, getStreamRecord, markLinkChecked, markStreamDead, putStream, streamStoreReady, updateStreamValue,
   type StreamRecord
 } from './streamStore.ts';
+import { subscribeUserAddons } from './userAddons.ts';
 import { extractorRegistry } from '../engine/registry.ts';
 import { fetchSubtitles } from './subtitles.ts';
 import type { AlternateStream, ExtractedStream, ExtractorSubtitle } from '../core/types.ts';
@@ -109,16 +110,20 @@ const failed = new FailureMemo(NEGATIVE_MS);
 const discoveredAt = new Map<string, number>();
 
 // A provider that was removed from the app or switched off by the config must stop playing at once,
-// for titles already saved too. Runs when the app opens and whenever a new config arrives.
-subscribeProviderConfig(() => {
+// for titles already saved too. Runs when the app opens and whenever a new config arrives or the viewer
+// changes an add-on.
+function onSourcesChanged(): void {
   discoveredAt.clear();
+  failed.clear();
   void streamStoreReady.then(() => {
     const inUse = (id: string) => extractorRegistry.isInUse(id);
     dropLinksOfUnusedServers(inUse);
     dropPicksOfUnusedServers(inUse);
     lookups.clearSettled();
   });
-});
+}
+subscribeProviderConfig(onSourcesChanged);
+subscribeUserAddons(onSourcesChanged);
 
 // ---- presenting saved links ---------------------------------------------------------------
 

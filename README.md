@@ -33,6 +33,7 @@ Inspired by the native architecture and fluid UI of [Anistream](../Anistream), C
 - **Interactive Season & Episode Navigator**: Browse all seasons and episodes with thumbnails, runtimes, and plot synopses, or switch episodes directly inside the player.
 - **Free films on YouTube**: Title pages offer the full film when a studio, archive or other official channel has it, played full screen in YouTube's own player with its ads. A list that comes with the app needs no key (`scripts/youtube-films.ts` builds it); with the viewer's own YouTube API key (Settings > Sources > YouTube Films) Goldmines, Shemaroo and others are searched too, and series get a YouTube button on each episode their rights holder has uploaded (`services/youtubeSeries.ts`).
 - **Public domain films**: Classics that are free to show in India and the US play straight from the Internet Archive (`scripts/public-domain-films.ts` builds the list).
+- **Stremio add-ons**: Settings > Sources plays films and series from an add-on the viewer adds by its address (direct https videos, no torrents). None come with the app.
 - **Official YouTube Trailers**: Watch trailers in a popup modal (`TrailerModal.tsx`).
 
 ### 4. 📥 Offline Downloads & Offline Browsing (Android)

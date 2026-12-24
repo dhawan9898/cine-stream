@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 
 process.env.VITE_TMDB_API_KEY = 'test-tmdb-key';
 const { languagesFromLabel, qualityFromLabel, StremioAddonSource } = await import('./stremioAddon.ts');
-const { parseProviderConfig } = await import('../core/providerConfig.ts');
 
 test('languagesFromLabel detects Indian regional languages, Korean, and English dub tags', () => {
   assert.deepEqual(languagesFromLabel('Kalki 2898-AD [Telugu + Hindi] 1080p'), ['Telugu', 'Hindi']);
@@ -20,19 +19,6 @@ test('qualityFromLabel normalizes 4K/UHD/2K/p labels', () => {
   assert.equal(qualityFromLabel('Film 1080p BluRay'), '1080p');
   assert.equal(qualityFromLabel('Film 720p'), '720p');
   assert.equal(qualityFromLabel('Film'), undefined);
-});
-
-test('parseProviderConfig validates stremioAddons (https-only, language codes)', () => {
-  const cfg = parseProviderConfig({
-    version: 4,
-    stremioAddons: [
-      { id: 'einthusan-addon', name: 'Einthusan', manifestUrl: 'https://addon.example.com/manifest.json', languages: ['te', 'ta', 'hi', 'ko', 'BAD'] },
-      { id: 'http-bad', name: 'Bad', manifestUrl: 'http://insecure.example.com/manifest.json' }
-    ]
-  });
-  assert.ok(cfg);
-  assert.equal(cfg.stremioAddons?.length, 1);
-  assert.deepEqual(cfg.stremioAddons?.[0].languages, ['te', 'ta', 'hi', 'ko']);
 });
 
 test('StremioAddonSource filters torrents, http links, CAM prints, and keeps proxyHeaders + subs', async () => {
@@ -65,8 +51,7 @@ test('StremioAddonSource filters torrents, http links, CAM prints, and keeps pro
     const src = new StremioAddonSource({
       id: 'my-addon',
       name: 'MyAddon',
-      manifestUrl: 'https://addon.example.com/manifest.json',
-      languages: ['ko', 'en', 'te']
+      address: 'https://addon.example.com'
     });
     const out = await src.extractAll({ id: 93405, type: 'tv', season: 1, episode: 2, title: 'Squid Game' });
     assert.equal(out.length, 1);

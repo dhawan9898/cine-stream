@@ -1,0 +1,10 @@
+{
+  "id": "cinestream.test",
+  "version": "1.0.0",
+  "name": "CineStream Test",
+  "description": "For testing add-on support. Has one public domain film, His Girl Friday (1940), from the Internet Archive.",
+  "types": ["movie"],
+  "resources": ["stream"],
+  "idPrefixes": ["tt"],
+  "catalogs": []
+}

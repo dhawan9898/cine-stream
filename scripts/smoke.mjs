@@ -60,6 +60,7 @@ const tmdb = pathname => {
   if (/\/season\/\d+/.test(p)) {
     return { episodes: [1, 2, 3].map(n => ({ id: n, episode_number: n, season_number: 1, air_date: '2024-02-01', name: `Episode ${n}`, overview: 'x', runtime: 45, still_path: `/s${n}.jpg` })) };
   }
+  if (p.endsWith('/external_ids')) return { imdb_id: 'tt0000001' };
   if ((m = p.match(/^\/(movie|tv)\/(\d+)$/))) return details(Number(m[2]));
   return { page: 1, total_pages: 5, total_results: 100, results: list, genres: [{ id: 28, name: 'Action' }] };
 };
@@ -96,6 +97,14 @@ await page.route(/www\.googleapis\.com\/youtube\/v3\//, r => {
   if (url.searchParams.get('id')?.startsWith('ccc')) return json(200, { items: ['ccccccccccc', 'ddddddddddd'].map((id, i) => ({ id, snippet: { channelId, title: `${ytShow} Serial | EP ${i + 1} - Name` }, contentDetails: { duration: 'PT44M' }, status: { embeddable: true, privacyStatus: 'public' } })) });
   if (url.pathname.endsWith('/search')) { ytTitle = url.searchParams.get('q').replace(/ full movie$/, ''); return json(200, { items: [{ id: { videoId: 'aaaaaaaaaaa' }, snippet: { channelId } }] }); }
   return json(200, { items: ytTitle ? [{ id: 'aaaaaaaaaaa', snippet: { channelId, title: `${ytTitle} | Hindi Dubbed Full Movie | ${list.slice(0, 4).map(c => `Actor ${c.id}`).join(', ')}` }, contentDetails: { duration: 'PT1H58M' }, status: { embeddable: true, privacyStatus: 'public' } }] : [] });
+});
+// An add-on the viewer adds: it has one video for every film.
+const addonAsked = [];
+await page.route('https://addon.test/**', r => {
+  const { pathname } = new URL(r.request().url());
+  addonAsked.push(pathname);
+  const body = pathname.endsWith('/manifest.json') ? { id: 'test', name: 'Test Films', types: ['movie'], resources: ['stream'], idPrefixes: ['tt'] } : { streams: [{ name: '1080p', url: 'https://addon.test/film.mp4' }] };
+  return r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
 });
 // The app's own film list, with an upload for every film of this test.
 await page.route(/\/assets\/youtubeFilmList-.*\.js$/, r => r.fulfill({ status: 200, contentType: 'text/javascript',
@@ -197,6 +206,26 @@ await step('Settings: a YouTube key is tested and kept', async () => {
   await page.getByRole('button', { name: 'Save and Test' }).click();
   await page.getByText('The key works.').waitFor();
   if (await page.evaluate(() => localStorage.getItem('cinestream_youtube_api_key')) !== 'good-key') throw new Error('key not kept');
+});
+
+await step('Settings: an add-on is refused, added, switched off and removed', async () => {
+  const pane = activePane();
+  await pane.getByText('Stremio Add-ons', { exact: true }).click();
+  const box = pane.getByLabel('Add-on address');
+  const add = pane.getByRole('button', { name: 'Add', exact: true });
+  await box.fill('http://addon.test/manifest.json');
+  await add.click();
+  await pane.getByText('It must start with https://').waitFor();
+  await box.fill('https://addon.test/token123/manifest.json');
+  await add.click();
+  await pane.getByText('Test Films is added.').waitFor();
+  if ((await pane.innerText()).includes('token123')) throw new Error('the private part of the address is shown');
+  await add.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'smoke-shots/add-ons.png' });
+  const use = pane.getByRole('button', { name: 'Use Test Films' });
+  await use.click();
+  if (await use.getAttribute('aria-pressed') !== 'false') throw new Error('still on');
+  await use.click();
 });
 
 await step('Settings: Get Beta Updates switches on and off', async () => {
@@ -310,6 +339,7 @@ await step('Play ends in a player or a clear error, never a blank page', async (
   await page.getByText(/^(Play|Resume|Rewatch)\b/).last().click();
   await page.waitForTimeout(5000);
   if ((await visibleText()) < 10) throw new Error('blank after Play');
+  if (!addonAsked.some(p => p === '/token123/stream/movie/tt0000001.json')) throw new Error(`the add-on was not asked: ${addonAsked}`);
 });
 
 await step('leaving the player returns to the title page', async () => {
