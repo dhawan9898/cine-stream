@@ -1824,13 +1824,14 @@ async function releaseChecks() {
   });
 
   // The same download played with and without its other qualities, to see what the player reaches for offline.
-  await step('offline.4', 'saved videos play with no network, each on its own: one quality, several qualities, a plain file', async () => {
+  await step('offline.4', 'saved videos play with no network after a restart, each on its own: one quality, several qualities, a plain file', async () => {
     const items = [['one-quality HLS', 'http://10.0.2.2:8000/360/index.m3u8'], ['several-quality HLS', 'http://10.0.2.2:8000/master.m3u8'], ['MP4 file', 'http://10.0.2.2:8000/clip.mp4']];
     const results = [];
     // A clean install for each: another download of the same test stream would supply the missing pieces.
-    for (const [label, url] of items) {
+    // The published version too: what users have now.
+    for (const [version, file] of [[target.previous, 'apks/previous.apk'], [target.version, 'apks/current.apk']]) for (const [label, url] of items) {
       uninstall();
-      adb(['install', 'apks/current.apk']);
+      adb(['install', file]);
       allowNotices();
       await start();
       await dismissFirstRun();
@@ -1838,9 +1839,13 @@ async function releaseChecks() {
       await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.start({ id: 'device-test-offline', url: '${url}', maxHeight: 720, subtitles: [] }).then(() => true)`, 60_000);
       let done = null;
       for (let i = 0; i < 40 && done?.state !== 'completed'; i++) { await sleep(3000); done = (await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000))[0]; }
+      sh(`am force-stop ${PKG}`);
       offline(true);
       try {
         await sleep(8000);
+        await start();
+        await sleep(8000);
+        await dismissFirstRun().catch(() => undefined);
         sh('logcat -c');
         let outcome = 'plays';
         try {
@@ -1849,11 +1854,11 @@ async function releaseChecks() {
           await positionAdvances(6);
         } catch {
           outcome = 'does not play';
-          shot(`offline-${label.replace(/\W+/g, '-')}`);
+          shot(`offline-${version}-${label.replace(/\W+/g, '-')}`);
           console.log(sh('logcat -d -v time').split('\n').filter(l => /ExoPlayer|PlaybackException|Source error|UnknownHost|ConnectException|HttpDataSource|10\.0\.2\.2/i.test(l)).slice(-12).map(l => `CRASH ${l.slice(0, 260)}`).join('\n'));
         }
         await closePlayer().catch(() => undefined);
-        results.push(`${label}: ${outcome} (${done?.state} ${Math.round(done?.percent ?? 0)}%)`);
+        results.push(`${version} ${label}: ${outcome} (${done?.state} ${Math.round(done?.percent ?? 0)}%)`);
       } finally {
         offline(false);
         await sleep(8000);
