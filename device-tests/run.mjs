@@ -1467,14 +1467,21 @@ async function platformChecks() {
     await waitForHome();
     await checkForUpdates();
     await page.tap('button', /^Download & update/);
-    if (!(await tapSystem(/^(Update|Install)$/i, 150_000))) throw new Error(`the system never asked to install: ${screenText().slice(0, 300)}`);
-    for (let i = 0; i < 30 && installedVersion(PKG).name !== target.version; i++) await sleep(3000);
+    // Android ignores a tap on its install question for a moment, so the app's "open it again" button is used too.
+    let asked = 0;
+    for (let turn = 0; turn < 3 && installedVersion(PKG).name !== target.version; turn++) {
+      if (turn) await tapSystem(/^Open the install screen$/i, 10_000);
+      await sleep(3000);
+      if (!(await tapSystem(/^(Update|Install)$/i, turn ? 20_000 : 150_000))) continue;
+      asked++;
+      for (let i = 0; i < 15 && installedVersion(PKG).name !== target.version; i++) await sleep(3000);
+    }
     const now = installedVersion(PKG).name;
-    if (now !== target.version) throw new Error(`still ${now}: ${screenText().slice(0, 300)}`);
+    if (now !== target.version) throw new Error(`still ${now} after ${asked} taps on the install question: ${screenText().slice(0, 300)}`);
     await start({ fresh: true });
     await dismissFirstRun();
     await waitForHome();
-    return `now ${now}, and it starts`;
+    return `now ${now} (install question answered ${asked} time${asked === 1 ? '' : 's'}), and it starts`;
   });
 }
 
