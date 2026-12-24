@@ -1777,7 +1777,7 @@ async function releaseChecks() {
       if ((await rows()).length !== 1 || /is added/.test(answer)) throw new Error(`${wrong} was accepted: "${answer}"`);
       seen.push(`${wrong}: "${answer}"`);
     }
-    await page.tap(`${activePane} *`, /^Export Backup/);
+    await page.tap(`${activePane} *:not(:has(*))`, /^Export Backup$/);
     // The line saying where it went is gone after a few seconds.
     const where = await page.waitFor(`(document.querySelector('${activePane}').innerText.match(/Backup saved to[^\\n]*|Export failed[^\\n]*/) || [null])[0]`, 15_000, 'an answer from Export Backup').catch(() => 'no answer on screen');
     if (/Export failed/.test(where)) throw new Error(where);
@@ -1949,7 +1949,7 @@ async function releaseChecks() {
     await reset();
     await goTab('Settings');
     sh('logcat -c');
-    await page.tap(`${activePane} *`, /^Export Backup/);
+    await page.tap(`${activePane} *:not(:has(*))`, /^Export Backup$/);
     const seen = [];
     for (let i = 0; i < 16; i++) {
       const line = await page.eval(`(document.querySelector('${activePane}').innerText.match(/Backup (saved|exported)[^\\n]*|Export failed[^\\n]*/) || [''])[0]`);
