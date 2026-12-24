@@ -242,3 +242,15 @@ test('when offline, a stale cache miss fails immediately without hitting the net
     if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
   }
 });
+
+test('a page for an Indian-language title does not wait for its suggestions', async () => {
+  process.env.VITE_TMDB_API_KEY = 'test-key';
+  const core = await import('./tmdb.ts?regional');
+  respondWith = () => json(urls.at(-1)!.includes('/discover/')
+    ? { results: [{ id: 12, title: 'Telugu film', original_language: 'te', poster_path: '/t.jpg', release_date: '2015-01-01' }] }
+    : { id: 11, title: 'Baahubali', original_language: 'te', poster_path: '/b.jpg', release_date: '2015-07-10', genres: [{ id: 28 }], recommendations: { results: [] } });
+  const details = await core.getMediaDetails(11, 'movie');
+  assert.equal(urls.length, 1);
+  assert.equal(core.hasRegionalSuggestions(details), true);
+  assert.deepEqual((await core.getRecommendations(11, 'movie')).map(i => i.id), [12]);
+});
