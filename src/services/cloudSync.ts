@@ -32,6 +32,11 @@ export interface CloudStatus {
   error: string | null;
   /** What the server or the connection really said, for error reports. */
   errorDetail?: string;
+  /**
+   * Set when someone else's library is on this device: nothing syncs until the viewer has chosen
+   * what happens to it (resolveAccountSwitch). Holds the email of the account that signed in.
+   */
+  accountSwitch?: string;
 }
 
 export interface CloudSyncOptions {
@@ -59,6 +64,14 @@ export interface CloudSyncOptions {
    */
   largeBase?: { kinds: string[]; load: (kind: string) => Promise<string | null>; save: (kind: string, text: string | null) => Promise<void> };
   fetchImpl?: typeof fetch;
+  /** What is on this device when a different account signs in (without it, everything is merged). */
+  switching?: {
+    hasData: () => Promise<boolean>;
+    /** Saves a copy under `userId`, then clears the device. */
+    setAside: (userId: string) => Promise<void>;
+    /** Adds back what was saved for `userId`, if anything. */
+    takeBack: (userId: string) => Promise<void>;
+  };
   storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 }
 
@@ -126,6 +139,8 @@ export function createCloudSync(options: CloudSyncOptions) {
   const SESSION_KEY = `${options.app}_cloud_session`;
   const BASE_KEY = `${options.app}_cloud_base`;
   const SYNCED_KEY = `${options.app}_cloud_synced_at`;
+  // Whose library is on this device. Outlives sign-out: that is what it is for.
+  const OWNER_KEY = `${options.app}_cloud_owner`;
 
   const load = <T,>(key: string): T | null => {
     try { return JSON.parse(storage?.getItem(key) || 'null') as T | null; } catch { return null; }
@@ -138,6 +153,8 @@ export function createCloudSync(options: CloudSyncOptions) {
   };
 
   let session = load<Session>(SESSION_KEY);
+  // Signed in by a version that did not note the owner yet: it is the one signed in.
+  if (session && !load<string>(OWNER_KEY)) save(OWNER_KEY, session.user.id);
   let status: CloudStatus = { configured, user: session?.user ?? null, syncing: false, lastSyncedAt: load<number>(SYNCED_KEY), error: null };
   const listeners = new Set<(s: CloudStatus) => void>();
   const setStatus = (patch: Partial<CloudStatus>) => {
@@ -234,7 +251,7 @@ export function createCloudSync(options: CloudSyncOptions) {
     save(BASE_KEY, null);
     for (const kind of options.largeBase?.kinds ?? []) void options.largeBase!.save(kind, null).catch(() => undefined);
     save(SYNCED_KEY, null);
-    setStatus({ user: null, lastSyncedAt: null, syncing: false, error: null, errorDetail: undefined });
+    setStatus({ user: null, lastSyncedAt: null, syncing: false, error: null, errorDetail: undefined, accountSwitch: undefined });
   }
 
   /** A token good for the next request, refreshed when it is about to run out (or `renew` is set). */
@@ -433,8 +450,49 @@ export function createCloudSync(options: CloudSyncOptions) {
     return !conflict;
   }
 
+  /** False: the library here belongs to another account and the viewer has not said what to do. */
+  async function mayMerge(started: number): Promise<boolean> {
+    if (!session) return false;
+    const { id, email } = session.user;
+    const owner = load<string>(OWNER_KEY);
+    if (owner === id) return true;
+    if (owner && options.switching) {
+      const occupied = await options.switching.hasData();
+      if (epoch !== started) return false;
+      if (occupied) { setStatus({ accountSwitch: email }); return false; }
+      await options.switching.takeBack(id);
+      if (epoch !== started) return false;
+    }
+    save(OWNER_KEY, id);
+    return true;
+  }
+
+  /** The viewer's answer: add what is here to the signed-in account, or keep it apart. */
+  async function resolveAccountSwitch(choice: 'add' | 'separate'): Promise<void> {
+    if (!session || !status.accountSwitch) return;
+    const started = epoch;
+    const { id } = session.user;
+    const owner = load<string>(OWNER_KEY);
+    setStatus({ accountSwitch: undefined });
+    try {
+      if (choice === 'separate' && owner && options.switching) {
+        await options.switching.setAside(owner);
+        if (epoch !== started) return;
+        await options.switching.takeBack(id);
+      }
+      if (epoch !== started) return;
+      save(OWNER_KEY, id);
+    } catch (e) {
+      // The copy could not be saved (a full phone): nothing was merged, and the question comes again.
+      if (epoch === started) setStatus({ accountSwitch: session?.user.email, error: e instanceof Error ? e.message : 'Could not switch accounts' });
+      return;
+    }
+    await syncNow();
+  }
+
   async function runSync(): Promise<void> {
     const started = epoch;
+    if (!(await mayMerge(started))) return;
     for (let attempt = 1; !(await syncOnce(started)); attempt++) {
       if (attempt >= PUSH_ATTEMPTS) { schedule(); return; }
       await new Promise(resolve => setTimeout(resolve, Math.random() * 200 * attempt));
@@ -637,7 +695,7 @@ export function createCloudSync(options: CloudSyncOptions) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    signIn, signUp, signOut, verifyOtp, resendOtp, requestPasswordReset, resetPassword, deleteAccount, syncNow, schedule
+    signIn, signUp, signOut, verifyOtp, resendOtp, requestPasswordReset, resetPassword, deleteAccount, resolveAccountSwitch, syncNow, schedule
   };
 }
 

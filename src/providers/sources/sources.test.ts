@@ -169,8 +169,9 @@ test('Jellyfin: the TMDB id decides the match; the stream is a transcode on the 
   saveUserPreferences({ jellyfinUrl: 'https://jf.test', jellyfinApiKey: 'secret' });
   const src = new JellyfinSource();
   const seen: string[] = [];
-  (src as unknown as { httpGet: Get }).httpGet = async (u: string) => {
+  (src as unknown as { httpGet: (u: string, h?: Record<string, string>) => Promise<string> }).httpGet = async (u, headers) => {
     seen.push(u);
+    assert.equal(headers?.Authorization, 'MediaBrowser Token="secret"');
     if (u.includes('searchTerm=Dune')) return JSON.stringify({ Items: [
       { Id: 'old', Name: 'Dune', Type: 'Movie', ProductionYear: 1984, ProviderIds: { Tmdb: '841' } },
       { Id: 'm1', Name: 'Dune', Type: 'Movie', ProductionYear: 2021, ProviderIds: { Tmdb: '438631' } }
@@ -183,10 +184,10 @@ test('Jellyfin: the TMDB id decides the match; the stream is a transcode on the 
   };
   const out = await src.extractAll({ id: 438631, type: 'movie', title: 'Dune', year: 2021 });
   assert.equal(out.length, 1);
-  assert.match(out[0].url, /^https:\/\/jf\.test\/Videos\/m1\/master\.m3u8\?MediaSourceId=ms1.*api_key=secret/);
-  assert.deepEqual(out[0].subtitles?.map(s => s.url), ['https://jf.test/Videos/m1/ms1/Subtitles/2/0/Stream.vtt?api_key=secret']);
+  assert.match(out[0].url, /^https:\/\/jf\.test\/Videos\/m1\/master\.m3u8\?MediaSourceId=ms1.*ApiKey=secret/);
+  assert.deepEqual(out[0].subtitles?.map(s => s.url), ['https://jf.test/Videos/m1/ms1/Subtitles/2/0/Stream.vtt?ApiKey=secret']);
   const native = streamsFor({ url: 'https://jf.test', apiKey: 'secret' }, { Id: 'm1', MediaSources: [{ Id: 'ms1', Container: 'mkv' }] }, true);
-  assert.equal(native[0].url, 'https://jf.test/Videos/m1/stream.mkv?static=true&MediaSourceId=ms1&api_key=secret');
+  assert.equal(native[0].url, 'https://jf.test/Videos/m1/stream.mkv?static=true&MediaSourceId=ms1&ApiKey=secret');
   assert.equal(native[1].format, 'hls');
 });
 

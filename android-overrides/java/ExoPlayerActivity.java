@@ -136,6 +136,9 @@ public class ExoPlayerActivity extends PlayerScreen {
     }
 
     @Override
+    boolean canReachApp() { return ExoPlayerPlugin.isAppAlive(); }
+
+    @Override
     boolean hasServerChoices() { return !serverRows.isEmpty(); }
 
     // One row per server with a stream. Picking another one asks the app for that server's stream and

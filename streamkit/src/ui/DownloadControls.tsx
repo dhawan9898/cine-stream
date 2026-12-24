@@ -27,7 +27,7 @@ export const DeleteDownloadConfirm: React.FC<{ name: string; open: boolean; fini
 const mainArea: React.CSSProperties = { flex: 1, minWidth: 0, minHeight: 44, display: 'flex', alignItems: 'center', gap: '8px' };
 
 const roundButton: React.CSSProperties = {
-  width: 36, height: 36, borderRadius: '50%', border: 'none', flexShrink: 0,
+  width: 44, height: 44, borderRadius: '50%', border: 'none', flexShrink: 0,
   display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)'
 };
 

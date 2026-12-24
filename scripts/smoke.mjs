@@ -279,7 +279,7 @@ await step('an episode on an official YouTube channel plays from its row', async
 await step('hero Info opens a title page', async () => {
   await goTab('Home');
   // The carousel holds still while the pointer is over it, so the Info button is stable to click.
-  await page.getByText('Info', { exact: true }).first().click();
+  await page.locator('.hero-actions:not([inert])').getByText('Info', { exact: true }).first().click();
   await titlePage().waitFor();
 });
 

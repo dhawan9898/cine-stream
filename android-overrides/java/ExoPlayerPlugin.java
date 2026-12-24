@@ -345,6 +345,7 @@ public class ExoPlayerPlugin extends Plugin {
 
     @Override
     public void load() {
+        activeInstance = this;
         try { getContext().getApplicationContext().registerComponentCallbacks(memoryCallbacks); } catch (Exception ignored) { }
         // Have one WebView ready before the first lookup, without competing with app start-up.
         MAIN.postDelayed(() -> {
@@ -806,6 +807,9 @@ public class ExoPlayerPlugin extends Plugin {
         if (activeInstance == null) return;
         activeInstance.notifyListeners("playerClosed", new JSObject());
     }
+
+    /** Whether the app's page is there to answer what the player asks. */
+    static boolean isAppAlive() { return activeInstance != null; }
 
     // The stream failed with an HTTP error (e.g. 404). JS resolves the same
     // episode again - what closing and reopening it does - and play()s it

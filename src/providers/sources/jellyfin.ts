@@ -78,14 +78,14 @@ export function streamsFor(cfg: JellyfinConfig, item: JfItem, native: boolean): 
   const subtitles: ExtractorSubtitle[] = (source?.MediaStreams ?? [])
     .filter(s => s.Type === 'Subtitle' && s.Index !== undefined && (s.IsTextSubtitleStream || TEXT_SUBS.has((s.Codec ?? '').toLowerCase())))
     .map(s => ({
-      url: `${cfg.url}/Videos/${item.Id}/${msId}/Subtitles/${s.Index}/0/Stream.vtt?api_key=${key}`,
+      url: `${cfg.url}/Videos/${item.Id}/${msId}/Subtitles/${s.Index}/0/Stream.vtt?ApiKey=${key}`,
       lang: (s.Language ?? 'und').slice(0, 3),
       label: s.DisplayTitle ?? s.Language ?? 'Subtitles',
       mimeType: 'text/vtt'
     }));
   const name = 'Jellyfin';
   const hls: ExtractedStream = {
-    url: `${cfg.url}/Videos/${item.Id}/master.m3u8?MediaSourceId=${msId}&VideoCodec=h264&AudioCodec=aac,mp3&TranscodingMaxAudioChannels=2&SegmentContainer=ts&DeviceId=cinestream&PlaySessionId=${sessionId}&api_key=${key}`,
+    url: `${cfg.url}/Videos/${item.Id}/master.m3u8?MediaSourceId=${msId}&VideoCodec=h264&AudioCodec=aac,mp3&TranscodingMaxAudioChannels=2&SegmentContainer=ts&DeviceId=cinestream&PlaySessionId=${sessionId}&ApiKey=${key}`,
     format: 'hls', subtitles, serverId: 'jellyfin', serverName: `${name} (transcode)`
   };
   const rawContainer = (source?.Container ?? '').split(',')[0].trim().toLowerCase();
@@ -93,7 +93,7 @@ export function streamsFor(cfg: JellyfinConfig, item: JfItem, native: boolean): 
   if (!native || !/^[a-z0-9]{2,5}$/.test(container)) return [hls];
   const direct: ExtractedStream = {
     // The file itself: no transcoding, seeks instantly. ExoPlayer reads mp4/mkv/webm by extension.
-    url: `${cfg.url}/Videos/${item.Id}/stream.${container}?static=true&MediaSourceId=${msId}&api_key=${key}`,
+    url: `${cfg.url}/Videos/${item.Id}/stream.${container}?static=true&MediaSourceId=${msId}&ApiKey=${key}`,
     format: 'mp4', subtitles, serverId: 'jellyfin', serverName: `${name} (original)`
   };
   return [direct, hls];
@@ -110,7 +110,8 @@ export class JellyfinSource extends BaseExtractor {
   }
 
   private getJson<T>(cfg: JellyfinConfig, path: string, signal?: AbortSignal): Promise<T> {
-    return this.httpGetJson<T>(`${cfg.url}${path}`, { 'X-Emby-Token': cfg.apiKey, Accept: 'application/json' }, { signal, timeoutMs: 4000 });
+    // The older X-Emby-Token header and api_key parameter are refused since Jellyfin 12.
+    return this.httpGetJson<T>(`${cfg.url}${path}`, { Authorization: `MediaBrowser Token="${encodeURIComponent(cfg.apiKey)}"`, Accept: 'application/json' }, { signal, timeoutMs: 4000 });
   }
 
   private async findTitle(cfg: JellyfinConfig, params: ExtractParams): Promise<SiteTitle | null> {

@@ -87,7 +87,7 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({ icon, title, hint, tra
 
 /** The on/off switch shown at the end of a toggle row. */
 export const Switch: React.FC<{ on: boolean; label: string }> = ({ on, label }) => (
-  <div role="switch" aria-checked={on} aria-label={label} className={`toggle-switch ${on ? 'on' : ''}`} style={{ flexShrink: 0 }}>
+  <div aria-hidden="true" tabIndex={-1} data-label={label} className={`toggle-switch ${on ? 'on' : ''}`} style={{ flexShrink: 0 }}>
     <div className="knob" />
   </div>
 );

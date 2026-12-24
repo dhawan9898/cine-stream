@@ -321,7 +321,8 @@ test('signing out during a sync: the account data is not written here and nothin
   answer();
   await running;
   assert.deepEqual(state.history, [{ id: 1, at: 5 }]);
-  assert.equal(store.size, 0);
+  // Only whose library this is stays noted, for when another account signs in.
+  assert.deepEqual([...store.keys()], ['cinestream_cloud_owner']);
   assert.equal(sync.getStatus().lastSyncedAt, null);
 });
 
