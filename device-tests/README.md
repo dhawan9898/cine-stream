@@ -8,7 +8,7 @@ published version it will update. Run the "Device tests" workflow by hand with t
 The run number is the long number in the build run's address (`/actions/runs/<number>`). To repeat a few
 phone checks only, add `-f phone_checks=install,launch,widget` (ids from `run.mjs`), and `-f phone_api=36`
 for another Android image. `baseline.1` starts the published version first, to tell an app fault from an
-emulator fault.
+emulator fault. `-f previous=4.3.187` updates from an older published version instead of the latest one.
 
 The updater only takes files from GitHub, so the real in-app update can be tried only after a release:
 `-f phone_checks=update.3 -f phone_api=36` with the released build's run number.
