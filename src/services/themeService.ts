@@ -20,3 +20,15 @@ export function applyTheme(theme: Theme): void {
   store.apply(theme);
   void store.set(theme).catch(() => undefined);
 }
+
+/** Applies the theme a backup file carries, if it names one the app has. */
+export function applyBackupTheme(backup: string): Theme | undefined {
+  try {
+    const theme = (JSON.parse(backup) as { preferences?: { theme?: unknown } } | null)?.preferences?.theme;
+    if (!isTheme(theme)) return undefined;
+    applyTheme(theme);
+    return theme;
+  } catch {
+    return undefined;
+  }
+}

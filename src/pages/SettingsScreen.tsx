@@ -8,7 +8,7 @@ import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, sa
 import { Capacitor } from '@capacitor/core';
 import { AccountAvatarButton } from '../components/AccountAvatarButton.tsx';
 import { DownloadsPlugin } from '../plugins/downloadsPlugin.ts';
-import { getSavedTheme, applyTheme, type Theme } from '../services/themeService.ts';
+import { getSavedTheme, applyTheme, applyBackupTheme, type Theme } from '../services/themeService.ts';
 import { clearAllCaches } from '../services/cacheService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
 import { getGlassStyle, setGlassStyle } from '../services/glassService.ts';
@@ -189,6 +189,8 @@ export const SettingsScreen: React.FC = () => {
       try {
         const text = event.target?.result as string;
         importBackup(text);
+        const restoredTheme = applyBackupTheme(text);
+        if (restoredTheme) setTheme(restoredTheme);
         setHistoryCount(getWatchHistory().length);
         setEpisodeCount(getEpisodeLogCount());
         setBookmarkCount(getBookmarks().length);
