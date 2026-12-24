@@ -758,6 +758,7 @@ body {
 .detail-where-logo { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; }
 .detail-where-name { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.2; }
 .detail-where-kind { font-size: 11px; color: var(--text-muted); }
+.detail-where-credit { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
 
 /* ---- Accessibility and polish pass ---- */
 

@@ -622,8 +622,9 @@ async function buildRegionalSuggestions(
 }
 
 export async function getMediaDetails(id: number, type: MediaType): Promise<MediaDetails> {
-  // v4: carries watchProviders.
-  const cacheKey = `details4_${type}_${id}`;
+  // v4: carries watchProviders, which differ by region.
+  const region = deviceRegion();
+  const cacheKey = `details4_${type}_${id}_${region}`;
   const cached = await getCached<MediaDetails>(cacheKey);
   if (cached) return withReleasedOnly(cached);
 
@@ -699,7 +700,7 @@ export async function getMediaDetails(id: number, type: MediaType): Promise<Medi
     collection,
     lastEpisode: episodeRef(data.last_episode_to_air),
     nextEpisode: episodeRef(data.next_episode_to_air),
-    watchProviders: watchProvidersFor(data['watch/providers'], deviceRegion())
+    watchProviders: watchProvidersFor(data['watch/providers'], region)
   };
 
   keep(cacheKey, details, 30 * 60 * 1000, data);

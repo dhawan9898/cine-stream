@@ -434,6 +434,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                 </a>
               ))}
             </div>
+            <p className="detail-where-credit">Streaming data by JustWatch</p>
           </section>
         )}
 
