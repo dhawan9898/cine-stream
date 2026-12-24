@@ -24,7 +24,7 @@ const button = (primary: boolean): React.CSSProperties => ({
   cursor: 'pointer',
   border: primary ? 'none' : '1px solid var(--border-subtle)',
   background: primary ? 'var(--accent-primary)' : 'rgba(255,255,255,0.08)',
-  color: primary ? '#fff' : 'var(--text-primary)',
+  color: primary ? 'var(--on-accent)' : 'var(--text-primary)',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',

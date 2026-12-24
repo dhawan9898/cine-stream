@@ -12,7 +12,7 @@ import { hapticLight, hapticSelection } from '../services/hapticsService.ts';
 
 const VERDICT_COLOR: Record<ProviderVerdict, string> = {
   checking: 'var(--text-muted)',
-  working: '#34c759',
+  working: 'var(--ok, #34c759)',
   'embed-only': 'var(--accent-amber, #f59e0b)',
   'no-stream': 'var(--accent-danger, #fb7185)',
   blocked: 'var(--accent-amber, #f59e0b)',
@@ -21,7 +21,7 @@ const VERDICT_COLOR: Record<ProviderVerdict, string> = {
   off: 'var(--text-muted)'
 };
 const SPEED_COLOR: Record<SpeedRating, string> = {
-  excellent: '#34c759', good: '#34c759', fair: 'var(--accent-amber, #f59e0b)', slow: 'var(--accent-danger, #fb7185)', unknown: 'var(--text-muted)'
+  excellent: 'var(--ok, #34c759)', good: 'var(--ok, #34c759)', fair: 'var(--accent-amber, #f59e0b)', slow: 'var(--accent-danger, #fb7185)', unknown: 'var(--text-muted)'
 };
 
 const inputStyle: React.CSSProperties = {
