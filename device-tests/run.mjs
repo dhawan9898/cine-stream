@@ -1966,6 +1966,72 @@ async function releaseChecks() {
     return report;
   });
 
+  // A download made before the update is what viewers already have on their phones.
+  await step('offline.6', 'a several-quality video saved on the published version plays with no network after the update', async () => {
+    const url = 'http://10.0.2.2:8000/master.m3u8';
+    uninstall();
+    adb(['install', 'apks/previous.apk']);
+    allowNotices();
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
+    const id = CINE ? 'movie|990001|0|0' : 'devicetest-1|1|sub';
+    const record = CINE
+      ? { id, media: { id: 990001, title: 'Device Test Film', mediaType: 'movie', poster: '' }, state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] }
+      : { id, anime: { id: 'devicetest-1', title: seededTitle(1), poster: '' }, episode: { id: '1', number: '1' }, mode: 'sub', state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] };
+    await page.eval(`(async () => {
+      await window.Capacitor.Plugins.DownloadsPlugin.start({ id: '${id}', url: '${url}', maxHeight: 720, subtitles: [] });
+      const db = await new Promise((ok, no) => { const r = indexedDB.open('${CINE ? 'cinestream' : 'anistream'}-offline'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      await new Promise((ok, no) => { const tx = db.transaction('downloads', 'readwrite'); tx.objectStore('downloads').put(${JSON.stringify(record)}); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+      db.close(); return true;
+    })()`, 60_000);
+    let done = null;
+    for (let i = 0; i < 40 && done?.state !== 'completed'; i++) { await sleep(3000); done = (await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000))[0]; }
+    await sleep(15_000);
+    sh(`am force-stop ${PKG}`);
+    adb(['install', '-r', 'apks/current.apk']);
+    offline(true);
+    try {
+      await sleep(8000);
+      await start();
+      await sleep(8000);
+      await dismissFirstRun().catch(() => undefined);
+      const kept = (await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000))[0];
+      await playClip('clip.mp4', { url, offline: true });
+      await waitForPlayback(40_000);
+      const moved = await positionAdvances(8);
+      await closePlayer();
+      return `saved on ${target.previous} (${done?.state}), after the update ${kept?.state ?? 'gone'}, plays on ${target.version} (${moved})`;
+    } finally {
+      await closePlayer().catch(() => undefined);
+      offline(false);
+      await sleep(8000);
+    }
+  });
+
+  // Online, every quality the stream offers must still be there to pick.
+  await step('quality.1', 'a several-quality stream plays online and its quality menu lists every quality', async () => {
+    uninstall();
+    adb(['install', 'apks/current.apk']);
+    await reset();
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    await sleep(3000);
+    key('KEYCODE_MEDIA_PAUSE');
+    await sleep(2000);
+    if (!(await tapSystem(/^Quality/, 8_000))) {
+      sh('input tap 300 300');
+      await sleep(1500);
+      if (!(await tapSystem(/^Quality/, 8_000))) throw new Error(`no Quality button: ${screenText().slice(0, 300)}`);
+    }
+    await sleep(2000);
+    const text = screenText().replace(/\s+/g, ' ');
+    shot('quality-menu');
+    await closePlayer();
+    if (!/720p/.test(text) || !/360p/.test(text)) throw new Error(`not both qualities: ${text.slice(0, 400)}`);
+    return `720p and 360p listed`;
+  });
+
   await step('update.5', `${target.previous} offers ${target.version} as an update`, async () => {
     uninstall();
     adb(['install', 'apks/previous.apk']);
