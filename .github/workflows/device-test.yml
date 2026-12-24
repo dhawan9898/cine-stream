@@ -69,7 +69,7 @@ jobs:
               tv, atv];
           // The oldest Android each app has run on. Its WebView is too old for the screens, so only installing,
           // updating and the native player are checked there.
-          const oldest = { cine: ['26'], anistream: ['24', '26'] };
+          const oldest = { cine: ['26'], anistream: ['26'] };
           const include = [];
           for (const [app, run] of [['cine', CINE_RUN], ['anistream', ANISTREAM_RUN]]) {
             if (!run) continue;

@@ -7,7 +7,8 @@
 // Expects apks/current.apk (under test), apks/previous.apk (the published version it updates), apks/versions.json
 // with their version names, clip/ (a test stream made by the workflow) and writes results/. It never stops at the first failure: every step runs and is recorded.
 import { createServer } from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
+import { networkInterfaces } from 'node:os';
 import { Readable } from 'node:stream';
 import { createReadStream, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, normalize, extname } from 'node:path';
@@ -600,6 +601,7 @@ async function phone() {
   await featureChecks();
   await catalogueChecks();
   await deviceChecks();
+  await platformChecks();
 }
 
 // ---- offline accounts, audio languages, catalogue features --------------------------------------------------------
@@ -761,6 +763,7 @@ async function deviceChecks() {
     await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.start({ id: '${id}', url: 'http://10.0.2.2:8000/slow/360/index.m3u8', maxHeight: 720, subtitles: [] }).then(() => true)`, 60_000);
     await sleep(10_000);
     const before = await state();
+    const notified = sh('dumpsys notification --noredact').includes(`pkg=${PKG}`);
     key('KEYCODE_APP_SWITCH');
     await sleep(2500);
     sh('input swipe 540 1200 540 100 200');
@@ -774,9 +777,9 @@ async function deviceChecks() {
     const away = now;
     const end = Date.now() + 240_000;
     while (now && Math.round(now.percent) < 100 && Date.now() < end) { await sleep(5000); now = await state(); }
-    const report = `before ${JSON.stringify(before)}; after 30 s away ${JSON.stringify(away)} (process ${alive ? 'alive' : 'gone'}, foreground services ${foreground}); at the end ${JSON.stringify(now)}`;
+    const report = `before ${JSON.stringify(before)}; after 30 s away ${JSON.stringify(away)} (process ${alive ? 'alive' : 'gone'}, foreground services ${foreground}); notification while downloading: ${notified ? 'shown' : 'none'}; at the end ${JSON.stringify(now)}`;
     await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.remove({ id: '${id}' }).then(() => true)`).catch(() => undefined);
-    if (!before || !away || away.percent <= before.percent || !now || Math.round(now.percent) < 100) throw new Error(report);
+    if (!notified || !before || !away || away.percent <= before.percent || !now || Math.round(now.percent) < 100) throw new Error(report);
     return report;
   });
 
@@ -1329,6 +1332,128 @@ async function updates() {
     return answer;
   });
 
+}
+
+// ---- what a new Android target or a new app foundation can break -------------------------------------------
+
+const navigation = mode => sh(`cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.${mode} 2>&1; true`);
+const backSwipe = async () => { sh('input swipe 2 1200 700 1200 150'); await sleep(2000); };
+
+async function platformChecks() {
+  await step('back.3', 'the back gesture closes a title page and leaves the player', async () => {
+    navigation('gestural');
+    await sleep(8000);
+    await reset();
+    await searchFor(CINE ? 'his girl friday' : 'frieren');
+    await openResult(CINE ? '/his girl friday/i' : '/frieren/i');
+    await backSwipe();
+    if (await overlayShown()) throw new Error('the title page stayed open after a back swipe');
+    await page.find(resultSelector);
+    await playClip('master.m3u8');
+    await waitForPlayback();
+    // With the system bars hidden, Android may use the first swipe to show them.
+    let swipes = 0;
+    while (playerUp() && swipes < 3) { await backSwipe(); swipes++; }
+    if (playerUp()) { await closePlayer(); throw new Error('the player stayed open after 3 back swipes'); }
+    if (!resumedActivity().startsWith(PKG)) throw new Error(`the swipe left the app: ${resumedActivity()}`);
+    await attach();
+    if ((await textLength()) < 20) throw new Error('blank screen after leaving the player');
+    return `title page closed with one swipe; player left after ${swipes}`;
+  });
+
+  await step('tabs.2', 'Library tab names are shown in full, also with large text and on a narrow screen', async () => {
+    await reset();
+    if (!CINE) {
+      const entries = Array.from({ length: 128 }, (_, i) => ({ animeId: `devicetest-${i + 1}`, animeTitle: seededTitle(i + 1), poster: '', episodeId: String(i + 1), episodeNumber: String(i + 1), currentTime: 600, duration: 1400, updatedAt: Date.now() - i * 60_000, mode: 'sub' }));
+      await page.eval(`window.Capacitor.Plugins.Preferences.set({ key: 'anistream_watch_history', value: ${JSON.stringify(JSON.stringify(entries))} }).then(() => true)`);
+    }
+    const seen = [], cut = [];
+    try {
+      for (const [name, scale, density] of [['normal', '1.0', 0], ['large-text', '1.3', 0], ['narrow', '1.0', 540], ['narrow-large-text', '1.3', 540]]) {
+        sh(`settings put system font_scale ${scale}`);
+        sh(density ? `wm density ${density}` : 'wm density reset');
+        await sleep(3000);
+        await start({ fresh: true });
+        await waitForHome();
+        await goTab('Library');
+        await sleep(1000);
+        const tabs = await page.eval(`[...document.querySelectorAll('${activePane} .seg-track .seg-pill')].map(b => {
+          const box = b.getBoundingClientRect(); let over = b.scrollWidth > b.clientWidth + 1;
+          const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+          for (let t; (t = walk.nextNode());) {
+            const range = document.createRange(); range.selectNodeContents(t); const r = range.getBoundingClientRect();
+            const p = t.parentElement;
+            if (r.width && (r.left < box.left - 1 || r.right > box.right + 1 || (getComputedStyle(p).textOverflow === 'ellipsis' && p.scrollWidth > p.clientWidth + 1))) over = true;
+          }
+          return { text: b.innerText.replace(/\\s+/g, ' ').trim(), over };
+        })`);
+        shot(`library-tabs-${name}`);
+        if (!tabs.length) throw new Error('no tabs found in Library');
+        seen.push(`${name}: ${tabs.map(t => t.text).join(' | ')}`);
+        cut.push(...tabs.filter(t => t.over).map(t => `${name}: "${t.text}"`));
+      }
+    } finally {
+      sh('settings put system font_scale 1.0; wm density reset');
+      await sleep(3000);
+    }
+    if (cut.length) throw new Error(`cut off: ${cut.join(', ')}. ${seen.join('; ')}`);
+    return seen.join('; ');
+  });
+
+  // The network rules allow unencrypted video only from the addresses the app names, so the test server is
+  // also asked for under the computer's own address. What matters is that the new version does the same as
+  // the published one.
+  await step('http.1', 'the player treats an http:// address the same as the published version does', async () => {
+    const own = Object.values(networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal)?.address;
+    if (!own) return { skip: 'this computer has no address besides its own loopback' };
+    const attempt = async file => {
+      adb(['uninstall', PKG]);
+      adb(['install', file]);
+      allowNotices();
+      await start();
+      await dismissFirstRun();
+      await waitForHome();
+      sh('logcat -c');
+      let outcome = 'plays';
+      try {
+        await playClip('clip.mp4', { url: `http://${own}:8000/clip.mp4` });
+        await waitForPlayback(30_000);
+      } catch {
+        outcome = /cleartext.*not permitted|CleartextNotPermitted/i.test(sh('logcat -d')) ? 'refused as unencrypted' : 'does not play';
+      }
+      await closePlayer().catch(() => undefined);
+      return outcome;
+    };
+    const before = await attempt('apks/previous.apk');
+    const after = await attempt('apks/current.apk');
+    const report = `${target.previous}: ${before}; ${target.version}: ${after}`;
+    if (before !== after) throw new Error(report);
+    return report;
+  });
+
+  // Only once the version under test is the published one: before that the updater has nothing to fetch,
+  // and it takes files from GitHub alone.
+  await step('update.3', `${target.previous} updates itself to ${target.version} from GitHub`, async () => {
+    const latest = JSON.parse(execFileSync('gh', ['api', `repos/${target.repo}/releases/latest`], { encoding: 'utf8' })).tag_name;
+    if (latest !== `v${target.version}`) return { skip: `the published release is still ${latest}` };
+    adb(['uninstall', PKG]);
+    adb(['install', 'apks/previous.apk']);
+    sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
+    allowNotices();
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
+    await checkForUpdates();
+    await page.tap('button', /^Download & update/);
+    if (!(await tapSystem(/^(Update|Install)$/i, 150_000))) throw new Error(`the system never asked to install: ${screenText().slice(0, 300)}`);
+    for (let i = 0; i < 30 && installedVersion(PKG).name !== target.version; i++) await sleep(3000);
+    const now = installedVersion(PKG).name;
+    if (now !== target.version) throw new Error(`still ${now}: ${screenText().slice(0, 300)}`);
+    await start({ fresh: true });
+    await dismissFirstRun();
+    await waitForHome();
+    return `now ${now}, and it starts`;
+  });
 }
 
 // ---- TV --------------------------------------------------------------------------------------------
