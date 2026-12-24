@@ -45,7 +45,10 @@ const historyToMedia = (item: WatchHistoryItem): MediaItem => ({
   backdrop: item.backdrop,
   overview: '',
   releaseDate: '',
-  voteAverage: 0
+  voteAverage: 0,
+  // So the player asks for the same audio language, and suggestions know the genres.
+  language: item.language,
+  genreIds: item.genreIds
 });
 
 
