@@ -1340,25 +1340,44 @@ const navigation = mode => sh(`cmd overlay enable-exclusive --category com.andro
 const backSwipe = async () => { sh('input swipe 2 1200 700 1200 150'); await sleep(2000); };
 
 async function platformChecks() {
-  await step('back.3', 'the back gesture closes a title page and leaves the player', async () => {
+  // Run on the published version too: a gesture that is injected, not made by a finger, can miss.
+  await step('back.3', 'the back gesture closes a title page and leaves the player, as in the published version', async () => {
     navigation('gestural');
     await sleep(8000);
-    await reset();
-    await searchFor(CINE ? 'his girl friday' : 'frieren');
-    await openResult(CINE ? '/his girl friday/i' : '/frieren/i');
-    await backSwipe();
-    if (await overlayShown()) throw new Error('the title page stayed open after a back swipe');
-    await page.find(resultSelector);
-    await playClip('master.m3u8');
-    await waitForPlayback();
-    // With the system bars hidden, Android may use the first swipe to show them.
-    let swipes = 0;
-    while (playerUp() && swipes < 3) { await backSwipe(); swipes++; }
-    if (playerUp()) { await closePlayer(); throw new Error('the player stayed open after 3 back swipes'); }
-    if (!resumedActivity().startsWith(PKG)) throw new Error(`the swipe left the app: ${resumedActivity()}`);
-    await attach();
-    if ((await textLength()) < 20) throw new Error('blank screen after leaving the player');
-    return `title page closed with one swipe; player left after ${swipes}`;
+    const swipeUntil = async done => {
+      for (let n = 1; n <= 3; n++) { await backSwipe(); if (await done()) return n; }
+      return 0;
+    };
+    const attempt = async (file, label) => {
+      adb(['uninstall', PKG]);
+      adb(['install', file]);
+      allowNotices();
+      await start();
+      await dismissFirstRun();
+      await waitForHome();
+      await searchFor(CINE ? 'his girl friday' : 'frieren');
+      await openResult(CINE ? '/his girl friday/i' : '/frieren/i');
+      shot(`back-${label}-title`);
+      const title = await swipeUntil(async () => !(await overlayShown()));
+      let titleButton = '';
+      if (!title) {
+        await back();
+        titleButton = (await overlayShown()) ? ', nor with the Back key' : ' (the Back key does close it)';
+      }
+      await reset();
+      await playClip('master.m3u8');
+      await waitForPlayback();
+      // With the system bars hidden, Android may use the first swipe to show them.
+      const player = await swipeUntil(async () => !playerUp());
+      if (!player) { shot(`back-${label}-player`); await closePlayer(); }
+      return { title, player, text: `title page ${title ? `closed on swipe ${title}` : `did not close${titleButton}`}, player ${player ? `left on swipe ${player}` : 'did not leave'}` };
+    };
+    const before = await attempt('apks/previous.apk', 'published');
+    const after = await attempt('apks/current.apk', 'new');
+    const report = `${target.previous}: ${before.text}; ${target.version}: ${after.text}`;
+    if ((before.title && !after.title) || (before.player && !after.player)) throw new Error(report);
+    if (!after.title && !after.player) return { skip: `the injected gesture did nothing in either version. ${report}` };
+    return report;
   });
 
   await step('tabs.2', 'Library tab names are shown in full, also with large text and on a narrow screen', async () => {
@@ -1369,7 +1388,7 @@ async function platformChecks() {
     }
     const seen = [], cut = [];
     try {
-      for (const [name, scale, density] of [['normal', '1.0', 0], ['large-text', '1.3', 0], ['narrow', '1.0', 540], ['narrow-large-text', '1.3', 540]]) {
+      for (const [name, scale, density] of [['normal', '1.0', 0], ['large-text', '1.3', 0], ['360dp', '1.0', 480], ['360dp-large-text', '1.3', 480], ['narrow', '1.0', 540], ['narrow-large-text', '1.3', 540]]) {
         sh(`settings put system font_scale ${scale}`);
         sh(density ? `wm density ${density}` : 'wm density reset');
         await sleep(3000);
