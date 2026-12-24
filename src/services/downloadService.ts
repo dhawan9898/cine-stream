@@ -46,11 +46,11 @@ const lookup = (rec: DownloadRecord) => ({
 
 const isDownloadable = (url: string): boolean => /^https?:\/\//i.test(url) && /\.(m3u8|mpd|mp4)(\?|$)/i.test(url);
 
-async function findStream(rec: DownloadRecord) {
+async function findStream(rec: DownloadRecord, signal?: AbortSignal) {
   // A fresh, live link: a remembered one may have expired.
   forgetStream(lookup(rec));
   const prefs = getUserPreferences();
-  const resolved = await resolveStream({ ...lookup(rec), fresh: true }, { fresh: true });
+  const resolved = await resolveStream({ ...lookup(rec), fresh: true }, { fresh: true, signal });
   // The same language playback would start in (see chooseStartAudio).
   const url = chooseStartAudio(resolved, prefs.audioLanguage, rec.media.language).url;
   if (resolved.isFallbackEmbed || !isDownloadable(url)) {
