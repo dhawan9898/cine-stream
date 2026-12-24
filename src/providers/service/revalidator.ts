@@ -6,6 +6,7 @@
 // lowest priority. Checking stops the moment the user does something.
 import { Capacitor } from '@capacitor/core';
 import { HttpError, http } from '../core/http.ts';
+import { getUserPreferences } from '../../services/historyService.ts';
 import { allStreamRecords, markStreamChecked, markStreamDead, streamStoreReady, type StreamRecord } from './streamStore.ts';
 
 /** A link is re-checked when it has not been checked for this long. */
@@ -23,6 +24,7 @@ export type LinkCheck = boolean | undefined;
 let playing = false;
 let lastActivity = Date.now();
 let started = false;
+let inFlight = false;
 let onDead: ((record: StreamRecord) => void) | undefined;
 
 /** Called by the app while the player is open: no checking during playback. */
@@ -53,15 +55,25 @@ export async function checkLink(record: StreamRecord): Promise<LinkCheck> {
     });
     return true;
   } catch (e) {
-    // Signed links answer 401/403/404/410 once they expire; anything else cannot be judged.
-    return e instanceof HttpError && e.status >= 400 && e.status < 500 && e.status !== 429 ? false : undefined;
+    // Signed links answer 401/403/404/410 once they expire; edge blocks (Cloudflare/captive portals)
+    // and anything else cannot be judged.
+    if (e instanceof HttpError && !e.edgeBlocked && (e.status === 401 || e.status === 403 || e.status === 404 || e.status === 410)) {
+      return false;
+    }
+    return undefined;
   }
 }
+
+const prefsAllowed = () => {
+  const prefs = getUserPreferences();
+  return !prefs.dataSaver && prefs.preloadStreams;
+};
 
 const isIdle = () =>
   !playing &&
   (typeof document === 'undefined' || document.visibilityState === 'visible') &&
-  Date.now() - lastActivity >= IDLE_AFTER_MS;
+  Date.now() - lastActivity >= IDLE_AFTER_MS &&
+  prefsAllowed();
 
 /**
  * The records due for a check, least recently checked first. A dead record is not checked again:
@@ -76,21 +88,28 @@ export function dueRecords(now = Date.now()): StreamRecord[] {
 
 /** Runs one idle cycle. Returns how many links were checked. */
 export async function runRevalidationCycle(limit = MAX_PER_CYCLE): Promise<number> {
-  await streamStoreReady;
-  let checked = 0;
-  for (const record of dueRecords().slice(0, limit)) {
-    if (!isIdle()) break;
-    const alive = await checkLink(record);
-    if (alive === false) {
-      markStreamDead(record.key);
-      onDead?.(record);
-    } else {
-      markStreamChecked(record.key, alive);
+  if (inFlight) return 0;
+  inFlight = true;
+  try {
+    await streamStoreReady;
+    if (!prefsAllowed()) return 0;
+    let checked = 0;
+    for (const record of dueRecords().slice(0, limit)) {
+      if (!isIdle()) break;
+      const alive = await checkLink(record);
+      if (alive === false) {
+        markStreamDead(record.key);
+        onDead?.(record);
+      } else {
+        markStreamChecked(record.key, alive);
+      }
+      checked++;
+      await new Promise(r => setTimeout(r, CHECK_GAP_MS));
     }
-    checked++;
-    await new Promise(r => setTimeout(r, CHECK_GAP_MS));
+    return checked;
+  } finally {
+    inFlight = false;
   }
-  return checked;
 }
 
 /**

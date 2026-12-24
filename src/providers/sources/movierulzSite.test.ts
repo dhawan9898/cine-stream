@@ -57,3 +57,70 @@ test('a bare file name in a player page is not taken for the stream', async () =
   const page = '<title>Kalki 2898 AD (2024) Telugu HQ HDRip - 700MB - ESub.mp4</title><script>var src="https://cdn.test/v/master.m3u8";</script>';
   assert.deepEqual(discover(page, 'https://player.test/v/abc').streams.map(s => s.url), ['https://cdn.test/v/master.m3u8']);
 });
+
+test('releasesOf does not match Vikram to Vikram Vedha', () => {
+  const hits = [
+    parseRelease(`${SITE}/vikram-vedha-2022-hindi/movie-watch-online-free-501.html`)!,
+    parseRelease(`${SITE}/vikram-2022-tamil/movie-watch-online-free-502.html`)!
+  ];
+  assert.deepEqual(releasesOf([hits[0]], 'Vikram', 2022), []);
+  assert.deepEqual(releasesOf([hits[1]], 'Vikram Vedha', 2022), []);
+  assert.deepEqual(releasesOf(hits, 'Vikram', 2022).map(r => r.id), [502]);
+});
+
+test('Movierulz: abort isolation in playerLinks, audio headers, preview clip filtering, and traceNote', async () => {
+  const { MovierulzExtractor } = await import('./movierulz.ts');
+  const { setTraceSink } = await import('../core/trace.ts');
+  const ext = new MovierulzExtractor();
+  ext.applyConfig({ mainUrl: 'https://www.5movierulz.test', mirrors: ['https://www.5movierulz.test'] });
+  const notes: string[] = [];
+  setTraceSink((id, note) => { if (id === 'movierulz') notes.push(note); });
+
+  let releasePageFetch!: (v: string) => void;
+  let pageFetches = 0;
+  try {
+    (ext as unknown as { httpGet: (u: string) => Promise<string> }).httpGet = async (u: string) => {
+      if (u === 'https://www.5movierulz.test/') return `<a href="https://www.5movierulz.test/category/telugu-movies-2024">Telugu</a>`;
+      if (u.includes('/search_movies')) {
+        return `<a href="https://www.5movierulz.test/kalki-2024-telugu/movie-watch-online-free-101.html">Te</a>
+          <a href="https://www.5movierulz.test/kalki-2024-hindi/movie-watch-online-free-102.html">Hi</a>`;
+      }
+      if (u.includes('101.html')) {
+        pageFetches++;
+        return new Promise<string>(r => { releasePageFetch = r; });
+      }
+      if (u.includes('102.html')) {
+        return `<a href="https://ww7.vcdnlare.test/v/hi" class="stream-link-btn">Watch</a>`;
+      }
+      if (u.includes('vcdnlare.test/v/te')) {
+        return `<script>var s="https://cdn.test/te/master.m3u8";</script>`;
+      }
+      if (u.includes('vcdnlare.test/v/hi')) {
+        return `<script>var s="https://cdn.test/hi/master_trailer.m3u8";</script>`;
+      }
+      throw new Error('HTTP 502');
+    };
+    (ext as unknown as { probe: () => Promise<boolean> }).probe = async () => true;
+
+    const ctl = new AbortController();
+    const p1 = ext.extract({ id: 1, type: 'movie', title: 'Kalki', year: 2024, language: 'te', signal: ctl.signal });
+    const p2 = ext.extract({ id: 1, type: 'movie', title: 'Kalki', year: 2024, language: 'te' });
+    await new Promise(r => setTimeout(r, 10));
+    ctl.abort();
+    assert.equal(await p1, null);
+    releasePageFetch(`<a href="https://ww7.vcdnlare.test/v/te" class="stream-link-btn">Watch</a>`);
+    const s2 = await p2;
+    assert.equal(pageFetches, 1, 'playerLinks shared without abort poisoning');
+    assert.equal(s2?.url, 'https://cdn.test/te/master.m3u8');
+    assert.deepEqual(s2?.audios?.map(a => a.url), ['https://cdn.test/te/master.m3u8'], 'preview trailer filtered out');
+    assert.equal(s2?.audios?.[0].headers?.Referer, 'https://ww7.vcdnlare.test/');
+
+    ext.applyConfig({ mainUrl: 'https://www.5movierulz.test' });
+    (ext as unknown as { httpGet: () => Promise<string> }).httpGet = async () => { throw new Error('HTTP 503'); };
+    const fallback = await ext.extract({ id: 2, type: 'movie', title: 'Missing Film', year: 2024 });
+    assert.equal(fallback?.isFallbackEmbed, true);
+    assert.ok(notes.some(n => n.includes('site unreachable') || n.includes('HTTP 503')));
+  } finally {
+    setTraceSink(null);
+  }
+});

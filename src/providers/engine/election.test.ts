@@ -102,6 +102,10 @@ test('language names: codes, names and release titles; no guess when none is nam
   assert.equal(languageName('te-IN'), 'Telugu');
   assert.equal(languageName('KAN'), 'Kannada');
   assert.equal(languageName('Telugu Dubbed'), 'Telugu');
+  assert.equal(languageName('1 - Telugu'), 'Telugu');
+  assert.equal(languageName('Original Telugu'), 'Telugu');
+  assert.equal(languageName('hi dub'), 'Hindi');
+  assert.equal(languageName('English (HI)'), 'English');
   assert.equal(languageName('und'), undefined);
   assert.deepEqual(languagesIn('Pushpa 2 (2024) Telugu + Hindi HDRip', 'Pushpa 2'), ['Telugu', 'Hindi']);
   assert.deepEqual(languagesIn('Pushpa 2 (2024) HDRip', 'Pushpa 2'), []);

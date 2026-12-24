@@ -15,7 +15,8 @@ const MAX_LANES = 6;
 let keyPromise: Promise<CryptoKey> | undefined;
 
 function gcmKey(): Promise<CryptoKey> {
-  keyPromise ??= crypto.subtle.importKey('raw', Uint8Array.from(KEY_HEX.match(/../g)!.map(h => parseInt(h, 16))), { name: 'AES-GCM' }, false, ['decrypt']);
+  keyPromise ??= crypto.subtle.importKey('raw', Uint8Array.from(KEY_HEX.match(/../g)!.map(h => parseInt(h, 16))), { name: 'AES-GCM' }, false, ['decrypt'])
+    .catch(err => { keyPromise = undefined; throw err; });
   return keyPromise;
 }
 
@@ -54,6 +55,7 @@ export class VidRockExtractor extends BaseExtractor {
       if (e instanceof HttpError && e.edgeChallenge && !signal?.aborted) {
         return this.embed(vidrockWatchPage(type, id, season, episode));
       }
+      if (!signal?.aborted) traceNote(this.id, `api: ${e instanceof Error ? e.message.slice(0, 80) : 'failed'}`);
       throw e;
     }
     let data: Record<string, Lane | undefined>;
@@ -66,7 +68,7 @@ export class VidRockExtractor extends BaseExtractor {
     const decrypted = (await Promise.all(rawLanes.map(async lane => {
       try {
         const url = await decryptVidrockUrl(lane.url!);
-        return /^https?:/.test(url) && !isPreviewClip(url) ? { lane, url } : null;
+        return /^https:\/\//i.test(url) && !isPreviewClip(url) ? { lane, url } : null;
       } catch {
         return null;
       }
@@ -77,15 +79,16 @@ export class VidRockExtractor extends BaseExtractor {
     // Lanes come in several languages (Interstellar: two English, two Tamil). Racing them all and
     // playing whichever answered first made the language a coin toss. Each language is resolved on
     // its own: the title's language plays, the others are offered under Audio.
-    const nameOf = (lane: Lane) => {
-      const l = (lane.language ?? '').trim();
-      return l ? l[0].toUpperCase() + l.slice(1).toLowerCase() : '';
-    };
-    const wantedName = LANGUAGE_NAMES[(language || '').toLowerCase().split('-')[0]] ?? '';
+    const nameOf = (lane: Lane) => languageName(lane.language) ?? '';
+    const wantedName = languageName(language) ?? LANGUAGE_NAMES[(language || '').toLowerCase().split('-')[0]] ?? '';
     const byLanguage = new Map<string, Array<{ lane: Lane; url: string }>>();
-    for (const d of decrypted.slice(0, MAX_LANES)) {
+    for (const d of decrypted) {
       const name = nameOf(d.lane);
-      byLanguage.set(name, [...(byLanguage.get(name) ?? []), d]);
+      const list = byLanguage.get(name) ?? [];
+      if (list.length < MAX_LANES) {
+        list.push(d);
+        byLanguage.set(name, list);
+      }
     }
 
     const resolveLane = async ({ lane, url }: { lane: Lane; url: string }): Promise<ExtractedStream | null> => {
@@ -95,7 +98,7 @@ export class VidRockExtractor extends BaseExtractor {
         try {
           const list = JSON.parse(await this.httpGet(url, headers, { signal, timeoutMs: 4000 })) as { url?: string; resolution?: string }[];
           const qualities: QualityVariant[] = list
-            .filter(i => i?.url && !isPreviewClip(i.url))
+            .filter(i => typeof i?.url === 'string' && /^https:\/\//i.test(i.url) && !isPreviewClip(i.url))
             .map(i => ({ quality: String(i.resolution ?? ''), url: String(i.url) }))
             .sort(byQualityDesc);
           if (qualities.length === 0) return null;

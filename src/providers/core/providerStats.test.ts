@@ -78,3 +78,45 @@ test('a breaker saved while the clock was far ahead is clamped on load; damaged 
   mem.set('ps2', 'null');
   assert.equal(new ProviderStats({ now: c.now, store, storageKey: 'ps2' }).state('x'), 'closed');
 });
+
+test('canAdmit is pure; acquireProbe and releaseProbe manage the half-open slot', () => {
+  const c = clock();
+  const s = new ProviderStats({ now: c.now, failsToOpen: 1, baseBackoffMs: 1000 });
+  s.record('p', false);
+  c.tick(1001);
+  assert.equal(s.state('p'), 'half-open');
+  assert.equal(s.canAdmit('p'), true);
+  assert.equal(s.canAdmit('p'), true, 'canAdmit does not consume the probe slot');
+  assert.equal(s.acquireProbe('p'), true);
+  assert.equal(s.canAdmit('p'), false);
+  assert.equal(s.acquireProbe('p'), false);
+  s.releaseProbe('p');
+  assert.equal(s.canAdmit('p'), true);
+  assert.equal(s.acquireProbe('p'), true);
+  assert.equal(s.acquireProbe('closed'), false, 'closed providers do not claim a probe slot');
+});
+
+test('first success ms seeds cleanly even after prior failures', () => {
+  const s = new ProviderStats({});
+  s.record('p', false);
+  s.record('p', false);
+  s.record('p', true, 250);
+  assert.equal(s.snapshot().p.ms, 250);
+  s.record('p', true, 550);
+  assert.equal(s.snapshot().p.ms, 340);
+});
+
+test('debounced persistence coalesces writes and flush persists immediately', () => {
+  let writes = 0;
+  const mem = new Map<string, string>();
+  const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { writes++; mem.set(k, v); } };
+  const s = new ProviderStats({ storageKey: 'deb', store, saveDebounceMs: 200 });
+  s.record('a', true, 100);
+  s.record('b', true, 200);
+  assert.equal(writes, 0);
+  assert.equal(s.snapshot().a.ms, 100, 'in-memory state is immediately visible');
+  s.flush();
+  assert.equal(writes, 1);
+  assert.equal(new ProviderStats({ storageKey: 'deb', store }).snapshot().b.ms, 200);
+});
+

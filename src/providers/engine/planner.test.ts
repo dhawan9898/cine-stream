@@ -53,3 +53,14 @@ test('all cheap (or none cheap): everyone at once', () => {
   assert.equal(planRace([fast, mid], { id: 1, type: 'movie' }, inputs()).mode, 'all');
   assert.equal(planRace([scraper, sniffer], { id: 1, type: 'movie' }, inputs()).headStartMs, 0);
 });
+
+test('explicit preferredServerId is exempt from breaker skip', () => {
+  const plan = planRace(
+    [fast, scraper],
+    { id: 1, type: 'movie', preferredServerId: 'scraper' },
+    inputs({ admit: e => e.id !== 'scraper' })
+  );
+  assert.equal(plan.mode, 'preferred');
+  assert.deepEqual(ids(plan.head), ['scraper', 'fast']);
+});
+

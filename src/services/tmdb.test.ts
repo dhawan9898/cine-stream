@@ -229,6 +229,20 @@ test('after a refresh, a slow connection waits for the new answer instead of sho
   assert.deepEqual((await core.getPopularTV(7)).map(i => i.id), [503]);
 });
 
+test('when offline, a stale cache miss fails immediately without hitting the network or retrying', async () => {
+  process.env.VITE_TMDB_API_KEY = 'test-key';
+  const core = await import('./tmdb.ts?offline');
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
+  try {
+    respondWith = () => json({ results: [] });
+    await assert.rejects(core.searchMedia('offline-miss-query'), /offline/i);
+    assert.equal(urls.length, 0, 'must not call fetch while navigator.onLine is false');
+  } finally {
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+  }
+});
+
 test('a page for an Indian-language title does not wait for its suggestions', async () => {
   process.env.VITE_TMDB_API_KEY = 'test-key';
   const core = await import('./tmdb.ts?regional');

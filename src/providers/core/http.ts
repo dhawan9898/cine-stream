@@ -158,12 +158,13 @@ async function send(method: 'GET' | 'POST', url: string, as: Body['kind'], opts:
 const MEMO_MAX = 64;
 const memo = new Map<string, { until: number; value: Promise<string> }>();
 
-function memoKey(url: string, headers: Record<string, string> | undefined): string {
-  // Accept / UA / language do not change a playlist; anything that could (Referer, tokens) is in the key.
-  const relevant = Object.entries(headers ?? {})
+function memoKey(url: string, opts: RequestOptions): string {
+  // Accept / UA / language do not change a playlist; anything that could (Referer, tokens,
+  // bare header mode, byte cap) is in the key.
+  const relevant = Object.entries(opts.headers ?? {})
     .filter(([k]) => !/^(accept|accept-language|user-agent)$/i.test(k))
     .sort(([a], [b]) => a.localeCompare(b));
-  return `${url}\n${JSON.stringify(relevant)}`;
+  return `${url}\n${opts.bare ? '1' : '0'}\n${opts.maxBytes ?? ''}\n${JSON.stringify(relevant)}`;
 }
 
 function race<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
@@ -180,7 +181,7 @@ function race<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> 
 }
 
 function memoText(url: string, opts: RequestOptions & { memoMs: number }): Promise<string> {
-  const key = memoKey(url, opts.headers);
+  const key = memoKey(url, opts);
   const now = Date.now();
   const hit = memo.get(key);
   if (hit && hit.until > now) return race(hit.value, opts.signal);

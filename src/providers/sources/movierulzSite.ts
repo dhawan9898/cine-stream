@@ -4,6 +4,8 @@
 //   /kalki-2898-ad-2024-hindi/movie-watch-online-free-3224.html
 //   /avengers-endgame-encore-2026-hdrip-telugu-dubbed-7752.html
 
+import { matchConfidence, MIN_CONFIDENCE } from './idMapper.ts';
+
 export interface Release {
   url: string;
   /** The site's post number: listings are ordered by it, newest first. */
@@ -75,12 +77,12 @@ export function releasesOf(releases: Release[], title: string, year?: number): R
   if (!slug) return [];
   const sameYear = releases.filter(r => !year || Math.abs(r.year - year) <= 1);
   const exact = sameYear.filter(r => r.name === slug);
-  const loose = sameYear.filter(r =>
-    r.name === slug ||
-    r.name.startsWith(slug + '-') ||
-    slug.startsWith(r.name + '-')
+  const pool = exact.length ? exact : sameYear.filter(r =>
+    matchConfidence(
+      { siteId: r.url, title: r.name.replace(/-/g, ' '), type: 'movie', year: r.year },
+      { tmdbId: 0, type: 'movie', title, year }
+    ) >= MIN_CONFIDENCE
   );
-  const pool = exact.length ? exact : loose;
   const perLanguage = new Map<string, Release>();
   for (const r of pool) if (!perLanguage.has(r.language)) perLanguage.set(r.language, r);
   return [...perLanguage.values()];

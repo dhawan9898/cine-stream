@@ -213,3 +213,55 @@ test('a slow regional provider does not hold up an English title', async () => {
   assert.equal(out[0].serverId, 'fast');
 });
 
+test('preferredServerId comparator is symmetric when multiple streams match preferredServerId', async () => {
+  const reg = new ExtractorRegistry(false);
+  const multi: StreamExtractor = {
+    id: 'pref', name: 'pref', mainUrl: 'https://pref',
+    extract: async () => null,
+    extractAll: async () => [
+      { url: 'https://pref/480.m3u8', format: 'hls', height: 480 },
+      { url: 'https://pref/1080.m3u8', format: 'hls', height: 1080 }
+    ]
+  };
+  const other = fake('other', async () => ({ url: 'https://other/1080.m3u8', format: 'hls', height: 1080 }));
+  reg.register(multi);
+  reg.register(other);
+  const out = await reg.resolveAllStreams({ ...params, preferredServerId: 'pref', fresh: true });
+  assert.deepEqual(out.map(s => `${s.serverId}:${s.height}`), ['pref:1080', 'pref:480', 'other:1080']);
+});
+
+test('runtimeLookup is not awaited when the stream has no duration', async () => {
+  const reg = new ExtractorRegistry(false);
+  reg.register(fake('mp4src', async () => ({ url: 'https://mp4src/v.mp4', format: 'mp4', height: 1080 })));
+  reg.setStreamInspector(async () => ({ height: 1080 }));
+  reg.setRuntimeLookup(() => new Promise(() => undefined)); // never responds
+  const t0 = Date.now();
+  const out = await reg.resolveAllStreams({ ...params, id: 777, fresh: true });
+  assert.equal(out.length, 1);
+  assert.ok(Date.now() - t0 < 1000, `should not wait for 2s runtime timeout, took ${Date.now() - t0}ms`);
+});
+
+test('sniffEmbed passes ms timeout to the sniffer wrapper', async () => {
+  const reg = new ExtractorRegistry(false);
+  let seenMs: number | undefined;
+  reg.setSniffer(async (_e, _s, _bg, ms) => { seenMs = ms; return null; });
+  await reg.sniffEmbed(embed('x'), 1234);
+  assert.equal(seenMs, 1234);
+});
+
+test('an aborted lookup before launch does not consume a half-open probe slot', async () => {
+  const reg = new ExtractorRegistry(false);
+  const e = fake('flaky', async () => null);
+  reg.register(e);
+  const stats = (reg as unknown as { stats: { record(id: string, ok: boolean): void; canAdmit(id: string): boolean; state(id: string): string } }).stats;
+  for (let i = 0; i < 3; i++) stats.record('flaky', false);
+  // Move nextProbeAt into the past so breaker is half-open.
+  ((stats as unknown as { stats: Record<string, { nextProbeAt: number }> }).stats.flaky).nextProbeAt = Date.now() - 1;
+  assert.equal(stats.state('flaky'), 'half-open');
+  const ctl = new AbortController();
+  ctl.abort();
+  await reg.resolveAllStreams({ ...params, signal: ctl.signal });
+  assert.equal(stats.canAdmit('flaky'), true, 'probe slot was not consumed when nothing launched');
+});
+
+

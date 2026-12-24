@@ -72,3 +72,35 @@ test('playlist audio languages: a NAME that says Telugu wins over a LANGUAGE lef
   ].join('\n');
   assert.deepEqual(playlistLanguages(master), ['Telugu', 'Hindi', 'English']);
 });
+
+test('hlsMinutes ignores live and EVENT playlists without ENDLIST or VOD marker', () => {
+  assert.equal(hlsMinutes('#EXTM3U\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts'), undefined);
+  assert.equal(hlsMinutes('#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:60,\na.ts'), undefined);
+  assert.equal(hlsMinutes('#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:60,\na.ts'), 1);
+  assert.equal(hlsMinutes('#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:60,\na.ts\n#EXT-X-ENDLIST'), 1);
+});
+
+test('inspectStream marks 403/404/410 and HTML non-manifest as dead, but not 503 or edge-blocked 403', async () => {
+  const { inspectStream } = await import('./streamCheck.ts');
+  const { clearHttpMemo } = await import('./http.ts');
+  const realFetch = globalThis.fetch;
+  try {
+    for (const [status, headers, body, expectedDead] of [
+      [404, {}, 'not found', true],
+      [410, {}, 'gone', true],
+      [403, { 'content-type': 'text/plain' }, 'forbidden', true],
+      [403, { 'cf-mitigated': 'challenge', 'content-type': 'text/html' }, '<html>Just a moment</html>', undefined],
+      [503, {}, 'unavailable', undefined],
+      [200, { 'content-type': 'text/html' }, '<!DOCTYPE html><html>error</html>', true]
+    ] as const) {
+      clearHttpMemo();
+      globalThis.fetch = (async () => new Response(body, { status, headers })) as typeof fetch;
+      const facts = await inspectStream({ url: `https://chk-${status}-${expectedDead ? 'd' : 't'}.test/p.m3u8`, format: 'hls' });
+      assert.equal(facts.dead, expectedDead, `status=${status} body=${body}`);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    clearHttpMemo();
+  }
+});
+

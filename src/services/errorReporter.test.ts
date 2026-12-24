@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { _resetErrorReporterForTests, anonymous, configureErrorReporter, errorReportsOn, fingerprintOf, flush, reportError, scrubUrls, setErrorReportsOn } from './errorReporter.ts';
+import {
+  _resetErrorReporterForTests, anonymous, configureErrorReporter, errorReportsOn, fingerprintOf, flush,
+  installGlobalErrorHandlers, recentProblems, reportError, scrubUrls, setErrorReportsOn
+} from './errorReporter.ts';
+import { _resetErrorCaptureForTests, describeRequest, startErrorCapture } from './errorCapture.ts';
 
-afterEach(() => _resetErrorReporterForTests());
+afterEach(() => {
+  _resetErrorCaptureForTests();
+  _resetErrorReporterForTests();
+});
 
 function setup(opts: { ok?: boolean; online?: boolean } = {}) {
   const store = new Map<string, string>();
@@ -118,4 +125,172 @@ test('a server that never answers is given up on, and asked less and less often'
   }
   assert.ok(asked >= 2 && asked <= 9, `asked ${asked} times in an hour`);
   assert.ok([...store.values()].some(v => v.includes('while away')), 'kept for later');
+});
+
+test('scrubUrls redacts query strings on relative URLs (proxy mode)', () => {
+  assert.equal(scrubUrls('GET /api-tmdb/3/tv/1?api_key=SECRET&x=1 failed'), 'GET /api-tmdb/3/tv/1 failed');
+  assert.equal(scrubUrls('"/api-tmdb/3/movie/550?api_key=SECRET#frag"'), '"/api-tmdb/3/movie/550"');
+  assert.equal(scrubUrls('either/or? maybe'), 'either/or? maybe');
+});
+
+const tag = (n: number): string => {
+  let s = '';
+  for (let x = n; ; ) {
+    s = String.fromCharCode(97 + (x % 26)) + s;
+    x = Math.floor(x / 26) - 1;
+    if (x < 0) break;
+  }
+  return s;
+};
+
+test('queue removes sent items by identity even when new errors arrive or shift queue mid-flush', async () => {
+  let release: () => void = () => undefined;
+  const sent: Array<Record<string, unknown>[]> = [];
+  const store = new Map<string, string>();
+  configureErrorReporter({
+    app: 'cinestream', url: 'https://project.supabase.test', anonKey: 'k'.repeat(40), version: '1', device: 'test',
+    storage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); }, removeItem: k => { store.delete(k); } },
+    fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+      if (sent.length === 0) await new Promise<void>(r => { release = r; });
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response('', { status: 201 });
+    }) as typeof fetch
+  });
+  for (let i = 0; i < 60; i++) reportError('error', new Error(`initial-${tag(i)}`));
+  const firstFlush = flush();
+  // Push new errors while first batch (25 items) is in flight, causing queue splice-shift at MAX_QUEUED.
+  for (let i = 0; i < 5; i++) reportError('error', new Error(`midflight-${tag(i)}`));
+  release();
+  await firstFlush;
+  while (store.has('cinestream_error_queue')) await flush();
+  const messages = sent.flat().map(r => r.message);
+  for (let i = 0; i < 5; i++) assert.ok(messages.includes(`midflight-${tag(i)}`), `midflight-${tag(i)} must not be dropped`);
+});
+
+test('HTTP 429 and 408 are treated as retryable and not discarded', async () => {
+  const statuses = [429, 408, 201];
+  const sent: Array<Record<string, unknown>[]> = [];
+  const store = new Map<string, string>();
+  configureErrorReporter({
+    app: 'cinestream', url: 'https://project.supabase.test', anonKey: 'k'.repeat(40), version: '1', device: 'test',
+    storage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); }, removeItem: k => { store.delete(k); } },
+    fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+      const status = statuses.shift() ?? 201;
+      if (status === 201) sent.push(JSON.parse(String(init?.body)));
+      return new Response('', { status });
+    }) as typeof fetch
+  });
+  reportError('network', new Error('rate limited once'));
+  await flush(); // 429
+  assert.ok(store.get('cinestream_error_queue')?.includes('rate limited once'));
+  await flush(); // 408
+  assert.ok(store.get('cinestream_error_queue')?.includes('rate limited once'));
+  await flush(); // 201
+  assert.equal(sent.length, 1);
+  assert.equal(store.get('cinestream_error_queue'), undefined);
+});
+
+test('keepalive batches are capped at 5 entries and under 48 KB', async () => {
+  const { sent } = setup();
+  for (let i = 0; i < 8; i++) reportError('error', new Error(`small-${tag(i)}`));
+  await flush(true);
+  assert.equal(sent[0].length, 5);
+
+  _resetErrorReporterForTests();
+  const large = setup();
+  for (let i = 0; i < 4; i++) reportError('error', Object.assign(new Error(`big-${tag(i)}`), { stack: 'x'.repeat(15_000) }));
+  await flush(true);
+  assert.ok(large.sent[0].length >= 1 && large.sent[0].length <= 3, `expected 1..3 entries, got ${large.sent[0].length}`);
+  assert.ok(Buffer.byteLength(JSON.stringify(large.sent[0])) < 48_000);
+});
+
+test('rememberProblem stores anonymized and scrubbed message locally', () => {
+  const prev = (globalThis as { localStorage?: unknown }).localStorage;
+  const mem = new Map<string, string>();
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+    removeItem: (k: string) => { mem.delete(k); }
+  };
+  try {
+    reportError('provider', new Error('No stream for Secret Movie at https://site.example/watch/secret-1234/ep/2?token=ABC'), { title: 'Secret Movie' });
+    const list = recentProblems();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].message, 'No stream for [title] at https://site.example/watch/#/ep/#');
+    assert.ok(!list[0].message.includes('Secret Movie') && !list[0].message.includes('ABC'));
+  } finally {
+    (globalThis as { localStorage?: unknown }).localStorage = prev;
+  }
+});
+
+test('when more reports remain after a successful flush, the next batch runs after 250ms', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { sent } = setup();
+  for (let i = 0; i < 30; i++) reportError('error', new Error(`batch-${tag(i)}`));
+  await flush();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].length, 25);
+  t.mock.timers.tick(250);
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].length, 5);
+});
+
+test('installGlobalErrorHandlers registers listeners only once', () => {
+  const prevW = (globalThis as { window?: unknown }).window;
+  const prevD = (globalThis as { document?: unknown }).document;
+  const counts: Record<string, number> = {};
+  (globalThis as { window?: unknown }).window = { addEventListener: (ev: string) => { counts[ev] = (counts[ev] ?? 0) + 1; } };
+  (globalThis as { document?: unknown }).document = { addEventListener: (ev: string) => { counts[ev] = (counts[ev] ?? 0) + 1; }, visibilityState: 'visible' };
+  try {
+    installGlobalErrorHandlers();
+    installGlobalErrorHandlers();
+    installGlobalErrorHandlers();
+    assert.deepEqual(counts, { error: 1, unhandledrejection: 1, visibilitychange: 1 });
+  } finally {
+    (globalThis as { window?: unknown }).window = prevW;
+    (globalThis as { document?: unknown }).document = prevD;
+  }
+});
+
+test('errorCapture strips relative URL queries, guards offline, suppresses scraper 403/404/429, and is idempotent', async () => {
+  assert.equal(describeRequest('/api-tmdb/3/tv/1?api_key=SECRET#top', 500), 'HTTP 500 from /api-tmdb/3/tv/1');
+  assert.equal(describeRequest('/api-tmdb/3/tv/1?api_key=SECRET', undefined, 'request timed out after 12000ms: /api-tmdb/3/tv/1?api_key=SECRET'), 'request timed out after 12000ms from /api-tmdb/3/tv/1');
+
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const setOnline = (onLine: boolean) => Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: '', onLine } });
+  try {
+    startErrorCapture();
+    const mock = setup(); // reconfigure with test fetchImpl
+    startErrorCapture(); // must be a no-op and not overwrite mock config
+    const { request } = await import('streamkit/core/http.ts');
+    const prevFetch = globalThis.fetch;
+    try {
+      setOnline(false);
+      globalThis.fetch = (async () => new Response('', { status: 500 })) as typeof fetch;
+      await assert.rejects(request('https://api.themoviedb.org/3/movie/1', undefined, { retries: 0 }));
+      await flush();
+      assert.equal(mock.sent.length, 0, 'offline network failures must not be reported');
+
+      setOnline(true);
+      globalThis.fetch = (async () => new Response('', { status: 404 })) as typeof fetch;
+      await assert.rejects(request('https://scraper.example/movie/1', undefined, { retries: 0 }));
+      globalThis.fetch = (async () => new Response('', { status: 403 })) as typeof fetch;
+      await assert.rejects(request('https://scraper.example/movie/2', undefined, { retries: 0 }));
+      globalThis.fetch = (async () => new Response('', { status: 429 })) as typeof fetch;
+      await assert.rejects(request('https://scraper.example/movie/3', undefined, { retries: 0 }));
+      await flush();
+      assert.equal(mock.sent.length, 0, 'expected scraper 403/404/429 must be suppressed');
+
+      globalThis.fetch = (async () => new Response('', { status: 500 })) as typeof fetch;
+      await assert.rejects(request('https://api.themoviedb.org/3/movie/99', undefined, { retries: 0 }));
+      await flush();
+      assert.equal(mock.sent.length, 1);
+      assert.match(String(mock.sent[0][0].message), /HTTP 500 from api\.themoviedb\.org/);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  } finally {
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+  }
 });

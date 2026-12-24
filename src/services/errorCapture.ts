@@ -17,10 +17,10 @@ function deviceLabel(): string {
 }
 
 /** "HTTP 404 from api.example.com/3/tv/12" - the host and path say which call failed; no query. */
-function describeRequest(url: string, status?: number, message?: string): string {
+export function describeRequest(url: string, status?: number, message?: string): string {
   let where = url;
-  try { const u = new URL(url); where = u.host + u.pathname; } catch { /* keep it as it is */ }
-  return `${status ? `HTTP ${status}` : (message ?? 'Request failed').replace(/:\s*https?:\/\/\S+/, '')} from ${where}`;
+  try { const u = new URL(url); where = u.host + u.pathname; } catch { where = url.replace(/[?#].*$/, ''); }
+  return `${status ? `HTTP ${status}` : (message ?? 'Request failed').replace(/:\s*(?:https?:\/\/|\/)\S+/, '')} from ${where}`;
 }
 
 function hashOf(text: string): string {
@@ -43,7 +43,16 @@ async function sendSavedCrash(): Promise<void> {
   try { localStorage.setItem(key, id); } catch { /* see above */ }
 }
 
+const isOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
+const isTmdbUrl = (url: string): boolean => /^(?:https?:\/\/api\.themoviedb\.org|\/api-tmdb)(?:\/|$|\?|#)/i.test(url);
+
+let started = false;
+let unsubCloud: (() => void) | null = null;
+
 export function startErrorCapture(): void {
+  if (started) return;
+  started = true;
+
   const env = ((import.meta as { env?: Record<string, string | undefined> }).env) ?? {};
   configureErrorReporter({
     app: APP,
@@ -58,11 +67,16 @@ export function startErrorCapture(): void {
   // A screen that failed to render (the "unexpected problem" page).
   setRenderErrorListener((error: unknown, componentStack?: string) => reportError('render', error, { componentStack }));
   // Requests to the catalogue, metadata and streaming sites that failed after their retries.
-  setRequestFailureListener((f: { url: string; status?: number; message?: string; attempts?: number }) => reportError('network', describeRequest(f.url, f.status, f.message), { status: f.status, attempts: f.attempts }));
+  setRequestFailureListener((f: { url: string; status?: number; message?: string; attempts?: number }) => {
+    if (isOffline()) return;
+    if ((f.status === 403 || f.status === 404 || f.status === 429) && !isTmdbUrl(f.url)) return;
+    reportError('network', describeRequest(f.url, f.status, f.message), { status: f.status, attempts: f.attempts });
+  });
 
   // Sync problems (each distinct message once).
   let lastSyncError: string | null = null;
-  cloud.subscribe(s => {
+  unsubCloud = cloud.subscribe(s => {
+    if (isOffline()) return;
     if (s.error && s.error !== lastSyncError) reportError('sync', s.errorDetail ?? s.error, { signedIn: Boolean(s.user) });
     lastSyncError = s.error;
   });
@@ -75,4 +89,13 @@ export function startErrorCapture(): void {
       reportError('playback', message, { code: e.code, server: e.serverId, host: e.host, title: e.title, episode: e.episode, mode: e.mode });
     }).catch(() => undefined);
   }
+}
+
+/** For tests. */
+export function _resetErrorCaptureForTests(): void {
+  started = false;
+  unsubCloud?.();
+  unsubCloud = null;
+  setRequestFailureListener(null);
+  setRenderErrorListener(null);
 }

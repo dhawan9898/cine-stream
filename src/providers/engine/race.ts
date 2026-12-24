@@ -54,6 +54,22 @@ export interface RaceDeps {
   recordResult: (providerId: string, ok: boolean, ms?: number) => void;
   expectedMs: (serverId: string) => number;
   hedgeDelayMs: (serverId: string) => number;
+  /** Claims a half-open breaker probe slot at launch; returns true if claimed. */
+  acquireProbe?: (providerId: string) => boolean;
+  /** Releases a claimed half-open probe slot when the lookup ends without a provider outcome. */
+  releaseProbe?: (providerId: string) => void;
+  /** Current circuit breaker state for preventing concurrent duplicate half-open probes. */
+  state?: (providerId: string) => 'closed' | 'open' | 'half-open';
+}
+
+interface ProviderOutcome {
+  probeHeld: boolean;
+  recorded: boolean;
+  extractDone: boolean;
+  extractEmpty: boolean;
+  extractRateLimited: boolean;
+  pendingEmbeds: number;
+  sniffFailed: number;
 }
 
 type Timer = ReturnType<typeof setTimeout> | undefined;
@@ -81,6 +97,11 @@ export class Race {
   private done = false;
   private checksDeadline = 0;
   private timers: { grace: Timer; deadline: Timer; headStart: Timer } = { grace: undefined, deadline: undefined, headStart: undefined };
+  private graceSettled = false;
+  private graceEndsAt = 0;
+  private readonly outcomes = new Map<string, ProviderOutcome>();
+  private readonly embedExtractMs = new Map<string, number>();
+  private readonly activeProviders: Set<string>;
   private resolve!: (streams: ExtractedStream[]) => void;
   private readonly onExternalAbort = () => this.finish();
   private readonly plan: RacePlan;
@@ -95,6 +116,7 @@ export class Race {
     this.limits = limits;
     this.canSniff = params.allowSniff !== false;
     this.pendingExtract = plan.head.length + plan.rest.length;
+    this.activeProviders = new Set([...plan.head, ...plan.rest].map(p => p.id));
     this.othersStarted = plan.rest.length === 0 || plan.headStartMs <= 0;
     // A speculative lookup's requests yield to the user's own (see hostLimiter.ts).
     if (params.sniffBackground) markBackground(this.ctl.signal);
@@ -103,6 +125,7 @@ export class Race {
       onResult: (embed, stream, ms) => this.onSniffed(embed, stream, ms),
       expectedMs: deps.expectedMs,
       hedgeDelayMs: deps.hedgeDelayMs,
+      favouriteId: params.preferredServerId,
       maxAttempts: limits.maxSniffs,
       concurrency: limits.sniffConcurrency,
       unhedged: limits.unhedgedSniffs
@@ -148,7 +171,58 @@ export class Race {
     this.ctl.abort();
     this.sniffs.stop();
     Object.values(this.timers).forEach(t => t && clearTimeout(t));
+    for (const id of this.outcomes.keys()) this.releaseIfHeld(id);
     this.resolve(this.found.filter(s => !s.isFallbackEmbed));
+  }
+
+  private outcomeOf(id: string): ProviderOutcome {
+    let o = this.outcomes.get(id);
+    if (!o) {
+      o = {
+        probeHeld: false,
+        recorded: false,
+        extractDone: false,
+        extractEmpty: false,
+        extractRateLimited: false,
+        pendingEmbeds: 0,
+        sniffFailed: 0
+      };
+      this.outcomes.set(id, o);
+    }
+    return o;
+  }
+
+  private recordOnce(id: string, ok: boolean, ms?: number): void {
+    const o = this.outcomeOf(id);
+    if (o.recorded) return;
+    o.recorded = true;
+    o.probeHeld = false;
+    this.deps.recordResult(id, ok, ms);
+  }
+
+  private releaseIfHeld(id: string): void {
+    const o = this.outcomes.get(id);
+    if (o?.probeHeld) {
+      o.probeHeld = false;
+      this.deps.releaseProbe?.(id);
+    }
+  }
+
+  private maybeRecordFailure(id: string): void {
+    const o = this.outcomes.get(id);
+    if (!o || o.recorded) return;
+    if (!o.extractDone && this.activeProviders.has(id)) return;
+    if (o.pendingEmbeds > 0) return;
+    if (o.sniffFailed > 0) {
+      if (!this.params.sniffBackground) this.recordOnce(id, false);
+      else this.releaseIfHeld(id);
+      return;
+    }
+    if (o.extractEmpty && !o.extractRateLimited && !this.params.sniffBackground) {
+      this.recordOnce(id, false);
+      return;
+    }
+    this.releaseIfHeld(id);
   }
 
   /** Ends the race when nothing is left that could still find a stream. */
@@ -174,7 +248,15 @@ export class Race {
     const wanted = wantedLanguage(this.params.language);
     // A provider whose streams keep failing once playing is worth waiting past for a little longer.
     const settled = mains.some(s => isGoodEnough(s, wanted) && !playbackRecord.demoted(s.serverId));
-    this.timers.grace ??= setTimeout(() => this.finishWhenChecked(), settled ? this.limits.earlyExitGraceMs : this.limits.qualityWaitMs);
+    const delay = settled ? this.limits.earlyExitGraceMs : this.limits.qualityWaitMs;
+    const targetAt = Date.now() + delay;
+    if (this.timers.grace) {
+      if (!settled || this.graceSettled || this.checksDeadline > 0 || targetAt >= this.graceEndsAt) return;
+      clearTimeout(this.timers.grace);
+    }
+    this.graceSettled = settled;
+    this.graceEndsAt = targetAt;
+    this.timers.grace = setTimeout(() => this.finishWhenChecked(), delay);
   }
 
   /** Streams found but still being checked are not thrown away by the end of the race. */
@@ -208,10 +290,19 @@ export class Race {
 
   private onSniffed(embed: ExtractedStream, stream: ExtractedStream | null, ms: number): void {
     const { params } = this;
+    const id = embed.serverId ?? 'unknown';
     recordTiming({ phase: 'sniff', ms, serverId: embed.serverId, titleId: params.id, title: params.title, outcome: stream ? 'sniffed' : 'failed' });
-    // A speculative sniff that was refused or cut short says nothing about the provider.
-    if (stream || !params.sniffBackground) this.deps.recordResult(embed.serverId ?? 'unknown', Boolean(stream), Date.now() - this.startedAt);
-    if (stream) this.accept({ ...stream, serverId: embed.serverId, serverName: embed.serverName, resolveMs: Date.now() - this.startedAt });
+    const o = this.outcomeOf(id);
+    if (o.pendingEmbeds > 0) o.pendingEmbeds--;
+    if (stream) {
+      const totalMs = (this.embedExtractMs.get(embed.url) ?? 0) + ms;
+      this.embedExtractMs.delete(embed.url);
+      this.recordOnce(id, true, totalMs);
+      this.accept({ ...stream, serverId: embed.serverId, serverName: embed.serverName, resolveMs: Date.now() - this.startedAt });
+    } else {
+      o.sniffFailed++;
+      this.maybeRecordFailure(id);
+    }
     this.maybeFinish();
   }
 
@@ -220,15 +311,28 @@ export class Race {
     if (!this.canSniff || !provider.embedUrl) return;
     let url: string | null = null;
     try { url = provider.embedUrl(this.params); } catch { /* no fixed page */ }
-    if (!url) return;
+    if (!url || this.plan.blockedEmbeds.has(url)) return;
     const early: ExtractedStream = { url, format: 'hls', isFallbackEmbed: true, serverId: provider.id, serverName: provider.name };
     this.params.onEmbed?.(early);
-    this.sniffs.add(early);
+    if (this.sniffs.add(early)) this.outcomeOf(provider.id).pendingEmbeds++;
   }
 
   private runProvider(provider: StreamExtractor): void {
     const { params } = this;
     const limitMs = manifestOf(provider).costHint === 'multi-hop' ? this.limits.multiHopTimeoutMs : this.limits.providerTimeoutMs;
+    const outcome = this.outcomeOf(provider.id);
+    const isHalfOpen = this.deps.state?.(provider.id) === 'half-open';
+    if (isHalfOpen) {
+      const claimed = this.deps.acquireProbe?.(provider.id) ?? true;
+      if (!claimed && provider.id !== params.preferredServerId) {
+        this.pendingExtract--;
+        this.maybeFinish();
+        return;
+      }
+      if (claimed) outcome.probeHeld = true;
+    } else if (this.deps.acquireProbe?.(provider.id)) {
+      outcome.probeHeld = true;
+    }
     // Each provider gets its own signal, cancelled with the race or when its time is up. Before, a
     // provider past its time was only no longer waited for: it kept walking lanes and pages (and spending
     // host budget other lookups needed) until the whole race ended.
@@ -240,6 +344,7 @@ export class Race {
     let timer: Timer;
     const timeout = new Promise<null>(r => { timer = setTimeout(() => { r(null); own.abort(); }, limitMs); });
     const startedAt = Date.now();
+    let rateLimited = false;
     const call: ExtractParams = { ...params, signal: own.signal };
     // Providers that report every server/lane they found hand all of them over (alternates for the
     // player); the rest give their single best.
@@ -251,6 +356,7 @@ export class Race {
 
     Promise.race([attempt, timeout])
       .catch(err => {
+        if (isRateLimited(err)) rateLimited = true;
         // Thrown, not just "nothing found": a broken provider or site (see isExpectedProviderError).
         if (!own.signal.aborted && !isExpectedProviderError(err)) {
           reportError('provider', err, { provider: provider.id, title: params.title, id: params.id, type: params.type, season: params.season, episode: params.episode, ms: Date.now() - startedAt });
@@ -259,6 +365,7 @@ export class Race {
       })
       .then(result => {
         clearTimeout(timer);
+        if (this.done) return;
         const elapsed = Date.now() - startedAt;
         const streams = (result ?? []).filter(s => s && s.url && s.url.trim().length > 0);
         const directs = streams.filter(s => !s.isFallbackEmbed);
@@ -266,12 +373,16 @@ export class Race {
           phase: 'extract', ms: elapsed, serverId: provider.id, titleId: params.id, title: params.title,
           outcome: streams.length === 0 ? (elapsed >= limitMs - 50 ? 'timeout' : 'none') : directs.length > 0 ? 'direct' : 'embed'
         });
-        if (this.done) return;
-        // An empty answer to a background lookup is often the host limiter refusing a prefetch
-        // ("busy") or a host resting after a 429: it must not open the provider's breaker and make
-        // the user's next Play skip a healthy provider.
-        if (streams.length === 0) { if (!params.sniffBackground) this.deps.recordResult(provider.id, false); return; }
-        if (directs.length > 0) this.deps.recordResult(provider.id, true, elapsed);
+        outcome.extractDone = true;
+        // An empty answer to a background lookup or a rate limit is often the host limiter refusing
+        // a request or resting after a 429: it must not open the provider's breaker.
+        if (streams.length === 0) {
+          outcome.extractEmpty = true;
+          outcome.extractRateLimited = rateLimited;
+          this.maybeRecordFailure(provider.id);
+          return;
+        }
+        if (directs.length > 0) this.recordOnce(provider.id, true, elapsed);
         const ttl = manifestOf(provider).linkTtlMs;
         for (const stream of streams) {
           const tagged: ExtractedStream = {
@@ -285,9 +396,13 @@ export class Race {
           else if (!this.plan.blockedEmbeds.has(tagged.url)) {
             // Neither a success nor a failure until it is sniffed (or cannot be: a prefetch, the web).
             params.onEmbed?.(tagged);
-            if (this.canSniff) this.sniffs.add(tagged);
+            if (this.canSniff && this.sniffs.add(tagged)) {
+              this.embedExtractMs.set(tagged.url, elapsed);
+              this.outcomeOf(tagged.serverId ?? provider.id).pendingEmbeds++;
+            }
           }
         }
+        if (directs.length === 0) this.maybeRecordFailure(provider.id);
       })
       .finally(() => {
         this.ctl.signal.removeEventListener('abort', cancel);

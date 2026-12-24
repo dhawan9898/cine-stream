@@ -72,3 +72,15 @@ test('an answer is never read past what was asked for', () => {
   // Pages and API answers go the usual way.
   assert.equal(readLimit({}, 'text'), undefined);
 });
+
+test('memoKey separates different maxBytes and bare header modes', async () => {
+  const calls = fakeFetch(() => ({ body: 'ok' }));
+  await http.text('https://cdn4.test/m.m3u8', { memoMs: 5000, maxBytes: 100 });
+  await http.text('https://cdn4.test/m.m3u8', { memoMs: 5000, maxBytes: 100 });
+  assert.equal(calls.length, 1);
+  await http.text('https://cdn4.test/m.m3u8', { memoMs: 5000, maxBytes: 200 });
+  assert.equal(calls.length, 2, 'different maxBytes should not collide');
+  await http.text('https://cdn4.test/m.m3u8', { memoMs: 5000, maxBytes: 200, bare: true });
+  assert.equal(calls.length, 3, 'different bare mode should not collide');
+});
+

@@ -13,18 +13,20 @@ const LOW_BATTERY = 0.2;
 
 interface BatteryLike { level: number; charging: boolean; addEventListener: (e: string, cb: () => void) => void }
 let battery: { level: number; charging: boolean } | null = null;
+let initStarted = false;
 
 /** Starts tracking the battery where the platform exposes it. Safe to call more than once. */
 export function initSpeculation(): void {
   if (typeof navigator === 'undefined') return;
   const nav = navigator as Navigator & { getBattery?: () => Promise<BatteryLike> };
-  if (!nav.getBattery || battery) return;
+  if (!nav.getBattery || battery || initStarted) return;
+  initStarted = true;
   nav.getBattery().then(b => {
     const read = () => { battery = { level: b.level, charging: b.charging }; };
     read();
     b.addEventListener('levelchange', read);
     b.addEventListener('chargingchange', read);
-  }).catch(() => undefined);
+  }).catch(() => { initStarted = false; });
 }
 
 export interface SpeculationInputs {

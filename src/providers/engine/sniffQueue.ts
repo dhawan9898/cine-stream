@@ -51,17 +51,25 @@ export class SniffQueue {
   /** Nothing running and nothing more that will run. */
   get settled(): boolean { return this.running === 0 && (this.queue.length === 0 || this.exhausted); }
 
-  /** Queues a page (once per address), in order. Does not start it: call pump(). */
-  add(embed: ExtractedStream): void {
-    if (this.stopped || this.seen.has(embed.url)) return;
+  /** Queues a page (once per address), in order. Does not start it: call pump(). Returns true if queued. */
+  add(embed: ExtractedStream): boolean {
+    if (this.stopped || this.seen.has(embed.url)) return false;
     this.seen.add(embed.url);
     const fav = this.opts.favouriteId;
-    if (fav && embed.serverId === fav) { this.queue.unshift(embed); return; }
+    if (fav && embed.serverId === fav) { this.queue.unshift(embed); return true; }
     // Best provider first; ties keep arrival order, and the favourite stays in front.
     const score = this.opts.expectedMs(embed.serverId ?? '');
     let at = this.queue.length;
     while (at > 0 && this.opts.expectedMs(this.queue[at - 1].serverId ?? '') > score && this.queue[at - 1].serverId !== fav) at--;
     this.queue.splice(at, 0, embed);
+    return true;
+  }
+
+  private clearHedgeTimer(): void {
+    if (this.hedgeTimer !== undefined) {
+      clearTimeout(this.hedgeTimer);
+      this.hedgeTimer = undefined;
+    }
   }
 
   /** Starts as many queued pages as the limits allow now (and schedules a hedged one). */
@@ -74,6 +82,7 @@ export class SniffQueue {
           return;
         }
       }
+      this.clearHedgeTimer();
       const embed = this.queue.shift()!;
       this.running++;
       this.started++;
@@ -87,10 +96,11 @@ export class SniffQueue {
         this.pump();
       });
     }
+    if (this.stopped || this.queue.length === 0 || this.exhausted) this.clearHedgeTimer();
   }
 
   stop(): void {
     this.stopped = true;
-    if (this.hedgeTimer) clearTimeout(this.hedgeTimer);
+    this.clearHedgeTimer();
   }
 }

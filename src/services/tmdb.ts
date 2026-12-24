@@ -303,6 +303,7 @@ async function tmdbFetchOnce<T>(endpoint: string, params: Record<string, string 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     const offlineCopy = await readStale<T>(url);
     if (offlineCopy) return standIn(offlineCopy.value);
+    throw new Error(`TMDB request failed (offline): ${endpoint}`);
   }
   const answer = fromNetwork<T>(url, endpoint);
   // A slow connection: show the copy from an earlier visit instead of waiting out every retry.
@@ -336,6 +337,9 @@ async function tmdbFetchOnce<T>(endpoint: string, params: Record<string, string 
 const onTheWay = new Map<string, Promise<unknown>>();
 
 function fromNetwork<T>(url: string, endpoint: string): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return Promise.reject(new Error(`TMDB request failed (offline): ${endpoint}`));
+  }
   const pending = onTheWay.get(url) as Promise<T> | undefined;
   if (pending) return pending;
   const run = (async () => {

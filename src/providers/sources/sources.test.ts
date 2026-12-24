@@ -66,6 +66,11 @@ test('titles are compared without case, accents, punctuation or a leading articl
   assert.equal(titleSimilarity('Amélie', 'Amelie'), 1);
   assert.equal(titleSimilarity('Fast & Furious', 'Fast and Furious'), 1);
   assert.ok(titleSimilarity('Dune', 'Dune: Part Two') < 0.8);
+  assert.ok(titleSimilarity('John Wick', 'John Wick 2') < 0.8, 'sequel number mismatch penalized');
+  assert.equal(matchConfidence({ siteId: 's2', title: 'John Wick 2', type: 'movie' }, { tmdbId: 1, type: 'movie', title: 'John Wick' }) < 0.8, true);
+  assert.equal(titleSimilarity('X', 'X'), 1);
+  assert.ok(titleSimilarity('X', 'XY') > 0 && titleSimilarity('X', 'XY') < 0.8);
+  assert.equal(titleSimilarity('M', 'N'), 0);
 });
 
 test('a remake (year far off) or the wrong kind is never accepted', () => {
@@ -89,6 +94,25 @@ test('id mapper: searches once, then serves the cached match; a failed search is
   assert.equal(searches, 2, 'two concurrent lookups share one search');
   assert.equal((await mapper.map('s', ref, search))?.siteId, '7');
   assert.equal(searches, 2, 'cached');
+});
+
+test('id mapper: one caller aborting does not poison another concurrent caller sharing the lookup', async () => {
+  const mapper = new IdMapper('t_map_iso', new TtlStore('t_map_iso'));
+  const ref = { tmdbId: 14, type: 'movie' as const, title: 'Inception', year: 2010 };
+  const ctl1 = new AbortController();
+  const ctl2 = new AbortController();
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const search = async () => {
+    await gate;
+    return [{ siteId: '42', title: 'Inception', type: 'movie' as const, year: 2010 }];
+  };
+  const p1 = mapper.map('s', ref, search, ctl1.signal);
+  const p2 = mapper.map('s', ref, search, ctl2.signal);
+  ctl1.abort();
+  assert.equal(await p1, null);
+  release();
+  assert.equal((await p2)?.siteId, '42');
 });
 
 test('id mapper: no confident match is remembered as absent; the original title is tried too', async () => {
@@ -118,13 +142,16 @@ test('id mapper: a search cut short by a cancelled lookup, or one query failing,
   assert.equal(mapper.cached('s', ref), undefined, 'second query failed: nothing remembered');
 });
 
-test('searchMirrors: [] only when a mirror answered; throws when none did or the lookup was cancelled', async () => {
+test('searchMirrors: [] only when a mirror answered; throws when none did or AbortError when cancelled', async () => {
   const hit = [{ siteId: '1', title: 'A', type: 'movie' as const }];
   assert.deepEqual(await searchMirrors(['a', 'b'], async b => (b === 'b' ? hit : [])), hit);
   assert.deepEqual(await searchMirrors(['a', 'b'], async b => { if (b === 'a') throw new Error('down'); return []; }), []);
   await assert.rejects(searchMirrors(['a', 'b'], async () => { throw new Error('down'); }));
   const ctl = new AbortController();
-  await assert.rejects(searchMirrors(['a', 'b'], async () => { ctl.abort(); throw new Error('aborted'); }, ctl.signal));
+  await assert.rejects(
+    searchMirrors(['a', 'b'], async () => { ctl.abort(); throw new Error('aborted'); }, ctl.signal),
+    (e: unknown) => e instanceof Error && e.name === 'AbortError'
+  );
 });
 
 // ---------------------------------------------------------------- Jellyfin

@@ -9,7 +9,7 @@ import type { AudioVariant, ExtractedStream, ExtractParams, SourceManifest } fro
 import { LANGUAGE_NAMES, languagesIn } from '../core/language.ts';
 import { isTheaterPrint } from '../core/printClassifier.ts';
 import { matchConfidence, MIN_CONFIDENCE, normalizeTitle } from './idMapper.ts';
-import { setBounded } from './common.ts';
+import { isPreviewClip, setBounded, unlessAborted } from './common.ts';
 import { traceNote } from '../core/trace.ts';
 
 const SITE = 'https://www.moviezwap.eat';
@@ -23,10 +23,18 @@ export interface ZwapFile { id: string; name: string; size?: string }
 
 // ---- pure (tested) ----------------------------------------------------------------------
 
+const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'out', 'are', 'was', 'not', 'but', 'all', 'one', 'two', 'part', 'vol', 'your', 'our', 'her', 'his', 'its']);
+
 /** The word to search for: the site matches a substring, so one distinctive word finds every language. */
 export function searchWord(title: string): string {
   const words = normalizeTitle(title).split(' ').filter(Boolean);
-  return words.find(w => w.length >= 3) ?? words[0] ?? '';
+  const nonStop = words.filter(w => !STOP_WORDS.has(w));
+  return nonStop.find(w => w.length >= 4)
+    ?? nonStop.find(w => w.length >= 3)
+    ?? nonStop[0]
+    ?? words.find(w => w.length >= 3)
+    ?? words[0]
+    ?? '';
 }
 
 /** Releases on a search page: "Salaar: Cease Fire Part 1 (2023) Telugu [Original HDRip]". */
@@ -84,35 +92,58 @@ export class MoviezwapExtractor extends BaseExtractor {
 
   private releases = new Map<string, Promise<ZwapRelease[]>>();
 
+  applyConfig(override: { mainUrl?: string; mirrors?: string[] }): void {
+    super.applyConfig(override);
+    this.releases.clear();
+  }
+
   private page(url: string, referer: string, signal?: AbortSignal): Promise<string> {
     return this.httpGet(url, { Referer: referer }, { signal, timeoutMs: PAGE_TIMEOUT_MS });
+  }
+
+  private async searchReleases(base: string, word: string, params: ExtractParams): Promise<ZwapRelease[] | null> {
+    const key = `${base}|${word}`;
+    let pending = this.releases.get(key);
+    if (!pending) {
+      pending = this.page(`${base}/search.php?q=${encodeURIComponent(word)}`, `${base}/`, undefined).then(parseSearch);
+      pending.catch(() => { if (this.releases.get(key) === pending) this.releases.delete(key); });
+      setBounded(this.releases, key, pending, RELEASES_MAX);
+    }
+    try {
+      const hits = await unlessAborted(pending, params.signal);
+      return hits ? releasesFor(hits, params) : null;
+    } catch (e) {
+      if (params.signal?.aborted) throw e;
+      traceNote(this.id, `search: ${(e as Error).message}`);
+      return null;
+    }
   }
 
   async extract(params: ExtractParams): Promise<ExtractedStream | null> {
     const { type, signal } = params;
     const title = params.title?.trim();
-    if (type !== 'movie' || !title) return null; // the site's series are season packs, not episodes
+    if (type !== 'movie' || !title || signal?.aborted) return null; // the site's series are season packs, not episodes
     const base = this.mainUrl.replace(/\/+$/, '');
 
-    const word = searchWord(title);
-    const key = `${word}`;
-    let pending = this.releases.get(key);
-    if (!pending) {
-      pending = this.page(`${base}/search.php?q=${encodeURIComponent(word)}`, `${base}/`, signal).then(parseSearch);
-      pending.catch(() => this.releases.delete(key));
-      setBounded(this.releases, key, pending, RELEASES_MAX);
+    const words = [...new Set([title, params.originalTitle].map(t => t?.trim() ? searchWord(t.trim()) : '').filter(Boolean))];
+    let releases: ZwapRelease[] = [];
+    for (const word of words) {
+      if (signal?.aborted) return null;
+      const found = await this.searchReleases(base, word, params);
+      if (found && found.length > 0) { releases = found; break; }
     }
-    const releases = releasesFor(await pending, params);
     if (!releases.length) { traceNote(this.id, 'not on the site'); return null; }
 
     const wanted = params.language ? LANGUAGE_NAMES[params.language] : undefined;
     const ordered = [...releases.filter(r => r.language === wanted), ...releases.filter(r => r.language !== wanted)];
+    let lastErr: string | undefined;
     const links = await Promise.all(ordered.map(r => this.resolve(base, r, signal).catch(e => {
       if (signal?.aborted) throw e;
+      lastErr = (e as Error).message;
       return null;
     })));
-    const firstIdx = links.findIndex(Boolean);
-    if (firstIdx === -1) { traceNote(this.id, 'no file link'); return null; }
+    const firstIdx = links.findIndex(l => l && !isPreviewClip(l.url));
+    if (firstIdx === -1) { traceNote(this.id, lastErr ? `resolve: ${lastErr}` : 'no file link'); return null; }
     const main = ordered[firstIdx];
     const headers = { Referer: `${base}/` };
     const stream: ExtractedStream = {
@@ -121,7 +152,10 @@ export class MoviezwapExtractor extends BaseExtractor {
       serverId: this.id, serverName: this.name
     };
     if (!(await this.probe(stream, signal))) { traceNote(this.id, 'file did not load'); return null; }
-    const audios: AudioVariant[] = ordered.flatMap((r, i) => links[i] ? [{ label: r.language!, language: r.language!, url: links[i]!.url, headers }] : []);
+    const audios: AudioVariant[] = ordered.flatMap((r, i) => {
+      const l = links[i];
+      return l && !isPreviewClip(l.url) ? [{ label: r.language!, language: r.language!, url: l.url, headers }] : [];
+    });
     stream.audios = audios;
     return stream;
   }
@@ -132,7 +166,7 @@ export class MoviezwapExtractor extends BaseExtractor {
     const files = parseFiles(await this.page(pageUrl, `${base}/`, signal));
     for (const file of files.slice(0, 2)) {
       const link = fileLink(await this.page(`${base}/download.php?file=${file.id}`, `${base}/dwload.php?file=${file.id}`, signal));
-      if (link) return { url: link, size: file.size };
+      if (link && !isPreviewClip(link)) return { url: link, size: file.size };
     }
     return null;
   }

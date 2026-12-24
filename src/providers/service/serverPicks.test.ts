@@ -35,3 +35,23 @@ test('an old pick expires', () => {
   assert.equal(serverPickFor(show, 1000), 'movy');
   assert.equal(serverPickFor(show, 61 * 24 * 60 * 60 * 1000), undefined);
 });
+
+test('malformed entries are ignored and expired entries are pruned on write', () => {
+  const now = Date.now();
+  const expiredAt = now - 61 * 24 * 60 * 60 * 1000;
+  mem.set('cinestream_server_picks_v1', JSON.stringify({
+    'tv|1': { serverId: 'valid', at: now },
+    'tv|2': { serverId: 'expired', at: expiredAt },
+    'tv|3': { serverId: 123, at: now },
+    'tv|4': { serverId: 'nan', at: 'nope' },
+    'tv|5': { serverId: '', at: now },
+    'tv|6': null
+  }));
+  assert.equal(serverPickFor({ type: 'tv', id: 1 }, now), 'valid');
+  assert.equal(serverPickFor({ type: 'tv', id: 3 }, now), undefined);
+  assert.equal(serverPickFor({ type: 'tv', id: 4 }, now), undefined);
+  assert.equal(serverPickFor({ type: 'tv', id: 5 }, now), undefined);
+  rememberServerPick({ type: 'tv', id: 7 }, 'fresh', now);
+  const raw = JSON.parse(mem.get('cinestream_server_picks_v1')!) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(raw).sort(), ['tv|1', 'tv|7']);
+});

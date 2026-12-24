@@ -54,3 +54,14 @@ test('walk: failures count as no answer; abort and stop end it', async () => {
   assert.equal(asked, 1);
 });
 
+test('services: rate-limited or network errors do not penalize a healthy service', async () => {
+  const { RivestreamExtractor } = await import('./rivestream.ts');
+  const { HttpError } = await import('../core/http.ts');
+  const ext = new RivestreamExtractor();
+  (ext as unknown as { httpGetJson: () => Promise<unknown> }).httpGetJson = async () => { throw new HttpError(429); };
+  for (let i = 0; i < 12; i++) {
+    await (ext as unknown as { fromService: (s: string, b: string) => Promise<unknown> }).fromService('primetime', 'https://scrapper.rivestream.app/api/provider?id=1');
+  }
+  assert.equal(rankServices(['primetime', 'citadel'])[0], 'primetime');
+});
+

@@ -40,6 +40,8 @@ const collections: Record<string, CollectionSpec> = {
 const db = libraryDb();
 const texts = createTextStore(db, 'cloud-base:');
 
+let applyingSync = false;
+
 export const cloud = createCloudSync({
   app: 'cinestream',
   url: env.VITE_SUPABASE_URL as string | undefined,
@@ -93,7 +95,12 @@ export const cloud = createCloudSync({
     const themeOf = (s: Record<string, unknown>) => (s.preferences as { theme?: unknown } | undefined)?.theme;
     const theme = themeOf(state);
     if (theme !== themeOf(seen) && isTheme(theme)) applyTheme(theme);
-    applySyncedState(rest as Parameters<typeof applySyncedState>[0]);
+    applyingSync = true;
+    try {
+      applySyncedState(rest as Parameters<typeof applySyncedState>[0]);
+    } finally {
+      applyingSync = false;
+    }
     if (typeof enhance === 'string' && !sameCollection(collections.enhance, enhance, seen.enhance)) await writeEnhance(enhance);
     await libraryStored();
     return true;
@@ -105,7 +112,7 @@ let started = false;
 export function startCloudSync(): void {
   if (started || !cloud.getStatus().configured) return;
   started = true;
-  subscribeLibraryChanges(() => cloud.schedule());
+  subscribeLibraryChanges(() => { if (!applyingSync) cloud.schedule(); });
   // On Android the page always counts as visible (KeepAliveWebView): the app sends its own event when
   // it comes back to the front, also after the player closes.
   window.addEventListener('streamkit:resume', () => void cloud.syncNow());

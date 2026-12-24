@@ -53,9 +53,13 @@ let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openDb(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise(resolve => {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  const p = new Promise<IDBDatabase | null>(resolve => {
+    const fail = () => {
+      if (dbPromise === p) dbPromise = null;
+      resolve(null);
+    };
     try {
-      if (typeof indexedDB === 'undefined') return resolve(null);
       const request = indexedDB.open(DB_NAME, 1);
       request.onupgradeneeded = () => {
         const db = request.result;
@@ -63,23 +67,29 @@ function openDb(): Promise<IDBDatabase | null> {
       };
       request.onsuccess = () => {
         const db = request.result;
-        db.onversionchange = () => { db.close(); dbPromise = null; };
+        db.onversionchange = () => { db.close(); if (dbPromise === p) dbPromise = null; };
+        db.onclose = () => { if (dbPromise === p) dbPromise = null; };
         resolve(db);
       };
-      request.onerror = () => resolve(null);
-      request.onblocked = () => resolve(null);
+      request.onerror = fail;
+      request.onblocked = fail;
     } catch {
-      resolve(null);
+      fail();
     }
   });
-  return dbPromise;
+  dbPromise = p;
+  void p.then(db => { if (!db && dbPromise === p) dbPromise = null; });
+  return p;
 }
 
 async function removeFromDb(keys: string[]): Promise<void> {
   const db = await openDb();
   if (!db || keys.length === 0) return;
   try {
-    const store = db.transaction(STORE, 'readwrite').objectStore(STORE);
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.onerror = () => console.warn('[streamStore] delete failed:', tx.error);
+    tx.onabort = () => console.warn('[streamStore] delete aborted:', tx.error);
+    const store = tx.objectStore(STORE);
     keys.forEach(k => store.delete(k));
   } catch { /* storage unavailable */ }
 }
@@ -101,7 +111,23 @@ export function enforceStreamCap(max = MAX_STREAM_RECORDS, batch = EVICT_BATCH):
 async function persist(record: StreamRecord<{ url: string }>): Promise<void> {
   const db = await openDb();
   if (!db) return;
-  try { db.transaction(STORE, 'readwrite').objectStore(STORE).put(record); } catch { /* storage unavailable */ }
+  try {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.onerror = () => console.warn('[streamStore] persist failed:', tx.error);
+    tx.onabort = () => console.warn('[streamStore] persist aborted:', tx.error);
+    tx.objectStore(STORE).put(record);
+  } catch { /* storage unavailable */ }
+}
+
+function isValidRecord(r: unknown): r is StreamRecord<{ url: string }> {
+  if (!r || typeof r !== 'object') return false;
+  const rec = r as Record<string, unknown>;
+  if (typeof rec.key !== 'string') return false;
+  if (!rec.value || typeof rec.value !== 'object' || Array.isArray(rec.value)) return false;
+  if (typeof (rec.value as Record<string, unknown>).url !== 'string') return false;
+  if (rec.embeds !== undefined && !Array.isArray(rec.embeds)) return false;
+  if (rec.links !== undefined && !Array.isArray(rec.links)) return false;
+  return true;
 }
 
 async function hydrate(): Promise<void> {
@@ -111,9 +137,17 @@ async function hydrate(): Promise<void> {
     try {
       const req = db.transaction(STORE, 'readonly').objectStore(STORE).getAll();
       req.onsuccess = () => {
-        for (const r of (req.result as StreamRecord<{ url: string }>[]) ?? []) {
+        for (const raw of (req.result as unknown[]) ?? []) {
           // Anything saved while loading (a lookup that finished first) is newer.
-          if (r && typeof r.key === 'string' && !records.has(r.key)) records.set(r.key, r);
+          if (!isValidRecord(raw) || records.has(raw.key)) continue;
+          const embeds = Array.isArray(raw.embeds) ? raw.embeds : [];
+          const links = Array.isArray(raw.links)
+            ? raw.links.filter(l => l && typeof l === 'object' && l.stream && typeof l.stream === 'object' && typeof l.stream.url === 'string')
+            : undefined;
+          const checkedAt = typeof raw.checkedAt === 'number' && Number.isFinite(raw.checkedAt) ? raw.checkedAt : 0;
+          const savedAt = typeof raw.savedAt === 'number' && Number.isFinite(raw.savedAt) ? raw.savedAt : checkedAt;
+          const status: LinkStatus = raw.status === 'alive' || raw.status === 'dead' || raw.status === 'unknown' ? raw.status : 'unknown';
+          records.set(raw.key, { ...raw, embeds, links, checkedAt, savedAt, status });
         }
         enforceStreamCap();
         resolve();
@@ -199,14 +233,16 @@ export function markLinkChecked(key: string, url: string, alive: boolean | undef
   const r = records.get(key);
   if (!r) return;
   const now = Date.now();
+  const nextStatus = (current: LinkStatus): LinkStatus =>
+    current === 'dead' || alive === false ? 'dead' : alive === true ? 'alive' : current;
   const links = r.links?.map(l => l.stream.url !== url ? l : {
-    ...l, checkedAt: now, status: alive === undefined ? l.status : alive ? ('alive' as const) : ('dead' as const)
+    ...l, checkedAt: now, status: nextStatus(l.status)
   });
   const isValue = r.value.url === url;
   const next: StreamRecord<{ url: string }> = {
     ...r,
     links,
-    ...(isValue ? { checkedAt: now, status: alive === undefined ? r.status : alive ? 'alive' as const : 'dead' as const } : {})
+    ...(isValue ? { checkedAt: now, status: nextStatus(r.status) } : {})
   };
   records.set(r.key, next);
   void persist(next);

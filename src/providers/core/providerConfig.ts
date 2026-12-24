@@ -48,14 +48,26 @@ export interface ResolverOverride {
   endpoints?: string[];
 }
 
+export interface StremioAddonSpec {
+  id: string;
+  name: string;
+  /** Full https URL to the addon's manifest.json (or its base URL). */
+  manifestUrl: string;
+  /** Optional request headers (e.g. token for a self-hosted addon). */
+  headers?: Record<string, string>;
+  /** Optional language codes this addon specializes in (e.g. ['te', 'ta', 'hi', 'ko']). */
+  languages?: string[];
+}
+
 export interface ProviderConfig {
   version: number;
   providers: Record<string, ProviderOverride>;
   apiProviders: ApiProviderSpec[];
+  stremioAddons?: StremioAddonSpec[];
   resolvers?: Record<string, ResolverOverride>;
 }
 
-export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = { version: 0, providers: {}, apiProviders: [], resolvers: {} };
+export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = { version: 0, providers: {}, apiProviders: [], stremioAddons: [], resolvers: {} };
 
 const STORAGE_KEY = 'cinestream_provider_config_v1';
 const REFRESH_MS = 6 * 60 * 60 * 1000;
@@ -63,6 +75,7 @@ const FETCH_TIMEOUT_MS = 3000;
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_MIRRORS = 6;
 const MAX_API_PROVIDERS = 10;
+const MAX_STREMIO_ADDONS = 10;
 
 /** https URL without credentials, or undefined. */
 export function safeUrl(value: unknown, allowTemplate = false): string | undefined {
@@ -122,6 +135,22 @@ export function parseProviderConfig(raw: unknown): ProviderConfig | null {
       });
     }
   }
+  const stremioAddons: StremioAddonSpec[] = [];
+  if (Array.isArray(raw.stremioAddons)) {
+    for (const a of raw.stremioAddons.slice(0, MAX_STREMIO_ADDONS)) {
+      if (!isRecord(a) || typeof a.id !== 'string' || !ID_RE.test(a.id) || typeof a.name !== 'string' || a.name.length > 60) continue;
+      const manifestUrl = safeUrl(a.manifestUrl);
+      if (!manifestUrl) continue;
+      const languages = Array.isArray(a.languages)
+        ? a.languages.filter((l): l is string => typeof l === 'string' && /^[a-z]{2}$/.test(l)).slice(0, 12)
+        : undefined;
+      stremioAddons.push({
+        id: a.id, name: a.name, manifestUrl,
+        headers: cleanHeaders(a.headers),
+        languages: languages?.length ? languages : undefined
+      });
+    }
+  }
   const resolvers: Record<string, ResolverOverride> = {};
   if (isRecord(raw.resolvers)) {
     for (const [id, v] of Object.entries(raw.resolvers)) {
@@ -135,7 +164,7 @@ export function parseProviderConfig(raw: unknown): ProviderConfig | null {
       resolvers[id] = o;
     }
   }
-  return { version: raw.version, providers, apiProviders, resolvers };
+  return { version: raw.version, providers, apiProviders, stremioAddons, resolvers };
 }
 
 // ---- state ----------------------------------------------------------------------------
@@ -147,7 +176,10 @@ function loadSaved(): { config: ProviderConfig; fetchedAt: number } | null {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
     const config = saved ? parseProviderConfig(saved.config) : null;
-    return config ? { config, fetchedAt: Number(saved.fetchedAt) || 0 } : null;
+    if (!config) return null;
+    const rawFetchedAt = Number(saved.fetchedAt) || 0;
+    const fetchedAt = rawFetchedAt > Date.now() ? 0 : rawFetchedAt;
+    return { config, fetchedAt };
   } catch {
     return null;
   }
@@ -181,7 +213,10 @@ export async function loadProviderConfig(url: string | undefined = configUrl(), 
   if (saved) apply(saved.config);
   const endpoint = safeUrl(url);
   if (!endpoint) return;
-  if (saved && Date.now() - saved.fetchedAt < REFRESH_MS) return;
+  if (saved) {
+    const age = Date.now() - saved.fetchedAt;
+    if (age >= 0 && age < REFRESH_MS) return;
+  }
   try {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS);

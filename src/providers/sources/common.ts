@@ -9,7 +9,7 @@ import type { ExtractParams, ExtractorSubtitle, QualityVariant, StreamFormat } f
  * title; playing one cuts the film off after a few minutes, so they are never used.
  */
 export function isPreviewClip(url: string): boolean {
-  return /preview|_trailer|trailer\.m3u8/i.test(url);
+  return /(?:^|[^a-z0-9])(?:previews?|trailers?|teasers?|samples?)(?:[^a-z0-9]|$)/i.test(url);
 }
 
 /** The path most TMDB-keyed APIs and player pages use: `movie/<id>` or `tv/<id>/<season>/<episode>`. */
@@ -81,7 +81,7 @@ export function hedgedWalk<I, T>(items: I[], run: (item: I) => Promise<T | null>
     const onAbort = () => finish(null);
     opts.signal?.addEventListener('abort', onAbort, { once: true });
     const launch = () => {
-      if (timer) clearTimeout(timer);
+      if (timer) { clearTimeout(timer); timer = undefined; }
       if (settled) return;
       if (opts.signal?.aborted || opts.stop?.() || next >= items.length) {
         if (running === 0 || opts.signal?.aborted || opts.stop?.()) finish(null);
@@ -101,7 +101,7 @@ export function hedgedWalk<I, T>(items: I[], run: (item: I) => Promise<T | null>
           else if (running === 0 && next >= items.length) finish(null);
         });
       }
-      timer = setTimeout(launch, opts.hedgeMs);
+      if (next < items.length) timer = setTimeout(launch, opts.hedgeMs);
     };
     if (opts.signal?.aborted) return finish(null);
     launch();
@@ -112,16 +112,19 @@ export function formatOf(url: string, hint?: string): StreamFormat {
   const h = (hint ?? '').toLowerCase();
   const u = url.toLowerCase();
   if (h === 'dash' || /\.mpd(?:[?#]|$)/.test(u)) return 'dash';
-  if (h === 'hls' || /\.m3u8(?:[?#]|$)/.test(u) || u.includes('type=hls')) return 'hls';
-  if (h === 'mp4' || h === 'file' || /\.mp4(?:[?#]|$)/.test(u)) return 'mp4';
+  if (h === 'hls' || h === 'm3u8' || /\.m3u8(?:[?#]|$)/.test(u) || u.includes('type=hls')) return 'hls';
+  if (h === 'mp4' || h === 'file' || h === 'mkv' || h === 'webm' || /\.(?:mp4|mkv|webm)(?:[?#]|$)/.test(u)) return 'mp4';
   return 'hls';
 }
 
 export function toSubtitles(list: { url?: string; file?: string; lang?: string; language?: string; label?: string }[] | undefined): ExtractorSubtitle[] {
   const out: ExtractorSubtitle[] = [];
+  const seen = new Set<string>();
   for (const s of list ?? []) {
-    const url = s.url || s.file;
-    if (!url || !/^https?:/.test(url)) continue;
+    let url = (s.url || s.file || '').trim();
+    if (url.startsWith('//')) url = `https:${url}`;
+    if (!url || !/^https?:/i.test(url) || seen.has(url)) continue;
+    seen.add(url);
     const lang = s.lang || s.language || 'und';
     out.push({ url, lang, label: s.label || (lang === 'und' ? 'Subtitle' : lang) });
   }

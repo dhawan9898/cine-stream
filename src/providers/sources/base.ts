@@ -1,12 +1,22 @@
 // base.ts - What every site source shares: the HTTP helpers, the playability probe and the generic
 // page walker (resolveFromPage) for sites whose player pages carry the stream address in their markup.
 import type { StreamExtractor, ExtractedStream, ExtractParams, ExtractorSubtitle, SourceManifest, StreamFormat } from '../core/types.ts';
-import { BROWSER_UA, http, PLAYLIST_MAX_BYTES, type RequestOptions } from '../core/http.ts';
+import { BROWSER_UA, HttpError, http, PLAYLIST_MAX_BYTES, type RequestOptions } from '../core/http.ts';
 import { PLAYLIST_MEMO_MS } from '../core/streamCheck.ts';
 import { discover, pickBest, type FoundStream } from '../core/streamDiscovery.ts';
 import { isPreviewClip } from './common.ts';
 
 const PROBE_TIMEOUT_MS = 3500;
+
+function withHeader(headers: Record<string, string> | undefined, name: string, value: string): Record<string, string> {
+  const lower = name.toLowerCase();
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers ?? {})) {
+    if (k.toLowerCase() !== lower) out[k] = v;
+  }
+  out[name] = value;
+  return out;
+}
 
 /**
  * Do these first bytes of an HLS segment look like video the player can read? MPEG-TS (sync bytes every
@@ -45,7 +55,10 @@ export abstract class BaseExtractor implements StreamExtractor {
 
   /** Applies a provider override from the remote config (a new host, mirror list). */
   applyConfig(override: { mainUrl?: string; mirrors?: string[] }): void {
-    if (override.mainUrl) this.mainUrl = override.mainUrl;
+    if (override.mainUrl) {
+      const clean = override.mainUrl.replace(/\/+$/, '');
+      if (clean) this.mainUrl = clean;
+    }
   }
 
   protected defaultUserAgent = BROWSER_UA;
@@ -61,7 +74,9 @@ export abstract class BaseExtractor implements StreamExtractor {
    * throws a short error that names the host, instead of a bare SyntaxError from deep in the parser.
    */
   protected async httpGetJson<T>(url: string, headers: Record<string, string> = {}, options: Omit<RequestOptions, 'headers'> = {}): Promise<T> {
-    const body = await this.httpGet(url, headers, options);
+    const hasAccept = Object.keys(headers).some(k => k.toLowerCase() === 'accept');
+    const reqHeaders = hasAccept ? headers : { Accept: 'application/json', ...headers };
+    const body = await this.httpGet(url, reqHeaders, options);
     try {
       return JSON.parse(body) as T;
     } catch {
@@ -96,11 +111,12 @@ export abstract class BaseExtractor implements StreamExtractor {
     if (isPreviewClip(stream.url)) return false;
     try {
       if (stream.format === 'mp4') {
-        await this.httpGet(stream.url, { ...stream.headers, Range: 'bytes=0-1' }, { signal, timeoutMs: PROBE_TIMEOUT_MS });
+        await this.httpGet(stream.url, withHeader(stream.headers, 'Range', 'bytes=0-1'), { signal, timeoutMs: PROBE_TIMEOUT_MS });
         return true;
       }
       // Memoised: the registry reads this same playlist next (length, quality, languages).
-      const body = await this.httpGet(stream.url, { ...stream.headers, Accept: '*/*' }, { signal, timeoutMs: PROBE_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS, maxBytes: PLAYLIST_MAX_BYTES });
+      const playlistHeaders = withHeader(stream.headers, 'Accept', '*/*');
+      const body = await this.httpGet(stream.url, playlistHeaders, { signal, timeoutMs: PROBE_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS, maxBytes: PLAYLIST_MAX_BYTES });
       if (stream.format === 'dash') return body.includes('<MPD');
       if (!body.trimStart().startsWith('#EXTM3U')) return false;
       if (!deep) return true;
@@ -114,15 +130,16 @@ export abstract class BaseExtractor implements StreamExtractor {
         const variant = lines.slice(at + 1).find(l => l && !l.startsWith('#'));
         if (!variant) return false;
         mediaUrl = new URL(variant, stream.url).toString();
-        media = await this.httpGet(mediaUrl, { ...stream.headers, Accept: '*/*' }, { signal, timeoutMs: PROBE_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS, maxBytes: PLAYLIST_MAX_BYTES });
+        media = await this.httpGet(mediaUrl, playlistHeaders, { signal, timeoutMs: PROBE_TIMEOUT_MS, memoMs: PLAYLIST_MEMO_MS, maxBytes: PLAYLIST_MAX_BYTES });
         if (!media.trimStart().startsWith('#EXTM3U')) return false;
       }
       const mediaLines = media.split('\n').map(l => l.trim());
       const info = mediaLines.findIndex(l => l.startsWith('#EXTINF'));
       const segment = info >= 0 ? mediaLines.slice(info + 1).find(l => l && !l.startsWith('#')) : undefined;
       if (!segment) return false;
-      const bytes = await this.httpGetBytes(new URL(segment, mediaUrl).toString(), { ...stream.headers, Range: 'bytes=0-2047' }, { signal, timeoutMs: PROBE_TIMEOUT_MS });
-      return looksLikeMediaSegment(bytes);
+      const encrypted = mediaLines.some(l => /^#EXT-X-KEY:/i.test(l) && /METHOD=(?:AES-128|SAMPLE-AES)\b/i.test(l));
+      const bytes = await this.httpGetBytes(new URL(segment, mediaUrl).toString(), withHeader(stream.headers, 'Range', 'bytes=0-2047'), { signal, timeoutMs: PROBE_TIMEOUT_MS });
+      return encrypted ? bytes.length > 0 : looksLikeMediaSegment(bytes);
     } catch {
       return false;
     }
@@ -137,43 +154,59 @@ export abstract class BaseExtractor implements StreamExtractor {
     const maxPages = opts.maxPages ?? 4;
     const visited = new Set<string>();
     const subtitles = new Map<string, ExtractorSubtitle>();
-    let queue: Array<{ url: string; referer: string }> = [{ url: startUrl, referer: opts.referer ?? this.mainUrl + '/' }];
+    let fallbackOrigin = '';
+    try { fallbackOrigin = new URL(this.mainUrl || startUrl).origin; } catch { /* empty */ }
+    const startReferer = opts.referer ?? (fallbackOrigin ? `${fallbackOrigin}/` : startUrl);
+    let queue: Array<{ url: string; referer: string }> = [{ url: startUrl, referer: startReferer }];
     const found: Array<FoundStream & { pageUrl: string }> = [];
 
     for (let depth = 0; depth <= maxDepth && queue.length > 0 && visited.size < maxPages; depth++) {
       if (opts.signal?.aborted) break;
       const next: Array<{ url: string; referer: string }> = [];
+      const seenNext = new Set<string>();
       const batch = queue.filter(page => !visited.has(page.url)).slice(0, maxPages - visited.size);
       batch.forEach(page => visited.add(page.url));
+      let startChallenge = false;
       const bodies = await Promise.all(batch.map(async page => {
         try {
           return { page, body: await this.httpGet(page.url, { Referer: page.referer, Accept: '*/*' }, { signal: opts.signal, timeoutMs: opts.timeoutMs }) };
-        } catch {
+        } catch (e) {
+          if (depth === 0 && page.url === startUrl && e instanceof HttpError && e.edgeChallenge && !opts.signal?.aborted) {
+            startChallenge = true;
+          }
           return null;
         }
       }));
+      if (startChallenge) return this.embed(startUrl);
       for (const item of bodies) {
         if (!item) continue;
         const result = discover(item.body, item.page.url);
-        result.streams.forEach(s => found.push({ ...s, pageUrl: item.page.url }));
+        result.streams.forEach(s => { if (!isPreviewClip(s.url)) found.push({ ...s, pageUrl: item.page.url }); });
         result.subtitles.forEach(s => subtitles.set(s.url, s));
-        result.pages.forEach(p => { if (!visited.has(p)) next.push({ url: p, referer: item.page.url }); });
+        result.pages.forEach(p => {
+          if (!visited.has(p) && !seenNext.has(p)) {
+            seenNext.add(p);
+            next.push({ url: p, referer: item.page.url });
+          }
+        });
       }
       if (found.length > 0) break;
       queue = next;
     }
 
-    const best = pickBest(found);
+    const best = pickBest(found.filter(s => !isPreviewClip(s.url)));
     if (!best) return null;
     const pageObj = found.find(f => f.url === best.url);
-    const origin = pageObj ? new URL(pageObj.pageUrl).origin : new URL(this.mainUrl).origin;
+    let origin = fallbackOrigin;
+    if (pageObj) {
+      try { origin = new URL(pageObj.pageUrl).origin; } catch { /* keep fallbackOrigin */ }
+    }
     return {
       url: best.url,
       format: best.format,
       quality: best.quality,
       headers: {
-        Referer: origin + '/',
-        Origin: origin,
+        ...(origin ? { Referer: origin + '/', Origin: origin } : {}),
         'User-Agent': this.defaultUserAgent
       },
       subtitles: [...subtitles.values()],

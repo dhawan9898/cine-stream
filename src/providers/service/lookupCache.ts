@@ -43,11 +43,20 @@ export class LookupCache<T extends object> {
   }
 
   has(key: string): boolean {
-    return this.entries.has(key);
+    return this.get(key) !== undefined;
   }
 
   delete(key: string): void {
     this.entries.delete(key);
+  }
+
+  /** Removes every entry whose key starts with `prefix`, aborting unshared in-flight ones. */
+  deleteByPrefix(prefix: string): void {
+    for (const [k, e] of this.entries) {
+      if (!k.startsWith(prefix)) continue;
+      this.entries.delete(k);
+      if (!e.settled && !e.pinned && e.holders <= 0) e.ctl.abort();
+    }
   }
 
   /** Forgets every settled lookup (running ones keep their callers). */
@@ -56,6 +65,8 @@ export class LookupCache<T extends object> {
   }
 
   start(key: string, flags: LookupFlags, run: (signal: AbortSignal) => Promise<T>): LookupEntry<T> {
+    const prev = this.entries.get(key);
+    if (prev && !prev.settled && !prev.pinned && prev.holders <= 0) prev.ctl.abort();
     const ctl = new AbortController();
     const entry: LookupEntry<T> = { at: Date.now(), ...flags, ctl, holders: 0, pinned: false, settled: false, promise: run(ctl.signal) };
     entry.promise.then(
@@ -76,11 +87,15 @@ export class LookupCache<T extends object> {
     if (signal.aborted) return Promise.reject(abortError());
     entry.holders++;
     let released = false;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const release = () => { if (!released) { released = true; entry.holders--; } };
+    const clearGrace = () => { if (graceTimer !== undefined) { clearTimeout(graceTimer); graceTimer = undefined; } };
     return new Promise<T>((resolve, reject) => {
       const onAbort = () => {
         reject(abortError());
-        setTimeout(() => {
+        if (entry.settled) { release(); return; }
+        graceTimer = setTimeout(() => {
+          graceTimer = undefined;
           release();
           if (entry.holders <= 0 && !entry.pinned && !entry.settled) {
             entry.ctl.abort();
@@ -90,8 +105,8 @@ export class LookupCache<T extends object> {
       };
       signal.addEventListener('abort', onAbort, { once: true });
       entry.promise.then(
-        v => { signal.removeEventListener('abort', onAbort); release(); resolve({ ...v }); },
-        e => { signal.removeEventListener('abort', onAbort); release(); reject(e); }
+        v => { signal.removeEventListener('abort', onAbort); clearGrace(); release(); resolve({ ...v }); },
+        e => { signal.removeEventListener('abort', onAbort); clearGrace(); release(); reject(e); }
       );
     });
   }

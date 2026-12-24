@@ -51,3 +51,35 @@ test('summary splits a sniff into WebView ready, page load and stream request', 
   assert.equal(v.page.median, 900);
   assert.equal(v.stream.median, 1800);
 });
+
+test('clearTimings cancels a pending save timer', () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const cleared: unknown[] = [];
+  let savedCallback: (() => void) | undefined;
+  const fakeHandle = { id: 1 } as unknown as ReturnType<typeof setTimeout>;
+  globalThis.setTimeout = ((cb: () => void) => { savedCallback = cb; return fakeHandle; }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: unknown) => { cleared.push(id); }) as typeof clearTimeout;
+  try {
+    recordTiming({ phase: 'extract', ms: 100, serverId: 'a', outcome: 'direct' });
+    assert.ok(savedCallback);
+    clearTimings();
+    assert.deepEqual(cleared, [fakeHandle]);
+    assert.equal(mem.get('cinestream_stream_timings_v1'), undefined);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+  }
+});
+
+test('load filters out non-finite ms values', async () => {
+  mem.set('cinestream_stream_timings_v1', JSON.stringify([
+    { at: 1, phase: 'extract', ms: 250, outcome: 'direct' },
+    { at: 2, phase: 'extract', ms: null, outcome: 'direct' },
+    { at: 3, phase: 'extract', ms: 'bad', outcome: 'direct' },
+    { at: 4, phase: 'extract', ms: true, outcome: 'direct' },
+    { at: 5, phase: 'extract', outcome: 'direct' }
+  ]));
+  const freshMod = await import('./timings.ts?nonfinite=1') as typeof import('./timings.ts');
+  assert.deepEqual(freshMod.getTimings().map(e => e.ms), [250]);
+});

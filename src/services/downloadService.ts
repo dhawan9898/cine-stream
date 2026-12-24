@@ -11,7 +11,7 @@ import { DownloadsPlugin } from '../plugins/downloadsPlugin.ts';
 import type { MediaItem, MediaType } from './tmdb.ts';
 import { chooseStartAudio, subtitlesForPlayer } from './playbackPrefs.ts';
 import { getUserPreferences } from './historyService.ts';
-import { cacheRead, cacheWrite, idbDelete, idbGetAll, idbPut } from './offlineStore.ts';
+import { idbDelete, idbGetAll, idbPut, posterDelete, posterGet, posterPut } from './offlineStore.ts';
 import { forgetStream, resolveStream } from '../providers/index.ts';
 import { fetchTimed } from 'streamkit/core/http.ts';
 import { createDownloadQueue, type DownloadSettings, type DownloadState, type QueueRecord } from 'streamkit/core/downloadQueue.ts';
@@ -80,7 +80,7 @@ const queue = createDownloadQueue<DownloadRecord>({
   removed: async (rec, rest) => {
     // The poster is only needed while something of the title is stored.
     if (!rest.some(r => r.media.id === rec.media.id && r.media.mediaType === rec.media.mediaType)) {
-      await idbDelete('cache', `poster:${rec.media.mediaType}:${rec.media.id}`);
+      await posterDelete(`poster:${rec.media.mediaType}:${rec.media.id}`);
     }
   }
 });
@@ -119,7 +119,7 @@ const trimMedia = (m: DownloadedMedia): DownloadedMedia => ({
 // Cover art is kept as a data URL so the Downloads list still shows it offline.
 async function savePoster(media: DownloadedMedia): Promise<void> {
   const key = `poster:${media.mediaType}:${media.id}`;
-  if (!media.poster || await cacheRead(key)) return;
+  if (!media.poster || await posterGet(key)) return;
   try {
     // Timed: a stalled image server must not hold the download's last step open.
     const res = await fetchTimed(media.poster, undefined, 10_000);
@@ -132,14 +132,14 @@ async function savePoster(media: DownloadedMedia): Promise<void> {
       reader.onerror = () => reject(reader.error);
       reader.readAsDataURL(blob);
     });
-    await cacheWrite(key, dataUrl);
+    await posterPut(key, dataUrl);
   } catch {
     // Best effort: the list falls back to the remote URL.
   }
 }
 
 export async function getOfflinePoster(type: MediaType, mediaId: number): Promise<string | null> {
-  return (await cacheRead<string>(`poster:${type}:${mediaId}`))?.value ?? null;
+  return posterGet(`poster:${type}:${mediaId}`);
 }
 
 const newRecord = (media: DownloadedMedia, season?: number, episode?: number, episodeName?: string): DownloadRecord => ({

@@ -60,11 +60,15 @@ let flushing = false;
 let retryDelay = RETRY_MIN_MS;
 const sessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+const KEEPALIVE_MAX_ENTRIES = 5;
+const KEEPALIVE_MAX_BYTES = 48_000;
+let handlersInstalled = false;
+
 const QUEUE_KEY = () => `${config?.app ?? 'app'}_error_queue`;
 
 /** Removes query strings and fragments from every URL in a text (keys and tokens live there). */
 export function scrubUrls(text: string): string {
-  return text.replace(/(https?:\/\/[^\s?#"'<>]+)[?#][^\s"'<>]*/gi, '$1');
+  return text.replace(/(https?:\/\/[^\s?#"'<>]+|(?:^|[\s"'`(:=[])\/[^\s?#"'<>]*)[?#][^\s"'<>)\]]*/gi, '$1');
 }
 
 // What names the title in the details callers pass along.
@@ -132,7 +136,7 @@ function persist(): void {
 }
 
 function scheduleFlush(delay = FLUSH_DELAY_MS): void {
-  if (!config || flushTimer) return;
+  if (!config || flushing || flushTimer) return;
   flushTimer = setTimeout(() => { flushTimer = null; void flush(); }, delay);
 }
 
@@ -158,9 +162,25 @@ export async function flush(keepalive = false): Promise<void> {
   const base = (c.url ?? '').replace(/\/+$/, '');
   if (!/^https:\/\//.test(base) || (c.anonKey ?? '').length < 20) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  let batch: Report[];
+  if (keepalive) {
+    batch = [];
+    let bytes = 2; // []
+    const enc = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+    for (const item of queue.slice(0, KEEPALIVE_MAX_ENTRIES)) {
+      const serialized = JSON.stringify(item);
+      const itemBytes = (enc ? enc.encode(serialized).byteLength : serialized.length) + (batch.length > 0 ? 1 : 0);
+      if (bytes + itemBytes >= KEEPALIVE_MAX_BYTES) break;
+      batch.push(item);
+      bytes += itemBytes;
+    }
+    if (batch.length === 0) return;
+  } else {
+    batch = queue.slice(0, 25);
+  }
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
   flushing = true;
   let sent = false;
-  const batch = queue.slice(0, 25);
   try {
     const ctl = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -178,10 +198,11 @@ export async function flush(keepalive = false): Promise<void> {
       signal: ctl.signal,
       keepalive
     })]).finally(() => clearTimeout(timer));
-    // Sent, or refused for good (a 4xx other than 401): either way they leave the queue,
+    // Sent, or refused for good (a 4xx other than 401/408/429): either way they leave the queue,
     // so one bad report cannot block the rest forever.
-    if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 401)) {
-      queue = queue.slice(batch.length);
+    if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 408 && res.status !== 429)) {
+      const sentSet = new Set(batch);
+      queue = queue.filter(r => !sentSet.has(r));
       persist();
       sent = true;
     }
@@ -191,7 +212,7 @@ export async function flush(keepalive = false): Promise<void> {
     flushing = false;
     // Asks less and less often while the server is away.
     retryDelay = sent ? RETRY_MIN_MS : Math.min(retryDelay * 2, RETRY_MAX_MS);
-    if (queue.length) scheduleFlush(retryDelay);
+    if (queue.length) scheduleFlush(sent ? 250 : retryDelay);
   }
 }
 
@@ -203,10 +224,10 @@ export function reportError(kind: ErrorKind, error: unknown, context?: Record<st
   try {
     const { message: raw, stack } = describe(error);
     const message = clip(scrubUrls(raw || 'Unknown error'), 2000);
-    rememberProblem(kind, message);
-    if (!config || !errorReportsOn()) return;
     const titles = [context?.title, context?.name].filter((t): t is string => typeof t === 'string');
     const sent = anonymous(message, titles);
+    rememberProblem(kind, sent);
+    if (!config || !errorReportsOn()) return;
     const fingerprint = fingerprintOf(kind, sent, stack);
     const earlier = seen.get(fingerprint);
     if (earlier) {
@@ -294,7 +315,8 @@ export function configureErrorReporter(next: ErrorReporterConfig): void {
 
 /** Catches what nothing else catches: uncaught errors and unhandled promise rejections. */
 export function installGlobalErrorHandlers(): void {
-  if (typeof window === 'undefined') return;
+  if (handlersInstalled || typeof window === 'undefined') return;
+  handlersInstalled = true;
   window.addEventListener('error', e => {
     // A resource that failed to load (an <img>) is not a script error.
     if (!(e instanceof ErrorEvent)) return;
@@ -306,9 +328,11 @@ export function installGlobalErrorHandlers(): void {
     if (reason instanceof Error && reason.name === 'AbortError') return;
     reportError('error', reason, { unhandledRejection: true });
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') void flush(true);
-  });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') void flush(true);
+    });
+  }
 }
 
 /** For tests. */
@@ -320,4 +344,6 @@ export function _resetErrorReporterForTests(): void {
   if (flushTimer) clearTimeout(flushTimer);
   flushTimer = null;
   flushing = false;
+  retryDelay = RETRY_MIN_MS;
+  handlersInstalled = false;
 }
