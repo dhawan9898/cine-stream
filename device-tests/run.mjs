@@ -1655,6 +1655,142 @@ async function releaseChecks() {
     });
   }
 
+  // Both versions from a clean install: how soon Home shows posters and how many of its rows fill.
+  await step('home.3', 'Home and its rows fill from a cold start, no worse than the published version', async () => {
+    const measure = async (file, label) => {
+      adb(['uninstall', PKG]);
+      adb(['install', file]);
+      const t = Date.now();
+      await start();
+      await dismissFirstRun();
+      await waitForHome();
+      const first = Math.round((Date.now() - t) / 1000);
+      const titles = new Set();
+      let loaded = 0;
+      for (let i = 0; i < 14; i++) {
+        const seen = await page.eval(`({ titles: [...document.querySelectorAll('${activePane} h2, ${activePane} h3')].map(h => h.innerText.trim()).filter(Boolean),
+          images: [...document.querySelectorAll('${activePane} img')].filter(x => x.complete && x.naturalWidth > 1).length })`);
+        seen.titles.forEach(x => titles.add(x));
+        loaded = Math.max(loaded, seen.images);
+        sh('input swipe 540 1800 540 700 500');
+        await sleep(2500);
+      }
+      shot(`home-end-${label}`);
+      return { first, rows: titles.size, loaded, text: `posters after ${first} s, ${titles.size} rows, ${loaded} pictures` };
+    };
+    const before = await measure('apks/previous.apk', 'published');
+    const after = await measure('apks/current.apk', 'new');
+    const report = `${target.previous}: ${before.text}; ${target.version}: ${after.text}`;
+    if (after.rows < before.rows || after.loaded < before.loaded * 0.7) throw new Error(report);
+    return report;
+  });
+
+  if (CINE) await step('addon.1', 'a Stremio add-on can be added by its address, played from, switched off and removed', async () => {
+    const address = 'https://raw.githubusercontent.com/dhawan9898/cine-stream/e621c1d8df6d24cf3e2d5a312cdafdfc7e6245a2/scripts/test-addon/manifest.json';
+    const name = 'CineStream Test';
+    const openAddons = async () => {
+      for (let i = 0; i < 3 && await overlayShown(); i++) await back();
+      await goTab('Settings');
+      if (!(await page.eval(`!!document.querySelector('${activePane} .addon-settings')`))) await page.tap(`${activePane} *`, /^Stremio Add-ons/);
+      await page.waitFor(`!!document.querySelector('${activePane} .addon-settings input')`, 15_000, 'the add-on settings');
+    };
+    const rows = () => page.eval(`[...document.querySelectorAll('${activePane} .addon-row strong')].map(e => e.innerText)`);
+    const add = async url => {
+      await page.tap(`${activePane} .addon-settings input`);
+      await page.eval(`(() => { const i = document.querySelector('${activePane} .addon-settings input'); i.focus(); i.select(); })()`);
+      await page.type(url);
+      await sleep(500);
+      await page.eval(`(document.querySelector('${activePane} .addon-add button').click(), true)`);
+      return page.waitFor(`(() => { const e = document.querySelector('${activePane} .addon-add [role="status"]'); return e && e.innerText; })()`, 40_000, 'an answer about the add-on');
+    };
+    const inPlayer = async button => {
+      if (await tapSystem(button, 6_000)) { await sleep(2000); return true; }
+      sh('input tap 300 300');
+      await sleep(1500);
+      const found = !!(await tapSystem(button, 6_000));
+      await sleep(2000);
+      return found;
+    };
+    // Plays the film and opens the list of servers; leaves the player paused. True if the add-on is in it.
+    const offered = async (tap, label) => {
+      await reset();
+      await searchFor('his girl friday');
+      await openResult('/his girl friday/i');
+      await page.tap('.overlay:not(.leaving) button', /^(Play|Resume|Rewatch)/);
+      await waitForPlayback(90_000);
+      await sleep(25_000); // servers go on arriving after the film starts
+      key('KEYCODE_MEDIA_PAUSE');
+      await sleep(2000);
+      let found = false, list = '';
+      if (await inPlayer(/^Quality/) && await inPlayer(/^Servers/)) {
+        for (let i = 0; i < 4 && !found; i++) {
+          list += ' ' + screenText();
+          shot(`servers-${label}-${i}`);
+          found = tap ? !!(await tapSystem(new RegExp(name), 3_000)) : screenText().includes(name);
+          if (!found) { sh('input swipe 1600 800 1600 300 400; input swipe 800 1900 800 1200 400'); await sleep(1500); }
+        }
+      }
+      return { found, list: list.replace(/\s+/g, ' ').slice(0, 300) };
+    };
+
+    adb(['uninstall', PKG]);
+    adb(['install', 'apks/current.apk']);
+    await reset();
+    await openAddons();
+    const said = await add(address);
+    if (said !== `${name} is added.` || !(await rows()).includes(name)) throw new Error(`adding said: "${said}"`);
+    const seen = [`added: "${said}"`];
+    for (const wrong of ['http://10.0.2.2:8000/manifest.json', 'https://example.com']) {
+      const answer = await add(wrong);
+      if ((await rows()).length !== 1 || /is added/.test(answer)) throw new Error(`${wrong} was accepted: "${answer}"`);
+      seen.push(`${wrong}: "${answer}"`);
+    }
+    await page.tap(`${activePane} *`, /^Export Backup/);
+    await sleep(5000);
+    const backup = sh('cat /sdcard/Download/cinestream-backup-*.json 2>/dev/null; true');
+    if (!backup.includes('"CineStream"')) throw new Error('could not read the backup file that was saved');
+    if (/test-addon|cinestream\.test|manifest\.json/.test(backup)) throw new Error('the backup file contains the add-on');
+    seen.push('the backup does not contain it');
+
+    await reset();
+    await openAddons();
+    if (!(await rows()).includes(name)) throw new Error('gone after a restart');
+    seen.push('still there after a restart');
+
+    const picked = await offered(true, 'on');
+    if (!picked.found) { await closePlayer(); throw new Error(`no "${name}" among the servers: ${picked.list}`); }
+    await sleep(3000);
+    key('KEYCODE_MEDIA_PLAY');
+    await sleep(10_000);
+    await waitForPlayback(60_000);
+    const moved = await positionAdvances(6);
+    const notice = screenText();
+    shot('playing-from-addon');
+    if (/didn't (start|answer)/i.test(notice)) throw new Error(`the add-on's stream did not start: ${notice.slice(0, 200)}`);
+    await closePlayer();
+    seen.push(`picked as server and played (${moved})`);
+
+    await attach();
+    await openAddons();
+    await page.eval(`(document.querySelector('${activePane} button[aria-label="Use ${name}"]').click(), true)`);
+    await sleep(6000);
+    const off = await offered(false, 'off');
+    await closePlayer();
+    if (off.found) throw new Error(`switched off, but still offered: ${off.list}`);
+    seen.push('switched off: not offered, the film still plays');
+
+    await attach();
+    await openAddons();
+    await page.eval(`(document.querySelector('${activePane} button[aria-label="Remove ${name}"]').click(), true)`);
+    await sleep(6000);
+    if ((await rows()).length) throw new Error('still listed after removing');
+    const gone = await offered(false, 'removed');
+    await closePlayer();
+    if (gone.found) throw new Error(`removed, but still offered: ${gone.list}`);
+    seen.push('removed: not offered');
+    return seen.join('; ');
+  });
+
   await step('update.5', `${target.previous} offers ${target.version} as an update`, async () => {
     adb(['uninstall', PKG]);
     adb(['install', 'apks/previous.apk']);
