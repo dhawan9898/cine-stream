@@ -1601,7 +1601,7 @@ async function releaseChecks() {
       shot('downloads-before-update');
       const playSaved = async () => {
         await openDownloads();
-        await page.tap(`${activePane} div.interactive`, /Device Test Film/);
+        await page.tap(`${activePane} :is(div, button[aria-label^="Play "]).interactive`, /Device Test Film/);
         try {
           await waitForPlayback(45_000);
           return `plays (${await positionAdvances(6)})`;
@@ -1918,7 +1918,7 @@ async function releaseChecks() {
         sh('logcat -c');
         let outcome = 'plays';
         try {
-          await page.tap(`${activePane} div.interactive`, new RegExp(label));
+          await page.tap(`${activePane} :is(div, button[aria-label^="Play "]).interactive`, new RegExp(label));
           await waitForPlayback(30_000);
           await positionAdvances(6);
         } catch {
