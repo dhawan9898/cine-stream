@@ -29,6 +29,11 @@
   --accent-soft: rgba(229, 9, 20, 0.14);
   --accent-shadow: rgba(229, 9, 20, 0.45);
   --accent-cyan: #06b6d4;
+  /* Text on a solid accent button, and the fill of a destructive one: 4.5:1 in every theme. */
+  --on-accent: #ffffff;
+  --danger-fill: #e11d48;
+  --ok: #34c759;
+  --bg-elevated: var(--track-bg);
   --accent-amber: #f59e0b;
   --accent-danger: #fb7185;
   --accent-danger-bg: rgba(244, 63, 94, 0.14);
@@ -96,6 +101,7 @@
   --accent-primary: #e50914;
   --accent-secondary: #ff3b45;
   --accent-cyan: #0e7490;
+  --ok: #15803d;
   --accent-amber: #b45309;
   --accent-danger: #e11d48;
   --accent-danger-bg: rgba(225, 29, 72, 0.1);
@@ -164,7 +170,7 @@ body {
 
 ::selection {
   background: var(--accent-primary);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 :root[data-theme="light"] .glass-pill {
@@ -386,6 +392,7 @@ body {
 
 /* ---- CineStream-only rules ---- */
 :root[data-theme="obsidian"] {
+  --on-accent: #000000;
   --bg-main: #000000;
   --bg-main-rgb: 0, 0, 0;
   --bg-surface: #0a0a0e;
@@ -416,6 +423,7 @@ body {
 }
 
 :root[data-theme="slate"] {
+  --on-accent: #0a1120;
   --bg-main: #0a1120;
   --bg-main-rgb: 10, 17, 32;
   --bg-surface: #131e33;
@@ -471,7 +479,7 @@ body {
 
 .badge-red {
   background: var(--accent-primary);
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 .badge-glass {
@@ -502,7 +510,7 @@ body {
   justify-content: center;
   gap: 8px;
   background: var(--accent-primary);
-  color: #ffffff;
+  color: var(--on-accent);
   font-weight: 700;
   font-size: 14px;
   padding: 12px 24px;
@@ -562,7 +570,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--on-accent);
   background: var(--accent-gradient);
   box-shadow: 0 8px 24px var(--accent-shadow);
   pointer-events: none;
@@ -681,7 +689,7 @@ body {
   border: none;
   border-radius: 10px;
   background: var(--accent-primary);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 13px;
   font-weight: 700;
   flex-shrink: 0;
@@ -721,7 +729,7 @@ body {
   flex-direction: column;
   padding: 22px;
   border-radius: 16px;
-  background: var(--bg-card);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7);
 }
@@ -758,6 +766,7 @@ body {
 .detail-where-logo { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; }
 .detail-where-name { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.2; }
 .detail-where-kind { font-size: 11px; color: var(--text-muted); }
+.detail-where-credit { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
 
 /* ---- Accessibility and polish pass ---- */
 
@@ -812,12 +821,12 @@ button, [role="button"], [role="tab"] { -webkit-tap-highlight-color: transparent
 
 /* Title page: Free on YouTube */
 .detail-youtube { display: flex; flex-wrap: wrap; gap: 8px; }
-.detail-youtube-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: none; border-radius: var(--radius-md); color: var(--text-primary); font-size: 13px; font-weight: 700; }
+.detail-youtube-btn { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border: none; border-radius: var(--radius-md); color: var(--text-primary); font-size: 13px; font-weight: 700; }
 .detail-youtube > p { font-size: 12px; color: var(--text-muted); }
 .detail-youtube-btn small { font-weight: 500; color: var(--text-muted); }
 
 /* Episode rows: the row plays; downloading and the description have their own buttons. */
-.row-youtube { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 6px 10px; border: none; border-radius: var(--radius-pill); background: var(--bg-surface-hover); color: var(--text-primary); font-size: 11px; font-weight: 700; }
+.row-youtube { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 6px 10px; border: none; border-radius: var(--radius-pill); background: var(--bg-surface-hover); color: var(--text-primary); font-size: 11px; font-weight: 700; }
 .youtube-note { margin-bottom: 10px; font-size: 12px; color: var(--text-muted); }
 .youtube-note a { color: inherit; }
 .media-row-actions { display: flex; flex-direction: column; align-items: center; gap: 2px; flex-shrink: 0; }
@@ -839,3 +848,9 @@ button, [role="button"], [role="tab"] { -webkit-tap-highlight-color: transparent
 .search-screen .chip { min-height: 44px; }
 .search-field .search-input { align-self: stretch; }
 .search-field > button[aria-label="Clear search"] { min-width: 44px; min-height: 44px; margin-right: -12px; }
+
+/* A 44px touch area around a smaller round button; what is drawn stays the same size. */
+.hit-4, .hit-6 { position: relative; }
+.hit-4::after, .hit-6::after { content: ''; position: absolute; inset: -4px; }
+.hit-6::after { inset: -6px; }
+

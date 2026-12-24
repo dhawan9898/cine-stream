@@ -45,6 +45,11 @@ export function jellyfinConfig(): JellyfinConfig | null {
   return { url: raw, apiKey: key };
 }
 
+// The viewer adds to their library at any time: "not there" is only remembered this long.
+const MISS_TTL_MS = 5 * 60 * 1000;
+
+const isGone = (e: unknown) => e instanceof HttpError && (e.status === 404 || e.status === 410);
+
 const TEXT_SUBS = new Set(['srt', 'subrip', 'ass', 'ssa', 'vtt', 'webvtt', 'mov_text']);
 const CONTAINER_ALIASES: Record<string, string> = { mov: 'mp4', matroska: 'mkv' };
 
@@ -73,14 +78,14 @@ export function streamsFor(cfg: JellyfinConfig, item: JfItem, native: boolean): 
   const subtitles: ExtractorSubtitle[] = (source?.MediaStreams ?? [])
     .filter(s => s.Type === 'Subtitle' && s.Index !== undefined && (s.IsTextSubtitleStream || TEXT_SUBS.has((s.Codec ?? '').toLowerCase())))
     .map(s => ({
-      url: `${cfg.url}/Videos/${item.Id}/${msId}/Subtitles/${s.Index}/0/Stream.vtt?api_key=${key}`,
+      url: `${cfg.url}/Videos/${item.Id}/${msId}/Subtitles/${s.Index}/0/Stream.vtt?ApiKey=${key}`,
       lang: (s.Language ?? 'und').slice(0, 3),
       label: s.DisplayTitle ?? s.Language ?? 'Subtitles',
       mimeType: 'text/vtt'
     }));
   const name = 'Jellyfin';
   const hls: ExtractedStream = {
-    url: `${cfg.url}/Videos/${item.Id}/master.m3u8?MediaSourceId=${msId}&VideoCodec=h264&AudioCodec=aac,mp3&TranscodingMaxAudioChannels=2&SegmentContainer=ts&DeviceId=cinestream&PlaySessionId=${sessionId}&api_key=${key}`,
+    url: `${cfg.url}/Videos/${item.Id}/master.m3u8?MediaSourceId=${msId}&VideoCodec=h264&AudioCodec=aac,mp3&TranscodingMaxAudioChannels=2&SegmentContainer=ts&DeviceId=cinestream&PlaySessionId=${sessionId}&ApiKey=${key}`,
     format: 'hls', subtitles, serverId: 'jellyfin', serverName: `${name} (transcode)`
   };
   const rawContainer = (source?.Container ?? '').split(',')[0].trim().toLowerCase();
@@ -88,7 +93,7 @@ export function streamsFor(cfg: JellyfinConfig, item: JfItem, native: boolean): 
   if (!native || !/^[a-z0-9]{2,5}$/.test(container)) return [hls];
   const direct: ExtractedStream = {
     // The file itself: no transcoding, seeks instantly. ExoPlayer reads mp4/mkv/webm by extension.
-    url: `${cfg.url}/Videos/${item.Id}/stream.${container}?static=true&MediaSourceId=${msId}&api_key=${key}`,
+    url: `${cfg.url}/Videos/${item.Id}/stream.${container}?static=true&MediaSourceId=${msId}&ApiKey=${key}`,
     format: 'mp4', subtitles, serverId: 'jellyfin', serverName: `${name} (original)`
   };
   return [direct, hls];
@@ -98,14 +103,15 @@ export class JellyfinSource extends BaseExtractor {
   id = 'jellyfin';
   name = 'Jellyfin';
   mainUrl = '';
-  manifest = { idKind: 'tmdb', costHint: 'instant', priorMs: 300, trust: 'self-hosted' } satisfies SourceManifest;
+  manifest = { idKind: 'tmdb', costHint: 'instant', priorMs: 300, trust: 'self-hosted', partialCatalog: true } satisfies SourceManifest;
 
   available(): boolean {
     return jellyfinConfig() !== null;
   }
 
   private getJson<T>(cfg: JellyfinConfig, path: string, signal?: AbortSignal): Promise<T> {
-    return this.httpGetJson<T>(`${cfg.url}${path}`, { 'X-Emby-Token': cfg.apiKey, Accept: 'application/json' }, { signal, timeoutMs: 4000 });
+    // The older X-Emby-Token header and api_key parameter are refused since Jellyfin 12.
+    return this.httpGetJson<T>(`${cfg.url}${path}`, { Authorization: `MediaBrowser Token="${encodeURIComponent(cfg.apiKey)}"`, Accept: 'application/json' }, { signal, timeoutMs: 4000 });
   }
 
   private async findTitle(cfg: JellyfinConfig, params: ExtractParams): Promise<SiteTitle | null> {
@@ -113,14 +119,19 @@ export class JellyfinSource extends BaseExtractor {
     // The mapping is per server: a different server has different item ids.
     const sourceKey = `jellyfin:${cfg.url}`;
     const ref = { tmdbId: params.id, type: params.type, title: params.title, originalTitle: params.originalTitle, year: params.year };
-    return idMapper.map(sourceKey, ref, async q => {
+    // The mapper takes a failed search as "nothing to cache"; the lookup has to hear of it.
+    let failure: unknown;
+    const found = await idMapper.map(sourceKey, ref, async q => {
       const res = await this.getJson<{ Items?: JfItem[] }>(cfg,
-        `/Items?Recursive=true&IncludeItemTypes=${kind}&searchTerm=${encodeURIComponent(q)}&Fields=ProviderIds,ProductionYear&Limit=20`, params.signal);
+        `/Items?Recursive=true&IncludeItemTypes=${kind}&searchTerm=${encodeURIComponent(q)}&Fields=ProviderIds,ProductionYear&Limit=20`, params.signal)
+        .catch(e => { failure = e; throw e; });
       const all = (res.Items ?? []).map(i => toSiteTitle(i, params.id));
       // A TMDB-id match is certain; offer only that one when there is one.
       const exact = all.filter(t => t.exact);
       return exact.length ? exact : all;
-    }, params.signal);
+    }, params.signal, MISS_TTL_MS);
+    if (!found && failure && !isGone(failure)) throw failure;
+    return found;
   }
 
   async extractAll(params: ExtractParams): Promise<ExtractedStream[]> {
@@ -151,9 +162,7 @@ export class JellyfinSource extends BaseExtractor {
           item = items[0];
         }
       } catch (e) {
-        if (e instanceof HttpError && (e.status === 404 || e.status === 410)) {
-          idMapper.forget(sourceKey, ref);
-        }
+        if (isGone(e)) idMapper.forget(sourceKey, ref);
         throw e;
       }
       if (!item) {
@@ -161,8 +170,10 @@ export class JellyfinSource extends BaseExtractor {
         return [];
       }
       return streamsFor(cfg, item, Capacitor.isNativePlatform());
-    } catch {
-      return [];
+    } catch (e) {
+      // Gone from the library is an answer. An unreachable server or a refused key is a failure.
+      if (isGone(e)) return [];
+      throw e;
     }
   }
 

@@ -86,6 +86,11 @@ export interface SourceManifest {
    * minutes). The app runs one lookup at a time anyway; the benchmark holds itself to this.
    */
   maxConcurrent?: number;
+  /**
+   * The provider holds only part of what exists (the viewer's own library, a list of free films): an
+   * empty answer means "not here", not that the provider is broken. A thrown error or a time-out still counts.
+   */
+  partialCatalog?: boolean;
 }
 
 /** What a title lookup knows about the title, beyond its TMDB id (used by search-based sources). */

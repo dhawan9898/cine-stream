@@ -30,6 +30,7 @@ import { DeleteDownloadConfirm } from 'streamkit/ui/DownloadControls.tsx';
 import { useDownloads } from '../services/useDownloads.ts';
 import { nextEpisodeAfter, tmdbEpisodes, type NextEpisode } from '../services/nextEpisode.ts';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '../services/hapticsService.ts';
+import { holdDarkBars } from '../services/themeService.ts';
 import { Priority, languageName, prefetchStream, resolveStream } from '../providers/index.ts';
 import { CalendarClock } from 'lucide-react';
 import { deviceRegion, getRecommendations, hasRegionalSuggestions, isReleased, inTheatricalWindow, getCollectionParts, type WatchProvider } from '../services/tmdb.ts';
@@ -76,6 +77,9 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
   const [youTubeSeries, setYouTubeSeries] = useState<YouTubeSeries | null>(null);
   const [uploadOf, setUploadOf] = useState<typeof import('../services/youtubeSeries.ts').uploadOf | null>(null);
   const closeYouTube = useCallback(() => setYouTubeFilm(null), []);
+  // The trailer and YouTube's player are black: light status bar icons over them.
+  const blackScreen = trailerOpen || youTubeFilm !== null;
+  useEffect(() => (blackScreen ? holdDarkBars() : undefined), [blackScreen]);
   const downloads = useDownloads();
   const canDownload = downloadsSupported();
   // A season download in progress: how many episodes were handed to the downloader so far.
@@ -434,6 +438,7 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
                 </a>
               ))}
             </div>
+            <p className="detail-where-credit">Streaming data by JustWatch</p>
           </section>
         )}
 
@@ -442,21 +447,23 @@ export const MediaDetailScreen: React.FC<MediaDetailScreenProps> = ({ media, onB
         )}
 
         {shown.overview && (
-          <p onClick={() => { hapticLight(); setExpanded(e => !e); }} className={`detail-about${expanded ? ' open' : ''}`}>
-            {shown.overview}
-          </p>
+          <button type="button" aria-expanded={expanded} onClick={() => { hapticLight(); setExpanded(e => !e); }} className={`detail-about${expanded ? ' open' : ''}`}>
+            <span>{shown.overview}</span>
+          </button>
         )}
         {genres.length > 0 && (
           <p className="detail-genres">{genres.join(', ')}
           </p>
         )}
 
-        <div className="seg-track">
+        <div className="seg-track" role="tablist">
           {tabs.map(t => {
             const active = activeTab === t.id;
             return (
               <button
                 key={t.id}
+                role="tab"
+                aria-selected={active}
                 onClick={() => { hapticLight(); setTab(t.id); }}
                 className={`interactive seg-pill ${active ? 'active' : ''}`}
               >

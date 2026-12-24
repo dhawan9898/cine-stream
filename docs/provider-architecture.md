@@ -127,7 +127,7 @@ catalog is not a stream provider and lives in `src/services/tmdb.ts` (it used to
 ## Adding a source
 
 Write `sources/<site>.ts`: a class with `id`, `name`, `mainUrl`, a `manifest` (`idKind`, `costHint`,
-`priorMs`, `trust`, and optionally `strongFor`, `languagesOnly`, `linkTtlMs`, `deepProbe`) and
+`priorMs`, `trust`, and optionally `strongFor`, `languagesOnly`, `linkTtlMs`, `deepProbe`, `partialCatalog`) and
 `extract(params: ExtractParams)` (or `extractAll()` for several servers). Extend `BaseExtractor` for `httpGet` / `httpGetJson` /
 `probe` / `resolveFromPage` / `embed()`, then add it to `sources/catalog.ts`, and run the benchmark (`bench/`) on it. The planner, race, election, saving and
 failover need no changes. Use `languages` only for what the site states per release, and `releaseName`

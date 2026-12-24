@@ -126,6 +126,18 @@ public class ExoPlayerActivity extends PlayerScreen {
         return health >= 80 ? "Excellent" : health >= 60 ? "Good" : health >= 35 ? "Fair" : "Slow";
     }
 
+    // Backups, servers and languages are one episode's: none of them may play under the next.
+    @Override
+    void onEpisodeChanged() {
+        super.onEpisodeChanged();
+        alternates.clear();
+        serverRows.clear();
+        audioVariants.clear();
+    }
+
+    @Override
+    boolean canReachApp() { return ExoPlayerPlugin.isAppAlive(); }
+
     @Override
     boolean hasServerChoices() { return !serverRows.isEmpty(); }
 
@@ -261,6 +273,7 @@ public class ExoPlayerActivity extends PlayerScreen {
         String failed = currentServerId;
         Log.w(TAG, "Switching to alternate stream on " + next.serverId + " (" + alternates.size() + " left)");
         releasePlayer();
+        streamArrived();
         hideProblem();
         // Renditions and languages belonged to the stream that failed.
         qualityOptions.clear();
@@ -381,6 +394,7 @@ public class ExoPlayerActivity extends PlayerScreen {
                             if (type == null || !type.startsWith("\"video/")) return;
                             if (session != sniffSession || !isSniffing.compareAndSet(true, false)) return;
                             stopStreamSniffer();
+                            streamArrived();
                             initializePlayer(embedUrl, referer, subtitlesJson, startPositionMs, playWhenReady);
                         });
                     }
@@ -406,6 +420,7 @@ public class ExoPlayerActivity extends PlayerScreen {
 
                                     handler.post(() -> {
                                         stopStreamSniffer();
+                                        streamArrived();
                                         initializePlayer(reqUrl, extractedReferer != null ? extractedReferer : referer, subtitlesJson, startPositionMs, playWhenReady);
                                     });
                                 }

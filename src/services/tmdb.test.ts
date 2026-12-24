@@ -254,3 +254,20 @@ test('a page for an Indian-language title does not wait for its suggestions', as
   assert.equal(core.hasRegionalSuggestions(details), true);
   assert.deepEqual((await core.getRecommendations(11, 'movie')).map(i => i.id), [12]);
 });
+
+test('where to watch follows a change of region', async () => {
+  process.env.VITE_TMDB_API_KEY = 'test-key';
+  const core = await import('./tmdb.ts?region');
+  const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
+  const speak = (language: string) => Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { language, onLine: true } });
+  const entry = (name: string) => ({ link: 'l', flatrate: [{ provider_name: name }] });
+  respondWith = () => json({ id: 31, title: 'Film', poster_path: '/f.jpg', release_date: '2015-01-01', 'watch/providers': { results: { IN: entry('Here'), US: entry('There') } } });
+  try {
+    speak('en-IN');
+    assert.equal((await core.getMediaDetails(31, 'movie')).watchProviders?.providers[0].name, 'Here');
+    speak('en-US');
+    assert.equal((await core.getMediaDetails(31, 'movie')).watchProviders?.providers[0].name, 'There');
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', nav);
+  }
+});

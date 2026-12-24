@@ -127,9 +127,10 @@ export class IdMapper {
 
   /**
    * The site's title for `ref`, searching with `search` only when nothing is cached. A search that
-   * fails (network) caches nothing; one that finds no confident match caches "absent" for a day.
+   * fails (network) caches nothing; one that finds no confident match caches "absent" for `missTtlMs`
+   * (a day).
    */
-  map(sourceId: string, ref: TitleRef, search: (query: string) => Promise<SiteTitle[]>, signal?: AbortSignal): Promise<SiteTitle | null> {
+  map(sourceId: string, ref: TitleRef, search: (query: string) => Promise<SiteTitle[]>, signal?: AbortSignal, missTtlMs = MISS_TTL_MS): Promise<SiteTitle | null> {
     if (signal?.aborted) return Promise.resolve(null);
     const cached = this.cached(sourceId, ref);
     if (cached !== undefined) return Promise.resolve(cached);
@@ -163,7 +164,7 @@ export class IdMapper {
           return best.match;
         }
       }
-      if (complete && !allAborted()) this.store.set(key, null, MISS_TTL_MS);
+      if (complete && !allAborted()) this.store.set(key, null, missTtlMs);
       return null;
     })().finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, { work, signals });

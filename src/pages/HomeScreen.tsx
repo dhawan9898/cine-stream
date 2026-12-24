@@ -103,6 +103,9 @@ function buildRails(filter: TypeFilter, taste: Taste, part: Daypart = 'evening')
 }
 
 
+// How often a row that failed to load is asked for again before it waits for the next refresh.
+const RAIL_RETRIES = 3;
+
 // One rail that fetches its first page only once it nears the viewport.
 const LazyRail: React.FC<{
   source: BrowseSource;
@@ -113,6 +116,7 @@ const LazyRail: React.FC<{
   const [items, setItems] = useState<MediaItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [near, setNear] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const el = holder.current;
@@ -128,13 +132,37 @@ const LazyRail: React.FC<{
     if (!near) return;
     let cancelled = false;
     source.load(1, 'popularity.desc')
-      .then(list => { if (!cancelled) { setItems(list); } })
+      .then(list => { if (!cancelled) { setItems(list); setFailed(false); } })
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
-  }, [near, source]);
+  }, [near, source, attempt]);
+
+  // A failed row leaves an empty marker where it was. It asks again when the connection returns, or
+  // when the viewer scrolls away and back to it: never on its own while it just sits there.
+  useEffect(() => {
+    const el = holder.current;
+    if (!failed || !el || attempt >= RAIL_RETRIES) return;
+    let away = false;
+    let timer = 0;
+    // Spread out, so the failed rows do not all ask at the same moment.
+    const retry = () => {
+      window.clearTimeout(timer);
+      // The row stays collapsed until it loads: opening a skeleton would move its neighbours and set them retrying.
+      timer = window.setTimeout(() => setAttempt(n => n + 1), Math.random() * 1500);
+    };
+    const io = new IntersectionObserver(entries => {
+      const visible = entries.some(e => e.isIntersecting);
+      if (!visible) away = true;
+      else if (away) { away = false; retry(); }
+    }, { rootMargin: '500px' });
+    io.observe(el);
+    window.addEventListener('online', retry);
+    return () => { io.disconnect(); window.removeEventListener('online', retry); window.clearTimeout(timer); };
+  }, [failed, attempt]);
 
   // A row that loaded empty is dropped rather than shown as a blank header.
-  if (failed || (items !== null && items.length === 0)) return null;
+  if (failed) return <section ref={holder} aria-hidden="true" />;
+  if (items !== null && items.length === 0) return null;
   return (
     <RailSection ref={holder} title={source.title} onSeeAll={() => { hapticLight(); onSeeAll(); }}>
       {items === null

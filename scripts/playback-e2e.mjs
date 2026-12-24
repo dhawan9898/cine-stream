@@ -99,7 +99,7 @@ async function run(language, expectAudio) {
   await page.evaluate(() => localStorage.setItem('cinestream_preferences', JSON.stringify({ jellyfinUrl: 'http://jf.test', jellyfinApiKey: 'k', preloadStreams: false })));
   await page.reload();
   await page.getByText('Skip', { exact: true }).click();
-  await page.getByText('Info', { exact: true }).first().click();
+  await page.locator('.hero-slide').first().locator('.hero-actions:not([inert])').getByText('Info', { exact: true }).click();
   await page.locator('.overlay:not(.leaving)').last().getByText(/Overview \d/).first().waitFor();
   await page.getByText(/^(Play|Resume|Rewatch)/).last().click();
   await page.locator('video').waitFor();
@@ -194,7 +194,7 @@ async function runSeries() {
   // The title page offers the same.
   await watched();
   await page.reload();
-  await page.getByText('Info', { exact: true }).first().click();
+  await page.locator('.hero-slide').first().locator('.hero-actions:not([inert])').getByText('Info', { exact: true }).click();
   const label = await page.getByText('Play S2:E1').first().waitFor().then(() => 'Play S2:E1', () => page.getByText(/^(Play|Resume|Rewatch)/).last().textContent());
   check('the title page offers the next season, not Rewatch', label === 'Play S2:E1', label);
 
@@ -203,7 +203,7 @@ async function runSeries() {
   await page.goto(origin);
   await page.evaluate(() => { localStorage.removeItem('cinestream_watch_history'); localStorage.removeItem('cinestream_episode_log'); });
   await page.reload();
-  await page.getByText('Info', { exact: true }).first().click();
+  await page.locator('.hero-slide').first().locator('.hero-actions:not([inert])').getByText('Info', { exact: true }).click();
   played.length = 0;
   await page.getByText('Play S1:E1').first().click();
   await playing('s2e1', 50_000);

@@ -50,7 +50,7 @@ Native code lives in `android-overrides/java` (CineStream only) and `streamkit/a
 ## Keeping an eye on things
 
 - **Daily provider health check.** Opens a "Provider health" issue when a provider stops giving streams, and closes it when the provider recovers. To switch a provider off without a release, set `"enabled": false` for it in `provider-config.json` on `main`.
-- **Weekly error report.** Summarises the errors the app reported to Supabase in a "Weekly error report" issue. It needs the `SUPABASE_SERVICE_ROLE_KEY` repository secret.
+- **Weekly error report.** Summarises the errors the app reported to Supabase in a "Weekly error report" issue. It needs the `SUPABASE_SERVICE_ROLE_KEY` repository secret, and fails without it.
 
 ## Adding a stream source
 
@@ -58,7 +58,7 @@ See `docs/provider-architecture.md` > "Adding a source".
 
 ## streamkit
 
-`streamkit/` is shared with AniStream and copied in both repositories. When you change it here, copy the change to AniStream as well. CI warns when the two copies differ.
+`streamkit/` is shared with AniStream and copied in both repositories. When you change it here, copy the change to AniStream as well. So are `src/services/cloudSync.ts`, `src/services/cloudMerge.ts` and `supabase/`. The build warns when the copies differ, and **Release to everyone** refuses to go out (tick `allow_drift` for an urgent fix). Check with `bash .github/scripts/check-shared.sh`.
 
 ## Account and sync
 

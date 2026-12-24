@@ -9,7 +9,8 @@
 // IndexedDB is async and holds far more than localStorage (which the cache
 // used before, capped at ~2M characters). Every call degrades to "nothing
 // stored" when IndexedDB is missing or blocked, so callers never need to
-// handle storage errors.
+// handle storage errors. The one exception is idbReadAll, for callers that
+// act on an empty answer.
 
 const DB_NAME = 'cinestream-offline';
 const DB_VERSION = 2;
@@ -106,8 +107,11 @@ export async function idbDelete(store: StoreName, key: string): Promise<void> {
   await run(store, 'readwrite', s => s.delete(key));
 }
 
-export async function idbGetAll<T>(store: StoreName): Promise<T[]> {
-  return (await run<T[]>(store, 'readonly', s => s.getAll() as IDBRequest<T[]>)) ?? [];
+/** Everything in a store. Rejects when it cannot be read, so that [] always means empty. */
+export async function idbReadAll<T>(store: StoreName): Promise<T[]> {
+  const all = await run<T[]>(store, 'readonly', s => s.getAll() as IDBRequest<T[]>);
+  if (all === null) throw new Error(`The ${store} store cannot be read`);
+  return all;
 }
 
 // ---------------------------------------------------------------- cache store

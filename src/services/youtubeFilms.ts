@@ -118,7 +118,8 @@ const PAUSE_MS = 60 * 60 * 1000;
 /** `stop`: the next request would fail the same way (bad key, limit reached). The message is for the viewer. */
 class YouTubeApiError extends Error {
   stop: boolean;
-  constructor(message: string, stop: boolean) { super(message); this.stop = stop; }
+  status?: number;
+  constructor(message: string, stop: boolean, status?: number) { super(message); this.stop = stop; this.status = status; }
 }
 
 let pausedUntil = 0;
@@ -140,7 +141,7 @@ function explain(status: number, body: string): YouTubeApiError {
   if (/accessNotConfigured|SERVICE_DISABLED/i.test(body)) return new YouTubeApiError('Turn on "YouTube Data API v3" for this key\'s project in Google Cloud.', true);
   if (/quotaExceeded|dailyLimitExceeded|rateLimitExceeded|RATE_LIMIT_EXCEEDED/i.test(body) || status === 429) return new YouTubeApiError("This key's daily limit is used up. It resets tomorrow.", true);
   if (status === 403) return new YouTubeApiError("This key's restrictions do not allow this app. Limit it to YouTube Data API v3 only, with no app or website restriction.", true);
-  return new YouTubeApiError(`YouTube answered with an error (${status}). Try again later.`, false);
+  return new YouTubeApiError(`YouTube answered with an error (${status}). Try again later.`, false, status);
 }
 
 export async function api<T>(path: string, params: Record<string, string>, key: string): Promise<T> {

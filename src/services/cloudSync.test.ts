@@ -169,7 +169,7 @@ function device(server: ReturnType<typeof fakeSupabase>, state: Record<string, u
     fetchImpl: server.fetchImpl,
     storage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); }, removeItem: k => { store.delete(k); } }
   });
-  return { sync, state };
+  return { sync, state, store };
 }
 
 test('two devices signed in to one account end up with the same data', async () => {
@@ -321,7 +321,8 @@ test('signing out during a sync: the account data is not written here and nothin
   answer();
   await running;
   assert.deepEqual(state.history, [{ id: 1, at: 5 }]);
-  assert.equal(store.size, 0);
+  // Only whose library this is stays noted, for when another account signs in.
+  assert.deepEqual([...store.keys()], ['cinestream_cloud_owner']);
   assert.equal(sync.getStatus().lastSyncedAt, null);
 });
 
@@ -567,6 +568,7 @@ for (const deleteFunction of [true, false]) {
     assert.equal(server.rows.size, 0);
     assert.equal(phone.sync.getStatus().user, null);
     assert.deepEqual(phone.state.history, [{ id: 1, at: 1 }], 'what is on the device stays');
+    assert.equal(phone.store.has('cinestream_cloud_owner'), !deleteFunction, 'a removed account no longer owns it');
   });
 }
 
@@ -747,4 +749,38 @@ test('concurrent token refresh calls coalesce into one request under refresh-tok
   assert.equal(refreshCalls, 1);
   assert.equal(sync.getStatus().user?.id, 'u1');
   await sync.signOut();
+});
+
+test('a large list may take longer than 15 s to travel; the first check may not', async t => {
+  const server = fakeSupabase();
+  server.rows.set('history', [{ id: 9, at: 99 }]);
+  const held: Array<() => void> = [];
+  let hold = '';
+  const slow = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (hold && String(input).includes(hold)) await new Promise<void>(resolve => { held.push(resolve); });
+    return server.fetchImpl(input, init);
+  }) as typeof fetch;
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const until = async (ready: () => boolean) => { for (let i = 0; i < 200 && !ready(); i++) await flush(); };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const first = expiredDevice(slow);
+  hold = 'select=kind,data';
+  const running = first.sync.syncNow();
+  await until(() => held.length > 0);
+  t.mock.timers.tick(30_000);
+  await flush();
+  hold = '';
+  held.splice(0).forEach(release => release());
+  await running;
+  assert.equal(first.sync.getStatus().error, null);
+
+  const second = expiredDevice(slow);
+  hold = 'select=kind,updated_at';
+  const stuck = second.sync.syncNow();
+  await until(() => held.length > 0);
+  t.mock.timers.tick(15_000);
+  await stuck;
+  assert.ok(second.sync.getStatus().error);
+  second.sync.signOut().catch(() => undefined);
 });

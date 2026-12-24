@@ -8,7 +8,7 @@ import { clearWatchHistory, clearBookmarks, getBookmarks, getUserPreferences, sa
 import { Capacitor } from '@capacitor/core';
 import { AccountAvatarButton } from '../components/AccountAvatarButton.tsx';
 import { DownloadsPlugin } from '../plugins/downloadsPlugin.ts';
-import { getSavedTheme, applyTheme, type Theme } from '../services/themeService.ts';
+import { getSavedTheme, applyTheme, applyBackupTheme, type Theme } from '../services/themeService.ts';
 import { clearAllCaches } from '../services/cacheService.ts';
 import { ConfirmModal } from 'streamkit/ui/ConfirmModal.tsx';
 import { getGlassStyle, setGlassStyle } from '../services/glassService.ts';
@@ -189,6 +189,8 @@ export const SettingsScreen: React.FC = () => {
       try {
         const text = event.target?.result as string;
         importBackup(text);
+        const restoredTheme = applyBackupTheme(text);
+        if (restoredTheme) setTheme(restoredTheme);
         setHistoryCount(getWatchHistory().length);
         setEpisodeCount(getEpisodeLogCount());
         setBookmarkCount(getBookmarks().length);
@@ -363,7 +365,7 @@ export const SettingsScreen: React.FC = () => {
           {showJellyfin && (
             <div style={{ padding: '0 16px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <p style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                Use its https:// address (Android blocks plain http) and an API key from Dashboard &gt; API Keys.
+                Use its address (https:// is safest; plain http:// also works, for example on your home network) and an API key from Dashboard &gt; API Keys.
               </p>
               <input
                 type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false}

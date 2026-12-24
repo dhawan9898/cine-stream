@@ -4,7 +4,7 @@ name: Weekly error report
 # Needs two settings (Settings > Secrets and variables > Actions):
 #   variable SUPABASE_URL                (already used by the release build)
 #   secret   SUPABASE_SERVICE_ROLE_KEY   (Supabase > Project settings > API > service_role)
-# Without the secret the job only says so. The report goes to the run's summary and, as a comment, to
+# Without the secret the job fails, so that a missing report is noticed. The report goes to the run's summary and, as a comment, to
 # one open "Weekly error report" issue.
 on:
   schedule:
@@ -31,22 +31,19 @@ jobs:
           node-version: 24
 
       - name: Build the report
-        id: report
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           ERROR_REPORT: ${{ runner.temp }}/error-report.md
         run: |
           if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ] || [ -z "$SUPABASE_URL" ]; then
-            echo "::notice::Add the SUPABASE_SERVICE_ROLE_KEY secret (and SUPABASE_URL variable) to get the weekly error report."
-            echo "skipped=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::No error report: add the SUPABASE_SERVICE_ROLE_KEY secret (and SUPABASE_URL variable) in Settings > Secrets and variables > Actions."
+            exit 1
           fi
           node scripts/error-report.mjs "${{ inputs.days || '7' }}"
           cat "$ERROR_REPORT" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post to the Weekly error report issue
-        if: steps.report.outputs.skipped != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPORT: ${{ runner.temp }}/error-report.md

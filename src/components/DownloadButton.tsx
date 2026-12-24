@@ -52,7 +52,7 @@ export const DownloadButton: React.FC<DownloadButtonProps> = ({ record, onStart,
         alignItems: 'center',
         justifyContent: 'center',
         background: state === 'completed' ? 'var(--accent-primary)' : 'var(--track-bg)',
-        color: state === 'completed' ? '#fff' : state === 'failed' ? 'var(--accent-danger)' : 'var(--text-secondary)',
+        color: state === 'completed' ? 'var(--on-accent)' : state === 'failed' ? 'var(--accent-danger)' : 'var(--text-secondary)',
         cursor: 'pointer'
       }}
     >

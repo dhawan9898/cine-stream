@@ -4,6 +4,13 @@ import { useEffect } from 'react';
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [role="button"], a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]';
 
+// A card's remove button lies on the card itself, so no direction leads to it by position:
+// Up from the card goes to it, Down returns.
+function onCardStep(from: Element, key: string): HTMLElement | null {
+  const [here, there] = key === 'ArrowUp' ? ['.resume-open', '.resume-remove'] : key === 'ArrowDown' ? ['.resume-remove', '.resume-open'] : [];
+  return here && from.matches(here) ? from.parentElement?.querySelector<HTMLElement>(there!) ?? null : null;
+}
+
 // How much a step up or down counts against a step sideways.
 const ROW_WEIGHT = 8;
 
@@ -32,6 +39,9 @@ function getActiveScopes(): ParentNode[] {
     if (activeTab) scopes.push(activeTab);
   }
 
+  // What floats over the screen: Undo, the offline and update notices, the full-storage alert.
+  scopes.push(...document.querySelectorAll<HTMLElement>('.undo-region, .offline-bar, .update-banner, .storage-alert'));
+
   // Include the floating dock when visible
   const dock = document.querySelector<HTMLElement>('.dock-wrap:not(.hidden)');
   if (dock) scopes.push(dock);
@@ -41,7 +51,7 @@ function getActiveScopes(): ParentNode[] {
 
 function isElementVisible(el: HTMLElement): boolean {
   if (el.offsetWidth <= 0 || el.offsetHeight <= 0) return false;
-  if (el.closest('[data-active="false"], [aria-hidden="true"], .leaving')) return false;
+  if (el.closest('[data-active="false"], [aria-hidden="true"], [inert], .leaving')) return false;
   const style = window.getComputedStyle(el);
   return style.visibility !== 'hidden' && style.display !== 'none' && style.pointerEvents !== 'none';
 }
@@ -73,6 +83,13 @@ export function useTvNavigation(enabled = true) {
       const activeEl = document.activeElement as HTMLElement | null;
       if (!activeEl || !interactiveEls.includes(activeEl)) {
         interactiveEls[0].focus();
+        e.preventDefault();
+        return;
+      }
+
+      const onCard = onCardStep(activeEl, e.code);
+      if (onCard) {
+        onCard.focus();
         e.preventDefault();
         return;
       }

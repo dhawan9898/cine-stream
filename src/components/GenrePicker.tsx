@@ -57,6 +57,7 @@ export const GenrePicker: React.FC<GenrePickerProps> = ({ open, filter, onFilter
         {FILTERS.map(f => (
           <button
             key={f.id}
+            aria-pressed={filter === f.id}
             onClick={() => onFilterChange(f.id)}
             className={`interactive seg-pill ${filter === f.id ? 'active' : ''}`}
             style={{ fontWeight: 700 }}
@@ -96,7 +97,7 @@ export const GenrePicker: React.FC<GenrePickerProps> = ({ open, filter, onFilter
           <button
             onClick={() => setSearch('')}
             aria-label="Clear search"
-            style={{ background: 'none', border: 'none', color: 'var(--text-muted)', display: 'flex', padding: 0, cursor: 'pointer' }}
+            style={{ background: 'none', border: 'none', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', width: '44px', height: '44px', flexShrink: 0, margin: '-13px -12px -13px 0', padding: 0, cursor: 'pointer' }}
           >
             <X size={15} />
           </button>

@@ -15,7 +15,8 @@ const BUDGETS = [
   // 155 -> 157: slow-network fallback for the catalog, stalled-answer timeouts and safer account sync.
   // 157 -> 162: history in the phone's database and merging between devices, both needed at launch.
   // 162 -> 170: provider hardening (rate-limit/breaker isolation, safe JSON/abort handling, cache bounds), Stremio add-ons, offline poster store, and error-reporter reliability.
-  { name: 'Main chunk (first screen)', match: /^index-.*\.js$/, maxGzip: 170 * KB },
+  // 170 -> 172: focus handling for TV remotes and screen readers, status bar icons per theme, per-host request limits.
+  { name: 'Main chunk (first screen)', match: /^index-.*\.js$/, maxGzip: 172 * KB },
   { name: 'Web player chunk (hls.js)', match: /^WebPlayer-.*\.js$/, maxGzip: 205 * KB },
   { name: 'Main stylesheet', match: /^index-.*\.css$/, maxGzip: 12 * KB }, // 9 before the redesign: light, rows and transitions are plain CSS (stage.css)
   // The film lists are data, loaded when a film's page or lookup needs them, so they have their own budget.

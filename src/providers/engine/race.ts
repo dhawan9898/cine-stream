@@ -345,6 +345,8 @@ export class Race {
     const timeout = new Promise<null>(r => { timer = setTimeout(() => { r(null); own.abort(); }, limitMs); });
     const startedAt = Date.now();
     let rateLimited = false;
+    let threw = false;
+    const manifest = manifestOf(provider);
     const call: ExtractParams = { ...params, signal: own.signal };
     // Providers that report every server/lane they found hand all of them over (alternates for the
     // player); the rest give their single best.
@@ -356,9 +358,10 @@ export class Race {
 
     Promise.race([attempt, timeout])
       .catch(err => {
+        threw = true;
         if (isRateLimited(err)) rateLimited = true;
         // Thrown, not just "nothing found": a broken provider or site (see isExpectedProviderError).
-        if (!own.signal.aborted && !isExpectedProviderError(err)) {
+        if (!own.signal.aborted && manifest.trust !== 'self-hosted' && !isExpectedProviderError(err)) {
           reportError('provider', err, { provider: provider.id, title: params.title, id: params.id, type: params.type, season: params.season, episode: params.episode, ms: Date.now() - startedAt });
         }
         return null;
@@ -377,13 +380,14 @@ export class Race {
         // An empty answer to a background lookup or a rate limit is often the host limiter refusing
         // a request or resting after a 429: it must not open the provider's breaker.
         if (streams.length === 0) {
-          outcome.extractEmpty = true;
+          // A time-out answers null without having thrown.
+          outcome.extractEmpty = !(manifest.partialCatalog && !threw && result !== null);
           outcome.extractRateLimited = rateLimited;
           this.maybeRecordFailure(provider.id);
           return;
         }
         if (directs.length > 0) this.recordOnce(provider.id, true, elapsed);
-        const ttl = manifestOf(provider).linkTtlMs;
+        const ttl = manifest.linkTtlMs;
         for (const stream of streams) {
           const tagged: ExtractedStream = {
             ...stream,

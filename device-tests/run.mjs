@@ -1087,6 +1087,8 @@ async function player() {
 
 const FILM = /his girl friday/i;
 const SWITCHES = ['Autoplay Next Episode', 'Reduce Motion'];
+// The row is the switch; up to 5.0.196 it was the small control at its end, which carried the name.
+const findSwitch = label => `[...document.querySelectorAll('${activePane} [role="switch"]')].find(e => e.getAttribute('aria-label') === '${label}' || e.querySelector('[data-label="${label}"]'))`;
 const waitForSwitches = () => page.waitFor(`!!document.querySelector('${activePane} [role="switch"]')`, 30_000, 'the settings switches');
 const SEEDS = 20;
 const seededTitle = n => `Device Test Anime ${String(n).padStart(2, '0')}`;
@@ -1099,11 +1101,10 @@ async function seed() {
   await waitForSwitches();
   had.settings = {};
   for (const label of SWITCHES) {
-    const sw = `${activePane} [role="switch"][aria-label="${label}"]`;
-    const before = await page.eval(`document.querySelector('${sw}')?.getAttribute('aria-checked') ?? null`);
+    const before = await page.eval(`${findSwitch(label)}?.getAttribute('aria-checked') ?? null`);
     if (before === null) continue;
-    await page.tap(sw);
-    const after = await page.eval(`document.querySelector('${sw}').getAttribute('aria-checked')`);
+    await page.tap(`${activePane} :is([role="switch"][aria-label="${label}"], [data-label="${label}"])`);
+    const after = await page.eval(`${findSwitch(label)}.getAttribute('aria-checked')`);
     if (after !== before) had.settings[label] = after;
   }
   await searchFor(CINE ? 'his girl friday' : 'frieren');
@@ -1175,7 +1176,7 @@ async function kept(had, run) {
   await goTab('Settings');
   await waitForSwitches();
   for (const [label, value] of Object.entries(had.settings ?? {})) {
-    const now = await page.eval(`document.querySelector('${activePane} [role="switch"][aria-label="${label}"]')?.getAttribute('aria-checked') ?? 'missing'`);
+    const now = await page.eval(`${findSwitch(label)}?.getAttribute('aria-checked') ?? 'missing'`);
     if (now !== value) lost.push(`the "${label}" setting (${value} before, ${now} after)`);
   }
   shot(`after-upgrade-${run}`);
@@ -1601,7 +1602,7 @@ async function releaseChecks() {
       shot('downloads-before-update');
       const playSaved = async () => {
         await openDownloads();
-        await page.tap(`${activePane} div.interactive`, /Device Test Film/);
+        await page.tap(`${activePane} :is(div, button[aria-label^="Play "]).interactive`, /Device Test Film/);
         try {
           await waitForPlayback(45_000);
           return `plays (${await positionAdvances(6)})`;
@@ -1918,7 +1919,7 @@ async function releaseChecks() {
         sh('logcat -c');
         let outcome = 'plays';
         try {
-          await page.tap(`${activePane} div.interactive`, new RegExp(label));
+          await page.tap(`${activePane} :is(div, button[aria-label^="Play "]).interactive`, new RegExp(label));
           await waitForPlayback(30_000);
           await positionAdvances(6);
         } catch {

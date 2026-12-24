@@ -15,6 +15,7 @@ const { TtlStore } = await import('../core/ttlStore.ts');
 const { JellyfinSource, streamsFor } = await import('./jellyfin.ts');
 const { saveUserPreferences } = await import('../../services/historyService.ts');
 const { setProviderConfig, DEFAULT_PROVIDER_CONFIG } = await import('../core/providerConfig.ts');
+const { HttpError } = await import('../core/http.ts');
 const { ExtractorRegistry } = await import('../engine/registry.ts');
 const { pickAlternates } = await import('../service/resolver.ts');
 import type { ExtractedStream, StreamExtractor } from '../core/types.ts';
@@ -168,8 +169,9 @@ test('Jellyfin: the TMDB id decides the match; the stream is a transcode on the 
   saveUserPreferences({ jellyfinUrl: 'https://jf.test', jellyfinApiKey: 'secret' });
   const src = new JellyfinSource();
   const seen: string[] = [];
-  (src as unknown as { httpGet: Get }).httpGet = async (u: string) => {
+  (src as unknown as { httpGet: (u: string, h?: Record<string, string>) => Promise<string> }).httpGet = async (u, headers) => {
     seen.push(u);
+    assert.equal(headers?.Authorization, 'MediaBrowser Token="secret"');
     if (u.includes('searchTerm=Dune')) return JSON.stringify({ Items: [
       { Id: 'old', Name: 'Dune', Type: 'Movie', ProductionYear: 1984, ProviderIds: { Tmdb: '841' } },
       { Id: 'm1', Name: 'Dune', Type: 'Movie', ProductionYear: 2021, ProviderIds: { Tmdb: '438631' } }
@@ -182,10 +184,10 @@ test('Jellyfin: the TMDB id decides the match; the stream is a transcode on the 
   };
   const out = await src.extractAll({ id: 438631, type: 'movie', title: 'Dune', year: 2021 });
   assert.equal(out.length, 1);
-  assert.match(out[0].url, /^https:\/\/jf\.test\/Videos\/m1\/master\.m3u8\?MediaSourceId=ms1.*api_key=secret/);
-  assert.deepEqual(out[0].subtitles?.map(s => s.url), ['https://jf.test/Videos/m1/ms1/Subtitles/2/0/Stream.vtt?api_key=secret']);
+  assert.match(out[0].url, /^https:\/\/jf\.test\/Videos\/m1\/master\.m3u8\?MediaSourceId=ms1.*ApiKey=secret/);
+  assert.deepEqual(out[0].subtitles?.map(s => s.url), ['https://jf.test/Videos/m1/ms1/Subtitles/2/0/Stream.vtt?ApiKey=secret']);
   const native = streamsFor({ url: 'https://jf.test', apiKey: 'secret' }, { Id: 'm1', MediaSources: [{ Id: 'ms1', Container: 'mkv' }] }, true);
-  assert.equal(native[0].url, 'https://jf.test/Videos/m1/stream.mkv?static=true&MediaSourceId=ms1&api_key=secret');
+  assert.equal(native[0].url, 'https://jf.test/Videos/m1/stream.mkv?static=true&MediaSourceId=ms1&ApiKey=secret');
   assert.equal(native[1].format, 'hls');
 });
 
@@ -248,4 +250,29 @@ test('a provider that reports every server hands all of them over, embeds includ
   assert.deepEqual(out.map(s => s.url), ['https://multi/a.m3u8', 'https://multi/b.m3u8']);
   assert.ok(out.every(s => s.serverId === 'multi'));
   assert.deepEqual(embeds, ['https://multi/embed/1']);
+});
+
+test('Jellyfin: a server that cannot answer is an error, a missing title is not, and a miss is kept only minutes', async () => {
+  saveUserPreferences({ jellyfinUrl: 'https://jf-err.test', jellyfinApiKey: 'secret' });
+  const src = new JellyfinSource();
+  const answer = (get: Get) => { (src as unknown as { httpGet: Get }).httpGet = get; };
+  const ask = (id: number) => src.extractAll({ id, type: 'movie', title: 'Dune', year: 2021 });
+  answer(async () => { throw new HttpError(401); });
+  await assert.rejects(ask(1), /401/);
+  answer(async () => { throw new TypeError('Failed to fetch'); });
+  await assert.rejects(ask(2), /Failed to fetch/);
+  answer(async () => { throw new HttpError(404); });
+  assert.deepEqual(await ask(3), []);
+  answer(async () => JSON.stringify({ Items: [] }));
+  assert.deepEqual(await ask(4), []);
+  const saved = JSON.parse(mem.get('cinestream_id_map_v1')!) as Record<string, { at: number; exp: number }>;
+  const miss = saved['jellyfin:https://jf-err.test|movie|4'];
+  assert.equal(miss.exp - miss.at, 5 * 60_000);
+});
+
+test('alternates: the viewer\'s own server keeps its transcode as the first backup', () => {
+  const s = (serverId: string, n: number): ExtractedStream => ({ url: `https://${serverId}/${n}.m3u8`, format: 'hls', serverId });
+  const chosen = s('jellyfin', 1);
+  const alts = pickAlternates(chosen, [chosen, s('b', 1), s('c', 1), s('d', 1), s('e', 1), s('jellyfin', 2)]);
+  assert.equal(alts[0].url, 'https://jellyfin/2.m3u8');
 });
