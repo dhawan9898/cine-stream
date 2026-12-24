@@ -1,6 +1,7 @@
 // WebPlayer.tsx - Browser (hls.js) twin of the native ExoPlayer screen. Same Netflix-style
 // chrome as AniStream's player; the Android app uses the native player instead.
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
+import { retryLoad } from '../services/playerRecovery.ts';
 import Hls from 'hls.js';
 import { RotateCcw, RotateCw, Volume2, VolumeX, Loader2, LockOpen } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
@@ -477,7 +478,7 @@ export const WebPlayer: React.FC<WebPlayerProps> = ({
           networkRetries++;
           setIsBuffering(true);
           retryTimer = window.setTimeout(() => {
-            if (!disposed) hls.startLoad(Math.max(0, video.currentTime));
+            if (!disposed) retryLoad(hls, streamUrl, video.currentTime);
           }, delay);
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
           // Decoder/buffer hiccup: first try a plain MSE recovery, then the
