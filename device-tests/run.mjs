@@ -602,6 +602,7 @@ async function phone() {
   await catalogueChecks();
   await deviceChecks();
   await platformChecks();
+  await releaseChecks();
 }
 
 // ---- offline accounts, audio languages, catalogue features --------------------------------------------------------
@@ -1472,6 +1473,202 @@ async function platformChecks() {
     await dismissFirstRun();
     await waitForHome();
     return `now ${now}, and it starts`;
+  });
+}
+
+// ---- downloads and saved data across an update, and server switching ----------------------------------------
+
+const downloadRows = () => page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads.map(d => d.id + ' ' + d.state + ' ' + Math.round(d.percent) + '%'))`, 30_000);
+const openDownloads = async () => {
+  for (let i = 0; i < 3 && await overlayShown(); i++) await back();
+  await goTab('Library');
+  await page.tap('[role="tab"], button.seg-pill', /^Downloads/);
+  await sleep(1500);
+};
+const paneText = () => page.eval(`document.querySelector('${activePane}').innerText.replace(/\\s+/g, ' ').slice(0, 400)`);
+const rowButton = async prefix => {
+  await page.eval(`(() => { const b = document.querySelector('${activePane} button[aria-label^="${prefix} "]'); if (!b) throw new Error('no ${prefix} button'); b.click(); return true; })()`);
+  await sleep(1500);
+};
+const startDownload = async (query, pattern) => {
+  await reset();
+  await searchFor(query);
+  await openResult(pattern);
+  // A slow line, so that the lookup for the stream is still going when the next button is pressed.
+  adb(['emu', 'network', 'delay', '4000']);
+  await page.tap('.overlay:not(.leaving) button', /^Download$/);
+  await openDownloads();
+};
+const noDelay = () => { try { adb(['emu', 'network', 'delay', 'none']); } catch { /* only speed */ } };
+const percentShown = async () => Number(((await paneText()).match(/(\d+)%/) || [])[1] ?? -1);
+
+async function releaseChecks() {
+  if (CINE) {
+    await step('download.4', 'a download can be paused, resumed and removed, also while its stream is being looked for', async () => {
+      adb(['uninstall', PKG]);
+      adb(['install', 'apks/current.apk']);
+      allowNotices();
+      await start();
+      const seen = [];
+      try {
+        await startDownload('his girl friday', '/his girl friday/i');
+        const lookingAs = (await paneText()).match(/Waiting…|Paused[^A-Z]*|\d+%/)?.[0];
+        await rowButton('Pause');
+        noDelay();
+        await sleep(30_000);
+        const held = await paneText();
+        seen.push(`paused while showing "${lookingAs}"; 30 s later: ${held.match(/Paused( at \d+%)?|Waiting…|\d+%|Failed[^.]*/)?.[0]}`);
+        if (!/Paused/.test(held)) throw new Error(`did not stay paused: ${held}`);
+        adb(['emu', 'network', 'speed', '8000']);
+        await rowButton('Resume');
+        await page.waitFor(`/[1-9]\\d*%/.test(document.querySelector('${activePane}').innerText)`, 120_000, 'progress after Resume');
+        await rowButton('Pause');
+        await sleep(3000);
+        const a = await percentShown();
+        await sleep(12_000);
+        const b = await percentShown();
+        if (a !== b) throw new Error(`moved while paused: ${a}% -> ${b}%`);
+        await rowButton('Resume');
+        await sleep(20_000);
+        const c = await percentShown();
+        if (!(c > b)) throw new Error(`did not go on after Resume: ${b}% -> ${c}%`);
+        seen.push(`paused at ${b}% and held, resumed to ${c}%`);
+        await rowButton('Cancel');
+        await page.tap('button', /^Delete$/);
+        await sleep(15_000);
+        const left = await downloadRows();
+        if (left.length || /His Girl Friday/.test(await paneText())) throw new Error(`still there after removing: ${left.join(', ')}`);
+        seen.push('removed');
+        await startDownload('night of the living dead', '/night of the living dead/i');
+        await rowButton('Cancel');
+        await page.tap('button', /^Delete$/).catch(() => undefined); // asked only once something is saved
+        noDelay();
+        await sleep(45_000);
+        const after = await downloadRows();
+        if (after.length || /Night of the Living Dead/.test(await paneText())) throw new Error(`a download removed while looking came back: ${after.join(', ')}; ${await paneText()}`);
+        seen.push('removed while looking, and it did not come back');
+        return seen.join('; ');
+      } finally {
+        noDelay();
+        try { adb(['emu', 'network', 'speed', 'full']); } catch { /* only speed */ }
+      }
+    });
+
+    await step('update.4', `downloads made on ${target.previous} are listed with their posters and play with no network after the update`, async () => {
+      adb(['uninstall', PKG]);
+      adb(['install', 'apks/previous.apk']);
+      allowNotices();
+      await start();
+      await dismissFirstRun();
+      await waitForHome();
+      // A film the old version looks up and saves by itself, with its own poster.
+      await searchFor('his girl friday');
+      await openResult('/his girl friday/i');
+      adb(['emu', 'network', 'speed', '8000']);
+      await page.tap('.overlay:not(.leaving) button', /^Download$/);
+      await openDownloads();
+      await page.waitFor(`/[1-9]\\d*%/.test(document.querySelector('${activePane}').innerText)`, 120_000, 'the film to start downloading');
+      await rowButton('Pause');
+      adb(['emu', 'network', 'speed', 'full']);
+      // And a finished one, from the test stream, recorded the way the app records its own.
+      await page.eval(`(async () => {
+        const id = 'movie|990001|0|0', url = 'http://10.0.2.2:8000/master.m3u8';
+        await window.Capacitor.Plugins.DownloadsPlugin.start({ id, url, maxHeight: 720, subtitles: [] });
+        const c = document.createElement('canvas'); c.width = 40; c.height = 60; const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 40, 60);
+        const db = await new Promise((ok, no) => { const r = indexedDB.open('cinestream-offline'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+        await new Promise((ok, no) => { const tx = db.transaction(['downloads', 'cache'], 'readwrite');
+          tx.objectStore('downloads').put({ id, media: { id: 990001, title: 'Device Test Film', mediaType: 'movie', poster: '' }, state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] });
+          tx.objectStore('cache').put({ key: 'poster:movie:990001', value: c.toDataURL(), savedAt: Date.now() });
+          tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+        db.close(); return true;
+      })()`);
+      await sleep(30_000);
+      await start({ fresh: true });
+      await dismissFirstRun();
+      await waitForHome();
+      await openDownloads();
+      const before = await paneText();
+      shot('downloads-before-update');
+      sh(`am force-stop ${PKG}`);
+      adb(['install', '-r', 'apks/current.apk']);
+      offline(true);
+      try {
+        await sleep(5000);
+        await start({ fresh: true });
+        await sleep(8000);
+        await dismissFirstRun().catch(() => undefined);
+        const home = await page.eval(`document.body.innerText.replace(/\\s+/g, ' ').slice(0, 200)`);
+        shot('offline-home-after-update');
+        if (home.trim().length < 20) throw new Error('blank Home with no network');
+        await openDownloads();
+        await sleep(3000);
+        shot('offline-downloads-after-update');
+        const list = await paneText();
+        const posters = await page.eval(`[...document.querySelectorAll('${activePane} img')].map(i => (i.src.startsWith('data:') ? 'saved' : 'web') + (i.complete && i.naturalWidth > 1 ? '' : ' not loaded'))`);
+        const report = `before: ${before.slice(0, 160)}; after, offline: ${list.slice(0, 160)}; posters: ${posters.join(', ')}`;
+        if (!/Device Test Film/.test(list) || !/His Girl Friday/.test(list)) throw new Error(`a download is missing. ${report}`);
+        if (posters.filter(p => p === 'saved').length < 2) throw new Error(`posters are not shown from the phone. ${report}`);
+        await page.tap(`${activePane} div.interactive`, /Device Test Film/);
+        await waitForPlayback(60_000);
+        const moved = await positionAdvances(6);
+        await closePlayer();
+        return `${report}; the finished one plays offline (${moved}); Home offline: ${home.slice(0, 80)}`;
+      } finally {
+        offline(false);
+        await sleep(8000);
+      }
+    });
+
+    await step('player.13', 'picking another server in the player switches and keeps the place (test streams)', async () => {
+      adb(['uninstall', PKG]);
+      adb(['install', 'apks/current.apk']);
+      await reset();
+      const servers = playing => JSON.stringify(['a', 'b'].map(id => ({ serverId: id, serverName: `Server ${id.toUpperCase()}`, playing: id === playing })));
+      // The app's part (looking the server up) is stood in for: the clip is handed back as that server's stream.
+      await page.eval(`(async () => { await window.Capacitor.Plugins.ExoPlayerPlugin.addListener('serverSelected', e => {
+        window.__picked = e;
+        window.Capacitor.Plugins.ExoPlayerPlugin.play({ url: 'http://10.0.2.2:8000/clip.mp4', title: e.title, episode: e.episode, serverId: e.serverId, startPositionMs: e.positionMs, servers: ${servers('b')} }).catch(x => console.error(x.message));
+      }); return true; })()`);
+      await playClip('master.m3u8', { serverId: 'a', servers: JSON.parse(servers('a')) });
+      await waitForPlayback();
+      await sleep(15_000);
+      key('KEYCODE_MEDIA_PAUSE');
+      await sleep(2000);
+      const before = mediaSession(PKG).position;
+      for (const button of [/^Quality/, /^Servers/, /^Server B/]) {
+        if (!(await tapSystem(button, 8_000))) {
+          sh('input tap 300 300');
+          await sleep(1500);
+          if (!(await tapSystem(button, 8_000))) throw new Error(`no ${button} in the player: ${screenText().slice(0, 300)}`);
+        }
+        await sleep(2000);
+      }
+      key('KEYCODE_MEDIA_PLAY');
+      await sleep(8000);
+      const now = await waitForPlayback();
+      const asked = await page.eval('window.__picked?.serverId || null').catch(() => null);
+      shot('after-server-switch');
+      await closePlayer();
+      const report = `asked for server ${asked}; place ${before} ms before, ${now.position} ms after`;
+      if (asked !== 'b' || now.position < before - 5000) throw new Error(report);
+      return report;
+    });
+  }
+
+  await step('update.5', `${target.previous} offers ${target.version} as an update`, async () => {
+    adb(['uninstall', PKG]);
+    adb(['install', 'apks/previous.apk']);
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
+    await answerUpdateCheck({
+      tag_name: `v${target.version}`, name: target.version, body: 'Requires Android 8.0 or later', draft: false, prerelease: false,
+      assets: [{ name: `${target.apk}-v${target.version}.apk`, browser_download_url: `https://github.com/${target.repo}/releases/download/v${target.version}/${target.apk}-v${target.version}.apk` }]
+    });
+    await checkForUpdates();
+    const said = await settled();
+    if (!/Download & update/.test(said)) throw new Error(`it says: ${said}`);
+    return `"${said}" for ${target.version}`;
   });
 }
 
