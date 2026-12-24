@@ -153,7 +153,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // When the next episode's link was last handed to the native player (0: none to renew).
   const nextSentAtRef = useRef(0);
   const lastReportedMsRef = useRef(0);
-  const prefetchNextRef = useRef<(currentEp: number) => void>(() => {});
+  const prefetchNextRef = useRef<(currentEp: number, renew?: boolean) => void>(() => {});
 
   // Immediately open native ExoPlayer window when mounted on Android
   useEffect(() => {
@@ -329,7 +329,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             lastReportedMsRef.current = e.positionMs;
             if (playing && reportedEp === H.episode && nextEpisodeLinkIsAging(nextSentAtRef.current, Date.now())) {
               nextSentAtRef.current = 0;
-              prefetchNextRef.current(H.episode);
+              prefetchNextRef.current(H.episode, true);
             }
           }
         });
@@ -386,8 +386,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         // lookup skips it) and which one now plays (a later failure is pinned on the right one).
         const h7 = await ExoPlayerPlugin.addListener('serverSwitched', (e) => {
           const L = latestRef.current;
-          // Switched to the same server's other address: only the one that failed is dropped.
-          const sameServer = e.failedServerId !== undefined && e.failedServerId === e.serverId;
+          // The viewer's own server went over to its other address: only the one that failed is dropped.
+          const sameServer = e.failedServerId === 'jellyfin' && e.failedServerId === e.serverId;
           const hasOtherLink = sameServer && forgetStream({ id: L.media.id, type: L.media.mediaType, season: L.season, episode: L.episode, languageMode: L.langMode, language: L.media.language, title: L.media.title }, e.failedServerId, sourceRef.current?.url);
           if (!hasOtherLink) {
             markServerFailed(e.failedServerId, L.contentKey);
@@ -429,8 +429,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     // markServerFailed only touches refs and a setter; the handlers read everything else from refs.
   }, []);
 
-  // Helper to prefetch the next episode for Native ExoPlayer
-  const prefetchNativeNextEpisode = useCallback((currentEp: number) => {
+  // Helper to prefetch the next episode for Native ExoPlayer. `renew`: the saved link has aged, so it is
+  // looked up again rather than handed over a second time as if it were new.
+  const prefetchNativeNextEpisode = useCallback((currentEp: number, renew = false) => {
     if (!isNative || !isSeries) return;
     const { episodes: list, followingSeason: following } = listRef.current;
     if (list.length === 0) return;
@@ -466,7 +467,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       return;
     }
 
-    resolveStream({ id: media.id, type: media.mediaType, season: nextSeasonNum, episode: nextEpNum, language: media.language, title: media.title, ...searchKeys, preferredServerId: selectedServerId })
+    resolveStream({ id: media.id, type: media.mediaType, season: nextSeasonNum, episode: nextEpNum, language: media.language, title: media.title, ...searchKeys, preferredServerId: selectedServerId }, { fresh: renew })
       .then(nextRes => {
         if (!nextRes?.url) return;
         prefetchedSourceRef.current = { season: nextSeasonNum, episode: nextEpNum, source: nextRes };
