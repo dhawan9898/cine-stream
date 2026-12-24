@@ -169,7 +169,7 @@ function device(server: ReturnType<typeof fakeSupabase>, state: Record<string, u
     fetchImpl: server.fetchImpl,
     storage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); }, removeItem: k => { store.delete(k); } }
   });
-  return { sync, state };
+  return { sync, state, store };
 }
 
 test('two devices signed in to one account end up with the same data', async () => {
@@ -568,6 +568,7 @@ for (const deleteFunction of [true, false]) {
     assert.equal(server.rows.size, 0);
     assert.equal(phone.sync.getStatus().user, null);
     assert.deepEqual(phone.state.history, [{ id: 1, at: 1 }], 'what is on the device stays');
+    assert.equal(phone.store.has('cinestream_cloud_owner'), !deleteFunction, 'a removed account no longer owns it');
   });
 }
 
