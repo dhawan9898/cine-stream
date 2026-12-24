@@ -1859,8 +1859,10 @@ async function releaseChecks() {
 
   // The same three kinds, played the way a viewer does it: from the Downloads list, after the app was closed.
   if (CINE) await step('offline.5', 'saved films play from the Downloads list with no network, after the app was closed', async () => {
+   // On the published version too: what users have now.
+   const attempt = async file => {
     uninstall();
-    adb(['install', 'apks/current.apk']);
+    adb(['install', file]);
     allowNotices();
     await start();
     await dismissFirstRun();
@@ -1906,9 +1908,13 @@ async function releaseChecks() {
       offline(false);
       await sleep(8000);
     }
-    const report = results.join('; ');
-    if (results.some(r => r.includes('does not'))) throw new Error(report);
-    return report;
+    return results.join('; ');
+   };
+   const before = await attempt('apks/previous.apk');
+   const after = await attempt('apks/current.apk');
+   const report = `${target.previous}: ${before} | ${target.version}: ${after}`;
+   if (report.includes('does not')) throw new Error(report);
+   return report;
   });
 
   await step('update.5', `${target.previous} offers ${target.version} as an update`, async () => {
