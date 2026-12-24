@@ -1838,9 +1838,20 @@ async function releaseChecks() {
       await start();
       await dismissFirstRun();
       await waitForHome();
-      await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.start({ id: 'device-test-offline', url: '${url}', maxHeight: 720, subtitles: [] }).then(() => true)`, 60_000);
+      // With the app's own record of it: a saved file the app does not know is cleared away at the next start.
+      const id = CINE ? 'movie|990001|0|0' : 'devicetest-1|1|sub';
+      const record = CINE
+        ? { id, media: { id: 990001, title: 'Device Test Film', mediaType: 'movie', poster: '' }, state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] }
+        : { id, anime: { id: 'devicetest-1', title: seededTitle(1), poster: '' }, episode: { id: '1', number: '1' }, mode: 'sub', state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: url, referer: '', subtitles: [] };
+      await page.eval(`(async () => {
+        await window.Capacitor.Plugins.DownloadsPlugin.start({ id: '${id}', url: '${url}', maxHeight: 720, subtitles: [] });
+        const db = await new Promise((ok, no) => { const r = indexedDB.open('${CINE ? 'cinestream' : 'anistream'}-offline'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+        await new Promise((ok, no) => { const tx = db.transaction('downloads', 'readwrite'); tx.objectStore('downloads').put(${JSON.stringify(record)}); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+        db.close(); return true;
+      })()`, 60_000);
       let done = null;
       for (let i = 0; i < 40 && done?.state !== 'completed'; i++) { await sleep(3000); done = (await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000))[0]; }
+      await sleep(15_000); // the app saves what it knows a few seconds later
       sh(`am force-stop ${PKG}`);
       offline(true);
       try {
@@ -1848,6 +1859,7 @@ async function releaseChecks() {
         await start();
         await sleep(8000);
         await dismissFirstRun().catch(() => undefined);
+        const kept = (await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000))[0];
         sh('logcat -c');
         let outcome = 'plays';
         try {
@@ -1860,7 +1872,7 @@ async function releaseChecks() {
           console.log(sh('logcat -d -v time').split('\n').filter(l => /ExoPlayer|PlaybackException|Source error|UnknownHost|ConnectException|HttpDataSource|10\.0\.2\.2/i.test(l)).slice(-12).map(l => `CRASH ${l.slice(0, 260)}`).join('\n'));
         }
         await closePlayer().catch(() => undefined);
-        results.push(`${version} ${label}: ${outcome} (${done?.state} ${Math.round(done?.percent ?? 0)}%)`);
+        results.push(`${version} ${label}: ${outcome} (saved ${done?.state}; after restart ${kept?.state ?? 'gone'})`);
       } finally {
         offline(false);
         await sleep(8000);
