@@ -11,7 +11,7 @@ import { DownloadsPlugin } from '../plugins/downloadsPlugin.ts';
 import type { MediaItem, MediaType } from './tmdb.ts';
 import { chooseStartAudio, subtitlesForPlayer } from './playbackPrefs.ts';
 import { getUserPreferences } from './historyService.ts';
-import { idbDelete, idbGetAll, idbPut, posterDelete, posterGet, posterPut } from './offlineStore.ts';
+import { idbDelete, idbPut, idbReadAll, posterDelete, posterGet, posterPut } from './offlineStore.ts';
 import { forgetStream, resolveStream } from '../providers/index.ts';
 import { fetchTimed } from 'streamkit/core/http.ts';
 import { createDownloadQueue, type DownloadSettings, type DownloadState, type QueueRecord } from 'streamkit/core/downloadQueue.ts';
@@ -68,7 +68,7 @@ const queue = createDownloadQueue<DownloadRecord>({
   supported: () => Capacitor.isNativePlatform(),
   bridge: DownloadsPlugin,
   store: {
-    all: () => idbGetAll<DownloadRecord>('downloads'),
+    all: () => idbReadAll<DownloadRecord>('downloads'),
     put: rec => idbPut('downloads', rec),
     delete: id => idbDelete('downloads', id)
   },

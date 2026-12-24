@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { downloadId, formatBytes, findCompletedDownload, completedEpisodes, downloadsSupported, getOfflinePoster } from './downloadService.ts';
-import { _resetOfflineStoreForTests, cacheClear, cacheWrite, idbGet, idbPut, posterDelete, posterGet, posterPut } from './offlineStore.ts';
+import { _resetOfflineStoreForTests, cacheClear, cacheWrite, idbGet, idbPut, idbReadAll, posterDelete, posterGet, posterPut } from './offlineStore.ts';
 
 function fakeIndexedDb(opts: { failNextQuotaOn?: Set<string> } = {}) {
   const stores = new Map<string, Map<string, Record<string, unknown>>>();
@@ -145,6 +145,22 @@ test('QuotaExceededError on downloads or posters clears cache and retries once',
     assert.equal(await posterPut('poster:movie:1', 'data:image/png;base64,NEW'), true);
     assert.equal(fake.stores.get('cache')?.size, 0, 'cache must be cleared on poster QuotaExceededError');
     assert.equal(await posterGet('poster:movie:1'), 'data:image/png;base64,NEW');
+  } finally {
+    _resetOfflineStoreForTests();
+    (globalThis as { indexedDB?: unknown }).indexedDB = prevIdb;
+  }
+});
+
+test('an unreadable store is not an empty one', async () => {
+  const prevIdb = (globalThis as { indexedDB?: unknown }).indexedDB;
+  try {
+    (globalThis as { indexedDB?: unknown }).indexedDB = fakeIndexedDb().indexedDB;
+    _resetOfflineStoreForTests();
+    assert.deepEqual(await idbReadAll('downloads'), []);
+    (globalThis as { indexedDB?: unknown }).indexedDB = { open: () => { throw new Error('blocked'); } };
+    _resetOfflineStoreForTests();
+    await assert.rejects(idbReadAll('downloads'));
+    assert.equal(await idbGet('downloads', 'x'), null);
   } finally {
     _resetOfflineStoreForTests();
     (globalThis as { indexedDB?: unknown }).indexedDB = prevIdb;
