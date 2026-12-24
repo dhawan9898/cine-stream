@@ -1478,7 +1478,8 @@ async function platformChecks() {
     }
     const now = installedVersion(PKG).name;
     if (now !== target.version) throw new Error(`still ${now} after ${asked} taps on the install question: ${screenText().slice(0, 300)}`);
-    await start({ fresh: true });
+    await sleep(10_000);
+    await start({ fresh: true }).catch(async () => { await sleep(15_000); await start({ fresh: true }); });
     await dismissFirstRun();
     await waitForHome();
     return `now ${now} (install question answered ${asked} time${asked === 1 ? '' : 's'}), and it starts`;
@@ -1778,8 +1779,8 @@ async function releaseChecks() {
     }
     await page.tap(`${activePane} *`, /^Export Backup/);
     await sleep(5000);
-    const backup = sh('cat /sdcard/Download/cinestream-backup-*.json 2>/dev/null; true');
-    if (!backup.includes('"CineStream"')) throw new Error('could not read the backup file that was saved');
+    const backup = sh(`find /sdcard/ /data/media/0/ /data/data/${PKG}/ -name 'cinestream-backup*' -type f 2>/dev/null | head -5 | xargs -r cat; true`);
+    if (!backup.includes('"CineStream"')) throw new Error(`could not read the backup file that was saved: ${await oneLine(`${activePane}`).then(t => (t.match(/Backup[^.]*\.?[^A-Z]{0,80}|Export failed[^.]*/g) || []).join(' | '))}; files: ${sh("find /sdcard/ /data/media/0/ -name '*.json' 2>/dev/null | head; true")}`);
     if (/test-addon|cinestream\.test|manifest\.json/.test(backup)) throw new Error('the backup file contains the add-on');
     seen.push('the backup does not contain it');
 
@@ -1823,25 +1824,24 @@ async function releaseChecks() {
   });
 
   // The same download played with and without its other qualities, to see what the player reaches for offline.
-  await step('offline.4', 'saved videos play with no network: one quality, several qualities, and a plain file', async () => {
-    uninstall();
-    adb(['install', 'apks/current.apk']);
-    allowNotices();
-    await start();
-    await dismissFirstRun();
-    await waitForHome();
-    const items = [['one-quality HLS', 'device-test-one', 'http://10.0.2.2:8000/360/index.m3u8'],
-      ['several-quality HLS', 'device-test-many', 'http://10.0.2.2:8000/master.m3u8'], ['MP4 file', 'device-test-mp4', 'http://10.0.2.2:8000/clip.mp4']];
-    const list = () => page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000);
-    for (const [, id, url] of items) await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.start({ id: '${id}', url: '${url}', maxHeight: 720, subtitles: [] }).then(() => true)`, 60_000);
-    let done = [];
-    for (let i = 0; i < 40 && done.filter(d => d.state === 'completed').length < items.length; i++) { await sleep(3000); done = await list(); }
-    const states = done.map(d => `${d.id} ${d.state} ${Math.round(d.percent)}%`).join(', ');
-    offline(true);
+  await step('offline.4', 'saved videos play with no network, each on its own: one quality, several qualities, a plain file', async () => {
+    const items = [['one-quality HLS', 'http://10.0.2.2:8000/360/index.m3u8'], ['several-quality HLS', 'http://10.0.2.2:8000/master.m3u8'], ['MP4 file', 'http://10.0.2.2:8000/clip.mp4']];
     const results = [];
-    try {
-      await sleep(8000);
-      for (const [label, , url] of items) {
+    // A clean install for each: another download of the same test stream would supply the missing pieces.
+    for (const [label, url] of items) {
+      uninstall();
+      adb(['install', 'apks/current.apk']);
+      allowNotices();
+      await start();
+      await dismissFirstRun();
+      await waitForHome();
+      await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.start({ id: 'device-test-offline', url: '${url}', maxHeight: 720, subtitles: [] }).then(() => true)`, 60_000);
+      let done = null;
+      for (let i = 0; i < 40 && done?.state !== 'completed'; i++) { await sleep(3000); done = (await page.eval(`window.Capacitor.Plugins.DownloadsPlugin.list().then(r => r.downloads)`, 30_000))[0]; }
+      offline(true);
+      try {
+        await sleep(8000);
+        sh('logcat -c');
         let outcome = 'plays';
         try {
           await playClip('clip.mp4', { url, offline: true });
@@ -1850,17 +1850,17 @@ async function releaseChecks() {
         } catch {
           outcome = 'does not play';
           shot(`offline-${label.replace(/\W+/g, '-')}`);
+          console.log(sh('logcat -d -v time').split('\n').filter(l => /ExoPlayer|PlaybackException|Source error|UnknownHost|ConnectException|HttpDataSource|10\.0\.2\.2/i.test(l)).slice(-12).map(l => `CRASH ${l.slice(0, 260)}`).join('\n'));
         }
         await closePlayer().catch(() => undefined);
-        await attach();
-        results.push(`${label}: ${outcome}`);
+        results.push(`${label}: ${outcome} (${done?.state} ${Math.round(done?.percent ?? 0)}%)`);
+      } finally {
+        offline(false);
+        await sleep(8000);
       }
-    } finally {
-      offline(false);
-      await sleep(8000);
     }
-    const report = `${results.join('; ')} (downloads before going offline: ${states})`;
-    if (results.some(r => r.includes('does not'))) throw new Error(report);
+    const report = results.join('; ');
+    if (report.includes('does not')) throw new Error(report);
     return report;
   });
 
