@@ -1857,6 +1857,60 @@ async function releaseChecks() {
     return report;
   });
 
+  // The same three kinds, played the way a viewer does it: from the Downloads list, after the app was closed.
+  if (CINE) await step('offline.5', 'saved films play from the Downloads list with no network, after the app was closed', async () => {
+    uninstall();
+    adb(['install', 'apks/current.apk']);
+    allowNotices();
+    await start();
+    await dismissFirstRun();
+    await waitForHome();
+    const items = [['one-quality HLS', 990001, 'http://10.0.2.2:8000/360/index.m3u8'], ['several-quality HLS', 990002, 'http://10.0.2.2:8000/master.m3u8'],
+      ['MP4 file', 990003, 'http://10.0.2.2:8000/clip.mp4']];
+    for (const [label, id, url] of items) await page.eval(`(async () => {
+      const id = 'movie|${id}|0|0';
+      await window.Capacitor.Plugins.DownloadsPlugin.start({ id, url: '${url}', maxHeight: 720, subtitles: [] });
+      const db = await new Promise((ok, no) => { const r = indexedDB.open('cinestream-offline'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      await new Promise((ok, no) => { const tx = db.transaction('downloads', 'readwrite');
+        tx.objectStore('downloads').put({ id, media: { id: ${id}, title: '${label}', mediaType: 'movie', poster: '' }, state: 'downloading', percent: 0, bytes: 0, createdAt: Date.now(), streamUrl: '${url}', referer: '', subtitles: [] });
+        tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+      db.close(); return true;
+    })()`, 60_000);
+    await sleep(40_000);
+    sh(`am force-stop ${PKG}`);
+    offline(true);
+    const results = [];
+    try {
+      await sleep(8000);
+      await start();
+      await sleep(8000);
+      await dismissFirstRun().catch(() => undefined);
+      for (const [label] of items) {
+        await openDownloads();
+        sh('logcat -c');
+        let outcome = 'plays';
+        try {
+          await page.tap(`${activePane} div.interactive`, new RegExp(label));
+          await waitForPlayback(30_000);
+          await positionAdvances(6);
+        } catch {
+          outcome = 'does not play';
+          shot(`saved-${label.replace(/\W+/g, '-')}`);
+          console.log(sh('logcat -d -v time').split('\n').filter(l => /ExoPlayer|PlaybackException|Source error|UnknownHost|ConnectException|Cache|CINE|Cine|HttpDataSource|10\.0\.2\.2/i.test(l)).slice(-25).map(l => `CRASH ${l.slice(0, 260)}`).join('\n'));
+        }
+        await closePlayer().catch(() => undefined);
+        await attach();
+        results.push(`${label}: ${outcome}`);
+      }
+    } finally {
+      offline(false);
+      await sleep(8000);
+    }
+    const report = results.join('; ');
+    if (results.some(r => r.includes('does not'))) throw new Error(report);
+    return report;
+  });
+
   await step('update.5', `${target.previous} offers ${target.version} as an update`, async () => {
     uninstall();
     adb(['install', 'apks/previous.apk']);
