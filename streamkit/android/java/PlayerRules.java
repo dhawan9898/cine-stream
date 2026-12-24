@@ -51,6 +51,12 @@ final class PlayerRules {
                lower.contains("/m3u8/");
     }
 
+    /** Whether a request names a different episode than the one on hand. Null: it does not say. */
+    static boolean otherEpisode(String season, String episode, String newSeason, String newEpisode) {
+        if (newSeason != null && !newSeason.equals(season)) return true;
+        return newEpisode != null && !episodeNumbersMatch(newEpisode, episode);
+    }
+
     /** "3" and "3.0" and " 3 " are the same episode. */
     static boolean episodeNumbersMatch(String a, String b) {
         if (a == null || b == null) return false;

@@ -39,6 +39,14 @@ public class PlayerRulesTest {
     }
 
     @Test
+    public void onlyAnotherEpisodeOrSeasonCountsAsAChange() {
+        assertFalse(PlayerRules.otherEpisode("S1:", "3", null, null));
+        assertFalse(PlayerRules.otherEpisode("S1:", "3", "S1:", "3.0"));
+        assertTrue(PlayerRules.otherEpisode("S1:", "3", null, "4"));
+        assertTrue(PlayerRules.otherEpisode("S1:", "1", "S2:", "1"));
+    }
+
+    @Test
     public void speedLabels() {
         assertEquals("1x", PlayerRules.formatSpeed(1f));
         assertEquals("2x", PlayerRules.formatSpeed(2f));
