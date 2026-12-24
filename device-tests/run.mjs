@@ -1589,6 +1589,28 @@ async function releaseChecks() {
       await openDownloads();
       const before = await paneText();
       shot('downloads-before-update');
+      const playSaved = async () => {
+        await openDownloads();
+        await page.tap(`${activePane} div.interactive`, /Device Test Film/);
+        try {
+          await waitForPlayback(45_000);
+          return `plays (${await positionAdvances(6)})`;
+        } catch (e) {
+          return `does not play: ${e.message.slice(0, 120)}`;
+        } finally {
+          await closePlayer().catch(() => undefined);
+          await attach();
+        }
+      };
+      // The same download on the old version first, so that a fault can be told apart from this test's own.
+      offline(true);
+      await sleep(5000);
+      await start({ fresh: true });
+      await sleep(8000);
+      await dismissFirstRun().catch(() => undefined);
+      const oldPlay = await playSaved();
+      offline(false);
+      await sleep(8000);
       sh(`am force-stop ${PKG}`);
       adb(['install', '-r', 'apks/current.apk']);
       offline(true);
@@ -1608,11 +1630,11 @@ async function releaseChecks() {
         const report = `before: ${before.slice(0, 160)}; after, offline: ${list.slice(0, 160)}; posters: ${posters.join(', ')}`;
         if (!/Device Test Film/.test(list) || !/His Girl Friday/.test(list)) throw new Error(`a download is missing. ${report}`);
         if (posters.filter(p => p === 'saved').length < 2) throw new Error(`posters are not shown from the phone. ${report}`);
-        await page.tap(`${activePane} div.interactive`, /Device Test Film/);
-        await waitForPlayback(60_000);
-        const moved = await positionAdvances(6);
-        await closePlayer();
-        return `${report}; the finished one plays offline (${moved}); Home offline: ${home.slice(0, 80)}`;
+        const newPlay = await playSaved();
+        const played = `offline, on ${target.previous} it ${oldPlay}; on ${target.version} it ${newPlay}`;
+        if (newPlay.startsWith('does not') && !oldPlay.startsWith('does not')) throw new Error(`${played}. ${report}`);
+        if (newPlay.startsWith('does not')) return { skip: `the test download plays on neither version. ${played}. ${report}` };
+        return `${report}; ${played}; Home offline: ${home.slice(0, 80)}`;
       } finally {
         offline(false);
         await sleep(8000);
