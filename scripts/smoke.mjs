@@ -348,12 +348,59 @@ await step('leaving the player returns to the title page', async () => {
   await back();
 });
 
-await step('"What\'s new" shows once after an update', async () => {
-  await page.evaluate(() => localStorage.setItem('cinestream_last_seen_version', '0.0.1'));
+// A remote or keyboard: the new page takes the focus, the screens under it are out of reach.
+await step('a title page takes focus, opens once, and Back returns to the poster', async () => {
+  await goTab('Home');
+  const poster = activePane().locator('.tile[role="button"], .tile [role="button"]:not(.resume-open)').first();
+  await poster.focus();
+  await poster.evaluate(el => { window.__opener = el; });
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.overlay:not(.leaving)')?.contains(document.activeElement));
+  if (await page.locator('.overlay').count() !== 1) throw new Error('two pages opened');
+  if (await page.locator('.tab-pane:not([inert])').count()) throw new Error('a covered tab can still be reached');
+  await back();
+  await page.waitForFunction(() => document.activeElement === window.__opener);
+});
+
+// Downloads exist only in the Android app: a second window that says it is one.
+await step('a finished download is a button for a keyboard or TV remote', async () => {
+  const app = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    await app.addInitScript(() => { window.CapacitorCustomPlatform = { name: 'smoke' }; });
+    const phone = await app.newPage();
+    phone.setDefaultTimeout(10_000);
+    await phone.route(/^https?:\/\/(?!localhost)/, r => r.abort());
+    await phone.goto(origin, { waitUntil: 'load' });
+    await phone.getByText('Skip', { exact: true }).click();
+    await phone.evaluate(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open('cinestream-offline');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('downloads', 'readwrite');
+        tx.objectStore('downloads').put({ id: 'movie|1000|0|0', state: 'completed', percent: 100, bytes: 5e6, createdAt: 1, streamUrl: 'https://cdn.test/film.mp4', referer: '', subtitles: [],
+          media: { id: 1000, title: 'Saved Film', mediaType: 'movie', poster: '', backdrop: '', overview: '', releaseDate: '2024-01-01', voteAverage: 7 } });
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    await phone.reload({ waitUntil: 'load' });
+    await phone.locator('nav[aria-label="Main"]').getByRole('button', { name: 'Library', exact: true }).click();
+    await phone.getByRole('tab', { name: /^Downloads/ }).click();
+    const play = phone.getByRole('button', { name: /^Play Saved Film/ });
+    await play.focus();
+    if (await play.locator('button').count()) throw new Error('buttons inside the play button');
+    await phone.screenshot({ path: 'smoke-shots/downloads.png' });
+  } finally { await app.close(); }
+});
+
+await step('"What\'s new" shows once after an update, readable in the Light theme', async () => {
+  await page.evaluate(() => { localStorage.setItem('cinestream_last_seen_version', '0.0.1'); localStorage.setItem('cinestream_theme', 'light'); });
   await page.reload({ waitUntil: 'load' });
   await page.getByText(/What's New in v/).waitFor();
   await page.getByRole('dialog').getByText('Faster start', { exact: true }).waitFor();
   if (await page.getByRole('dialog').getByText(/#|What's changed/).count()) throw new Error('raw release notes shown');
+  const fill = await page.locator('.whats-new-panel').evaluate(el => getComputedStyle(el).backgroundColor);
+  if (fill !== 'rgb(255, 255, 255)') throw new Error(`panel is ${fill}`);
   await page.getByText('Got It', { exact: true }).click();
   await page.getByText(/What's New in v/).waitFor({ state: 'hidden' });
   await page.reload({ waitUntil: 'load' });
