@@ -21,7 +21,7 @@
     "@capacitor/haptics": "^9.0.0",
     "@capacitor/preferences": "^9.0.2",
     "@capacitor/screen-orientation": "^9.0.2",
-    "@fontsource/outfit": "^5.3.1",
+    "@fontsource/outfit": "^6.0.0",
     "hls.js": "^1.7.5",
     "lucide-react": "^1.94.0",
     "react": "^19.2.8",
